@@ -227,3 +227,25 @@ Ressourcenmessung nach P3 (Run 46312679551, Job [141502428435](https://github.co
 | 3840 × 2160 | 97781552 | 244548 | 225821 |
 
 Die Rasterkapazität ist die Summe der beim Flush beobachteten relevanten CPU-ARGB-Cache-Kapazitäten, keine vollständige Heap-/GPU-Allokationsmessung und kein global erzwungenes RAM-Limit. Prozess-RSS enthält VDR, Testprovider und transiente Speicherbereiche. Bei 4K bleibt die Software-Reaktionszeit ein Optimierungsbedarf; 100 ms nicht erreicht. Diese Fixture verwendet weder physischen WARPy-/VAAPI-Provider noch echten TVScraper; ein als aufgelöst markiertes fehlendes Bild ist kein geladenes Bild. Die echte Core- und Ausgabeplugin-Abnahme bleibt separat offen. Keine Produktivinstallation.
+
+
+## OSD.PERF – 4K-Raster und Debian-Paketierung (0.9.28-dev)
+
+- `7dc52d6282ab9455fec75c4168c2ecf3dfc19175`: separable Gauß-Faktoren, exakte Abkürzungen deckender Pixel und Distanzberechnungen. Die vorhandene Artwork-Regression vergleicht vollständige Pixelraster gegen die unveränderte Referenz für beide Sidebarbreiten und fünf Rahmenstile. Run [46314527911](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/46314527911) 14/14 erfolgreich einschließlich nativer Timing-Diagnose.
+- `9ef50852b8d6d27c32f65b47ae78c33fc3bdc344`: 0.9.28-dev / 0.9.28~dev, nicht verpflichtende Paketdiagnose im vorhandenen VDR-2.8.3-Job. Isolierter Ubuntu-26.04-Container mit signiertem yaVDR-PPA `seahawk1986-hotmail/vdr-2.8.3`, tatsächlich installiertes vdr-dev `2.8.3-0yavdr0~resolute`. Unprivilegierter Paketbau mit `dpkg-buildpackage -b -us -uc` erfolgreich: `vdr-plugin-suiteosd_0.9.28~dev_amd64.deb`, Paketabhängigkeit `vdr-abi-2.8.3-0yavdr`, API-Suffix 14, `SUITEOSD_PACKAGE=PASS`. Run [46314639472](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/46314639472) 14/14 grün, [Paketjob 141508624024](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/46314639472/job/141508624024). Kein Installationsnachweis; temporäres Paket nicht veröffentlicht.
+- `dc92b3abdf097fc0a7b03543507505eb0793b694`: erweiterte native Fixture (Genre-Tab, kanonische Mitgliedschaft, exakter nativer Nachweis, bewusst falscher gleichnamiger Treffer, Aufnahme-Detail und beide Artwork-Bilder). D-Pad-Zeit enthält nun auch das Fertigstellen einer zuvor unterbrochenen Animation; zusätzliche Prep-/HTTP-Traceauswertung, keine neue periodische Datenabfrage. Run [46314941702](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/46314941702), zum Dokumentationszeitpunkt nicht vollständig verifiziert.
+- `99f59e5fc1e6b2170bcc45aeb9305a4d6bfc0055`: belegte 4K-Cache-Misses (209 Rahmenberechnungen vs. 11 bei 1080p, Run 46314527911). Daher Geometrie-Framecache bei >1080p 32 statt 16 MiB, unverändertes Budget bei 720/1080p; identische Hintergrundpixel außerhalb der Sidebar-Differenzfläche wiederverwenden; Fanart-Komposition und Panel nicht doppelt zeichnen. Pixelvergleich auch für wiederverwendete Hintergrundflächen. Run [46315174057](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/46315174057), zum Dokumentationszeitpunkt nicht vollständig verifiziert.
+
+Vorher/Nachher aus den tatsächlichen nativen Joblogs, Fast-Modus, unterschiedliche CI-Läufe, gleiche Testauflösungen, alte D-Pad-Messdefinition (ohne Aufwand für bereits unterbrochene Animation):
+
+| Messpunkt (ms) | 48eea703 / Run 46313307873 | 7dc52d62 / Run 46314527911 | 9ef50852 / Run 46314639472 |
+| --- | ---: | ---: | ---: |
+| 720p max D-Pad → Flush | 11.271 | 6.995 | — |
+| 1080p max D-Pad → Flush | 24.084 | 14.954 | — |
+| 4K max D-Pad → Flush | 243.567 | 82.907 | 69.375 |
+| 4K warm Home aufgelöst | 264.283 | 86.462 | 72.654 |
+| 4K kaltes Home aufgelöst | 2883.419 | 1748.571 | 1584.146 |
+| 4K Hintergrund-Worker | 1709.854 | 687.353 | 534.251 |
+| 4K Peak RSS (KiB) | 242436 | 244260 | 244496 |
+
+Quellen: Jobs [141504404702](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/46313307873/job/141504404702), [141508270350](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/46314527911/job/141508270350), [141508624098](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/46314639472/job/141508624098). Kein isolierter CPU-Mikrobenchmark, keine physische HDMI-Latenz; CI-Runner-Streuung bleibt möglich. Die neue Messdefinition darf nicht unqualifiziert mit den älteren Zahlen verglichen werden. 100-ms-Ziel unter der erweiterten Definition und Speicherwirkung des größeren Framecaches noch offen, ebenso vollständige physische WARPy-/SkinDesigner-/TV-Abnahme, echter TVScraper und tatsächliche Core-Preview-Bytes. Keine Änderung am VDR-Core, Core-Repo, Ausgabeplugin oder AGENTS.md, keine Produktivinstallation.

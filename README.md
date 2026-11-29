@@ -81,7 +81,7 @@ Die GitHub-Actions-Matrix kompiliert gegen den unveränderten Upstream-VDR-Quell
 
 ## Core-Admin-Abhängigkeiten (0.8.0)
 
-Für die authentifizierte Suite-Verwaltung werden zusätzlich libcurl4-openssl-dev und libjson-c-dev beim Build benötigt. Die CI installiert diese Header für beide VDR-2.8-Versionen. Runtime benötigt die zugehörigen Bibliotheken; Paketierung und Real-Host-Einrichtung sind nicht Teil dieser Quellcode-CI.
+Für die authentifizierte Suite-Verwaltung werden zusätzlich libcurl4-openssl-dev und libjson-c-dev beim Build benötigt. Die CI installiert diese Header für beide VDR-2.8-Versionen. Runtime benötigt die zugehörigen Bibliotheken. Die optionale Paketdiagnose der bestehenden CI verwendet zusätzlich Ubuntu Resolute mit passendem yaVDR-vdr-dev; sie installiert nichts auf dem realen Host.
 
 ## Dokumente
 
@@ -99,13 +99,13 @@ Für die authentifizierte Suite-Verwaltung werden zusätzlich libcurl4-openssl-d
 
 **Kein Installationsversprechen:** Eine Quellcode-Skizze oder ein Git-Commit bedeutet nicht, dass das Plugin gegen die konkrete VDR-ABI gebaut und mit HbbTV, Teletext oder Medienwiedergabe getestet ist.
 
-## Aktueller Stand: 0.9.27-dev
+## Aktueller Stand: 0.9.28-dev
 
 Die native Aufnahme-Genreübersicht bezieht Kategorien und Mitglieder asynchron über `/api/v1/genres` und `/api/v1/genres/recordings` aus dem Core. Die kanonische Zuordnung ersetzt die historische lokale TVScraper-Genreklassifikation. Die VDR-Wiedergabe bleibt nativ: Nur der bereits vorhandene exakte native Match-Nachweis verbindet eine API-Aufnahme mit ihrem VDR-Pfad. Ordner und Alle-Aufnahmen bleiben auch ohne Core erreichbar.
 
 Aufnahme-Details, Fokus und Wiedergabe-Skin verwenden den gemeinsamen kanonischen Aufnahme-Leser mit nativen Fallback-Daten. TVScraper bleibt für native EPG-Daten zuständig. EPG-Bilddekodierung und lokale Skin-Bilder/Logos erfolgen außerhalb des UI-Threads; passive Skins übernehmen die fertigen Daten im vorhandenen Flush-Zyklus. Die Service-Aufrufe selbst behalten ihren VDR-Objekt-/Lock-Vertrag. Home-Animationen laufen ohne blockierende Sleeps, sichtbare Worker-Ergebnisse werden zusammengefasst. Die bestehende SSE-Verbindung invalidiert auch die negative Home-Preview-Fähigkeit nach einem Core-Epochenwechsel; bis zur Integration des Core-Preview-Vertrags bleiben autorisierte Originalbilder der Fallback.
 
-Die vorhandene optionale native CI-Diagnose misst mit unverändertem VDR 2.8.4 und Speicher-OSD sowohl den normalen als auch schnellen Dispatch bei 720p sowie Fast bei 1080p und 4K. Beispielsweise erreichte der Test bei 1080p maximal 22,209 ms D-Pad-zu-Flush, bei 4K 225,821 ms. Das sind keine HDMI-/TV-Messwerte. Die Messungen und offenen Abnahmekriterien stehen in der [Roadmap](docs/roadmap.md). Physische Ausgabe, TVScraper-Laufzeit, tatsächliche Core-Preview-Bytes und Debian-Paketbau auf passender Ziel-ABI sind separat zu prüfen. Historische Angaben zu älteren Versionen oben sind durch diesen Abschnitt überholt.
+Die vorhandene optionale native CI-Diagnose misst mit unverändertem VDR 2.8.4 und Speicher-OSD sowohl den normalen als auch schnellen Dispatch bei 720p sowie Fast bei 1080p und 4K. Die pixelgenaue Rasteroptimierung erreichte in Run 46314527911 bei 1080p maximal 14,954 ms und bei 4K 82,907 ms D-Pad-zu-Flush nach der damaligen Messdefinition. Die Messung wurde anschließend erweitert, um auch das Beenden einer laufenden Animation vor dem nächsten Tastendruck zu erfassen. Die 4K-Rahmen-Cache-Anpassung und erweiterte native Genre-/Detail-Regression sind im nachfolgenden Produktcode enthalten; aktuelle Nachweise siehe Roadmap. Das sind keine HDMI-/TV-Messwerte. Die Messungen und offenen Abnahmekriterien stehen in der [Roadmap](docs/roadmap.md). Physische Ausgabe, TVScraper-Laufzeit und tatsächliche Core-Preview-Bytes sind separat zu prüfen. Der Debian-Paketweg auf passender Ziel-ABI wurde für Produktcode 9ef50852 bereits erfolgreich gebaut und geprüft. Historische Angaben zu älteren Versionen oben sind durch diesen Abschnitt überholt.
 
 ## Lokales Debian-Paket
 
@@ -115,4 +115,4 @@ Mit zum Ziel-VDR passenden Entwicklungsheadern und den in `debian/control` angeg
 dpkg-buildpackage -b -us -uc
 ```
 
-Das Paket nutzt den VDR-API-Suffix aus pkg-config und die ABI-Abhängigkeit über das VDR-Debhelper-Addon. Der Build installiert nichts auf dem laufenden VDR. Die Paketierung ist für lokale Hardwaretests bestimmt; eine Veröffentlichung (einschließlich Lizenz- und Provenienzprüfung) ist noch nicht freigegeben.
+Das Paket nutzt den VDR-API-Suffix aus pkg-config und die ABI-Abhängigkeit über das VDR-Debhelper-Addon. Der isolierte Paketbau für SHA 9ef50852b8d6d27c32f65b47ae78c33fc3bdc344 war mit vdr-dev 2.8.3-0yavdr0~resolute erfolgreich: vdr-plugin-suiteosd_0.9.28~dev_amd64.deb, Depends: vdr-abi-2.8.3-0yavdr, API-Suffix 14. [Joblog](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/46314639472/job/141508624024). Das ist ein Paketbau-/Inhaltsnachweis, keine Installation. Der Build installiert nichts auf dem laufenden VDR. Die Paketierung ist für lokale Hardwaretests bestimmt; eine Veröffentlichung (einschließlich Lizenz- und Provenienzprüfung) ist noch nicht freigegeben.
