@@ -3,6 +3,8 @@ vdr-plugin-suiteosd (0.9.27~dev) unstable; urgency=medium
   * Load recording browser genre facets and membership from Public API v1.
   * Match native playback paths using the existing exact recording proof.
   * Cancel stale genre reads and refresh on native/SSE recording changes.
+  * Share canonical asynchronous recording metadata and artwork with native menu and replay skins.
+  * Remove the unused native recording TVScraper artwork path.
 
  -- VDR-Suite contributors <noreply@github.com>  Sun, 29 Nov 2026 22:20:00 +0100
 

@@ -9,6 +9,7 @@
 #include "artwork_decode.h"
 #include "scraper_detail.h"
 #include "recording_detail_view.h"
+#include "canonical_recording_skin.h"
 #include "web_palette.h"
 #include "pairing_dialog.h"
 #include "vendor/tvscraper/services.h"
@@ -83,6 +84,7 @@ struct Preview {
     std::string recorded;
     bool hasDetail = false;
     DetailMetadata detail;
+    SkinRecordingIdentity recording;
 
     void ReadScraper(cScraperVideo *video, bool fullDetail = false)
     {
@@ -189,8 +191,7 @@ class SuiteMenu final : public cSkinDisplayMenu {
     std::string lastPicture;
     Artwork cachedPicture;
     int cachedPictureW = 0, cachedPictureH = 0;
-    std::string heroAssetKey;
-    Artwork heroFanart, heroPoster;
+    SkinRecordingReader recordingReader;
     std::map<std::string,Artwork> heroPortraits;
 
     int X(int v) const { return v * width / 1600; }
@@ -262,9 +263,20 @@ class SuiteMenu final : public cSkinDisplayMenu {
             text(x, y, lines[i], font, fg, w);
     }
 
+    bool hasPreviewPicture() const {
+        return preview.recording.fileName.empty()?!preview.picture.empty():recordingReader.value().fanart.valid();
+    }
     void drawPicture(int x, int y, int w, int h)
     {
-        if (!osd || preview.picture.empty()) return;
+        if (!osd) return;
+        if(!preview.recording.fileName.empty()){
+            const auto &art=recordingReader.value().fanart;
+            if(!art.valid())return;
+            cImage image(cSize(art.width,art.height),art.argb.data());
+            osd->DrawImage(cPoint(X(x)+(X(w)-art.width)/2,Y(y)+(Y(h)-art.height)/2),image);
+            return;
+        }
+        if(preview.picture.empty())return;
         if (lastPicture != preview.picture || cachedPictureW != X(w) || cachedPictureH != Y(h)) {
             lastPicture = preview.picture;
             cachedPictureW = X(w); cachedPictureH = Y(h);
@@ -435,11 +447,11 @@ class SuiteMenu final : public cSkinDisplayMenu {
         if (!preview.meta.empty())
             drawParagraph(preview.meta, x, y + 179, w, y + 275,
                           small, kCyan, 27);
-        if (!preview.picture.empty()) {
+        if (hasPreviewPicture()) {
             rect(x, y + 284, w, 198, kCard);
             drawPicture(x + 8, y + 291, w - 16, 183);
         }
-        const int descY = preview.picture.empty() ? y + 299 : y + 498;
+        const int descY = !hasPreviewPicture() ? y + 299 : y + 498;
         if (!preview.description.empty())
             drawParagraph(preview.description, x, descY, w, y + h - 11,
                           small, kWhite, 26);
@@ -453,14 +465,9 @@ class SuiteMenu final : public cSkinDisplayMenu {
             auto detail=preview.detail;
             if(detail.title.empty()) detail.title=preview.title;
             if(detail.episode.empty()) detail.episode=preview.subtitle;
-            const std::string key=detail.fanartPath+"\n"+detail.posterPath;
-            if(heroAssetKey!=key) {
-                heroAssetKey=key;
-                heroFanart=LoadDetailArtwork(detail.fanartPath,X(1050),Y(500),true);
-                heroPoster=LoadDetailArtwork(detail.posterPath,X(262),Y(402));
-            }
+            const auto &art=recordingReader.value();
             DrawRecordingHero(osd,width,height,heading,bodyFont,small,detail,
-                preview.title,preview.recorded,rawText,heroFanart,heroPoster,
+                preview.title,preview.recorded,rawText,art.fanart,art.poster,
                 firstTextLine,nullptr,heroPortraits);
             // The native VDR menu owns keys. Do not advertise inactive actions.
             text(48,568,"Pfeile: Text scrollen · Interaktive Personensuche im Suite-Aufnahmenbrowser",
@@ -629,13 +636,8 @@ public:
             info.subtitle = details && details->ShortText() ? details->ShortText() : "";
             info.description = details && details->Description() ? details->Description() : "";
             info.meta = timeText(recording->Start());
+            info.recorded=info.meta;info.recording=CopySkinRecording(recording);
             info.hasDetail = true;
-            cPlugin *scraper = cPluginManager::GetPlugin("tvscraper");
-            if (scraper) {
-                cGetScraperVideo request(nullptr, recording);
-                if (scraper->Service("GetScraperVideo", &request) && request.m_scraperVideo)
-                    info.ReadScraper(request.m_scraperVideo.get());
-            }
             pendingPreview = std::move(info);
             pendingPreviewIndex = index;
         }
@@ -726,13 +728,8 @@ public:
             recording->Info()->Description() : "";
         preview.meta = timeText(recording->Start());
         preview.recorded = preview.meta;
+        preview.recording=CopySkinRecording(recording);
         preview.hasDetail = true;
-        cPlugin *scraper = cPluginManager::GetPlugin("tvscraper");
-        if (scraper) {
-            cGetScraperVideo request(nullptr, recording);
-            if (scraper->Service("GetScraperVideo", &request) && request.m_scraperVideo)
-                preview.ReadScraper(request.m_scraperVideo.get(), true);
-        }
         rawText = preview.description;
         if (!preview.detail.people.empty()) rawText += "\n\nMITWIRKENDE\n" + CreditText(preview.detail);
     }
@@ -755,6 +752,21 @@ public:
     void Flush() override
     {
         if (!osd) return;
+        const bool full=mode==Body::Recording;
+        const auto &canonical=recordingReader.read(preview.recording,full?X(262):0,full?Y(402):0,
+            full?X(1050):X(427),full?Y(500):Y(183),!full);
+        if(!preview.recording.fileName.empty()){
+            preview.detail=canonical.metadata;
+            preview.title=canonical.metadata.title;preview.subtitle=canonical.metadata.episode;
+            preview.description=canonical.metadata.overview;
+            preview.meta=preview.recorded;
+            const auto facts=HeroFacts(preview.detail);
+            if(!facts.empty())preview.meta+="  ·  "+facts;
+            if(full){
+                rawText=preview.description;
+                if(!preview.detail.people.empty())rawText+="\n\nMITWIRKENDE\n"+CreditText(preview.detail);
+            }
+        }
         drawChrome();
         if(mode==Body::Items&&title==kPairingDialogTitle&&firstItem==0&&int(rows.size())>=PairRows)
             drawPairingDialog();

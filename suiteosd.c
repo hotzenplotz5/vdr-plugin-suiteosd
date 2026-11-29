@@ -23,6 +23,7 @@
 #include "cinematic_home.h"
 #include "scraper_detail.h"
 #include "recording_detail_view.h"
+#include "canonical_recording_skin.h"
 #include "search_navigation.h"
 #include "vendor/tvscraper/services.h"
 
@@ -572,15 +573,13 @@ class NativeHomeCache {
     struct Work {
         std::string key;
         Programme programme;
-        Recording recording;
-        bool epg=false,focus=false,logoOnly=false,visible=false;
+        bool focus=false,logoOnly=false,visible=false;
         int w=0,h=0,logoW=0,logoH=0,pad=0;
         unsigned long generation=0;
     };
     struct Result {
         Work work;
         suiteosd::Artwork poster,logo;
-        suiteosd::DetailMetadata title;
         NativeFocusPreview preview;
         bool missing=false;
     };
@@ -770,11 +769,10 @@ class NativeHomeCache {
         // Resolve VDR pointers and TVScraper on the existing VDR main thread.
         // Never retain a pointer or a VDR lock during file IO/decode.
         std::string path;
-        suiteosd::DetailMetadata title;
         NativeFocusPreview preview;
         const auto began=Clock::now();
         auto *scraper=cPluginManager::GetPlugin("tvscraper");
-        if(!work.logoOnly&&work.epg&&scraper){
+        if(!work.logoOnly&&scraper){
             LOCK_CHANNELS_READ;
             LOCK_SCHEDULES_READ;
             const auto *ch=Channels?Channels->GetByNumber(work.programme.channelNumber):nullptr;
@@ -789,31 +787,11 @@ class NativeHomeCache {
                         cOrientations(eOrientation::portrait,eOrientation::landscape,eOrientation::banner),true).path;
                 }
             }
-        }else if(!work.logoOnly&&!work.epg){
-            LOCK_RECORDINGS_READ;
-            const auto *r=Recordings?Recordings->GetByName(work.recording.fileName.c_str()):nullptr;
-            if(r&&r->Start()==work.recording.start){
-                if(work.focus){preview.duration=r->LengthInSeconds();if(r->Info()&&r->Info()->ChannelName())preview.channel=r->Info()->ChannelName();}
-                if(scraper){
-                    cGetScraperVideo req(nullptr,r);
-                    ++scraperCalls;
-                    if(scraper->Service("GetScraperVideo",&req)&&req.m_scraperVideo){
-                        auto *video=req.m_scraperVideo.get();
-                        if(work.focus)preview.metadata=suiteosd::ReadScraperDetail(video);
-                        else{
-                            video->getOverview(&title.title,&title.episode,nullptr,nullptr,nullptr,nullptr,nullptr);
-                            title.season=video->getSeasonNumber();title.episodeNumber=video->getEpisodeNumber();
-                            path=video->getImage(cImageLevels(eImageLevel::episodeMovie,eImageLevel::seasonMovie,eImageLevel::tvShowCollection),
-                                cOrientations(eOrientation::portrait,eOrientation::landscape),true).path;
-                        }
-                    }
-                }
-            }
         }
         scraperUs+=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-began).count();
         inFlight=work.key;inFlightVisible=work.visible;
-        job=suiteosd::dispatchAsync("native_art_submit",[work=std::move(work),path=std::move(path),title=std::move(title),preview=std::move(preview)]() mutable {
-            Result result;result.work=std::move(work);result.title=std::move(title);
+        job=suiteosd::dispatchAsync("native_art_submit",[work=std::move(work),path=std::move(path),preview=std::move(preview)]() mutable {
+            Result result;result.work=std::move(work);
             const auto &w=result.work;
             if(w.logoOnly){
                 result.logo=suiteosd::LoadArtwork(suiteosd::FindChannelLogo(w.programme.channel,""),w.logoW,w.logoH);
@@ -828,12 +806,10 @@ class NativeHomeCache {
             }
             result.poster=suiteosd::CoverHomePoster(suiteosd::LoadArtwork(path,std::min(1024,w.w*2),std::min(1024,w.h*2)),w.w,w.h,0,0xFF061626u);
             result.missing=!result.poster.valid();
-            if(w.epg){
-                result.logo=suiteosd::LoadArtwork(suiteosd::FindChannelLogo(w.programme.channel,""),w.logoW,w.logoH);
-                if(!result.poster.valid()&&result.logo.valid())
-                    result.poster={w.w,w.h,std::vector<uint32_t>(size_t(w.w)*w.h,0xFF061626u)};
-                suiteosd::CinematicLogo(result.poster,result.logo,w.pad);
-            }
+            result.logo=suiteosd::LoadArtwork(suiteosd::FindChannelLogo(w.programme.channel,""),w.logoW,w.logoH);
+            if(!result.poster.valid()&&result.logo.valid())
+                result.poster={w.w,w.h,std::vector<uint32_t>(size_t(w.w)*w.h,0xFF061626u)};
+            suiteosd::CinematicLogo(result.poster,result.logo,w.pad);
             return result;
         });
     }
@@ -873,18 +849,14 @@ class NativeHomeCache {
         artwork.emplace(key,std::move(result.poster));
         }
         if(result.missing)missing[key]=true;
-        if(!result.work.epg){
-            if(titles.size()>=512)titles.evictOldest();
-            titles.insertOrAssign(result.work.recording.fileName,std::move(result.title));
-        }else if(logos.find(result.work.programme.channel)==logos.end()){
+        if(logos.find(result.work.programme.channel)==logos.end()){
             if(logos.size()>=128)logos.evictOldest();
             logos.emplace(result.work.programme.channel,std::move(result.logo));
         }
-        if(menu&&(changed||!result.work.epg))dirty.push_back(key);
+        if(menu&&changed)dirty.push_back(key);
     }
 public:
     suiteosd::HomeLru<std::string,suiteosd::Artwork> artwork,logos;
-    suiteosd::HomeLru<std::string,suiteosd::DetailMetadata> titles;
     suiteosd::HomeLru<std::string,NativeFocusPreview> focusPreviews;
     std::array<suiteosd::Artwork,2> backgrounds;
     suiteosd::HomeLru<std::array<int,7>,suiteosd::CinemaPatch> frames;
@@ -895,11 +867,8 @@ public:
     static std::string programmeKey(const Programme &p){
         return "epg:"+std::to_string(p.channelNumber)+":"+p.channel+":"+std::to_string(p.eventId)+":"+std::to_string(p.start);
     }
-    static std::string recordingKey(const Recording &r,int w,int h){
-        return "rec:"+r.fileName+":"+std::to_string(w)+":"+std::to_string(h)+":"+std::to_string(r.start);
-    }
     void reset(){
-        ++generation;pending.clear();missing.clear();artwork.clear();titles.clear();logos.clear();focusPreviews.clear();backgrounds={};frames.clear();glyphs.clear();graphicsReady_=false;++graphicsRevision_;
+        ++generation;pending.clear();missing.clear();artwork.clear();logos.clear();focusPreviews.clear();backgrounds={};frames.clear();glyphs.clear();graphicsReady_=false;++graphicsRevision_;
         dirty.clear();evicted.clear();nativePrimeRequested=true;publicPrimeCancel.store(true);publicPrimeRequested=true;privateArtwork.clear();
     }
     void setSize(int w,int h){
@@ -927,22 +896,15 @@ public:
 
     std::size_t pixelBytes()const{return artwork.totalWeight(bytes)+logos.totalWeight(bytes);}
     const suiteosd::Artwork &programme(const Programme &p,bool visible=true){
-        Work w;w.key=programmeKey(p);w.programme=p;w.epg=true;
+        Work w;w.key=programmeKey(p);w.programme=p;
         w.w=HL::posterW*width/1600;w.h=HL::posterH*height/900;
         w.logoW=std::max(1,49*width/1600);w.logoH=std::max(1,30*height/900);w.pad=std::max(2,8*width/1600);
         return queue(std::move(w),visible);
     }
-    const suiteosd::Artwork &recording(const Recording &r,bool visible=true){
-        Work w;w.key=recordingKey(r,HL::posterW,HL::posterH);w.recording=r;
-        w.w=HL::posterW*width/1600;w.h=HL::posterH*height/900;
-        return queue(std::move(w),visible);
-    }
     static std::string focusProgrammeKey(const Programme &p){return "focus:"+programmeKey(p);}
-    static std::string focusRecordingKey(const Recording &r){return "focus:"+recordingKey(r,0,0);}
-    void requestFocus(const Programme *p,const Recording *r,bool visible=true){
-        if(stopped||(!p&&!r))return;
-        Work w;w.focus=true;w.epg=p!=nullptr;
-        if(p){w.programme=*p;w.key=focusProgrammeKey(*p);}else{w.recording=*r;w.key=focusRecordingKey(*r);}
+    void requestFocus(const Programme &p,bool visible=true){
+        if(stopped)return;
+        Work w;w.focus=true;w.programme=p;w.key=focusProgrammeKey(p);
         if(focusPreviews.find(w.key)!=focusPreviews.end())return;
         if(inFlight==w.key){inFlightVisible|=visible;return;}
         w.visible=visible;
@@ -1025,7 +987,7 @@ public:
             const auto &snapshot=preparedSnapshot;
             for(size_t i=0;i<HL::columns&&i<snapshot.now.size();++i)programme(snapshot.now[i],false);
             for(size_t i=0;i<HL::columns&&i<snapshot.next.size();++i)programme(snapshot.next[i],false);
-            if(snapshot.live.channelNumber>0){requestLogo(snapshot.live.channel,false);requestFocus(&snapshot.live,nullptr,false);}
+            if(snapshot.live.channelNumber>0){requestLogo(snapshot.live.channel,false);requestFocus(snapshot.live,false);}
             // Suite recording artwork is prepared by the authorized public reader, not TVScraper.
             for(size_t i=HL::columns;i<2*HL::columns&&i<snapshot.now.size();++i)programme(snapshot.now[i],false);
             for(size_t i=HL::columns;i<2*HL::columns&&i<snapshot.next.size();++i)programme(snapshot.next[i],false);
@@ -1054,6 +1016,8 @@ public:
         retiredReads.clear(); // joining outstanding cancelled reads is safe at plugin shutdown
     }
 };
+
+NativeHomeCache *skinReadOwner=nullptr;
 
 void retireRecordingDetail(NativeHomeCache *cache,suiteosd::DispatchFuture<RecordingDetailReadback> job){
     if(cache)cache->retireDetail(std::move(job));
@@ -1181,8 +1145,6 @@ private:
     suiteosd::HomeLru<std::string,RecordingMeta> recordingMeta;
     suiteosd::DispatchFuture<RecordingDetailReadback> cardJob,publicFocusJob;
     suiteosd::HomeLru<std::string,NativeFocusPreview> publicFocusPreviews;
-    // Titles are copied together with the portrait path, not obtained by a second scraper request.
-    suiteosd::HomeLru<std::string, suiteosd::DetailMetadata> &homeRecordingTitles=nativeHome.titles;
     std::map<std::string, RecordingDetailImage> recordingDetailImages;
     std::map<std::string,suiteosd::CoreSearchRecording> detailRows;
     suiteosd::DispatchFuture<RecordingDetailReadback> detailJob;
@@ -1926,11 +1888,6 @@ private:
             if(auto old=recordingMeta.find(fileName);old!=recordingMeta.end())forgetComposite(old->second.artwork);
             recordingMeta.erase(fileName);
             nativeHome.cancelPending();
-            homeRecordingTitles.erase(fileName);
-            const auto prefix="rec:"+fileName+":";
-            homeArtwork.eraseIf([&](const auto &key,const auto &art){
-                if(key.rfind(prefix,0)!=0)return false;forgetComposite(art);return true;
-            });
             ++homePosterRevision;
             recordingDetailImages.erase(fileName);
             cancelGenreRead();
@@ -2374,6 +2331,7 @@ private:
                     }else{
                         suiteosd::CoreSearchEvent detail;
                         const auto status=client.publicRecordingDetail(card.recording,detail,true);
+                        if(status.http==404){++result.unmatched;continue;}
                         if(!status.ok){result.status=status;return result;}
                         entry.fileName=suiteosd::matchNativeRecording(card.recording,detail.nativeMatchProof,names);
                         if(entry.fileName.empty()){++result.unmatched;continue;}
@@ -2971,7 +2929,7 @@ private:
         auto cached=cache.find(key);
         if(cached!=cache.end())focusPending=false;
         if(focusPending&&std::chrono::steady_clock::now()-focusSince>=std::chrono::milliseconds(220)){
-            if(p){nativeHome.requestFocus(p,nullptr);focusPending=false;}
+            if(p){nativeHome.requestFocus(*p);focusPending=false;}
             else if((rec||publicCard)&&!publicFocusJob.valid()){
                 Recording native;
                 suiteosd::CoreSearchRecording row;
@@ -5656,8 +5614,18 @@ public:
         const bool cardChanged=finishRecordingCard();
         if(recordingsActive&&!browserDetails&&!browserDeleteConfirm){
             if(seenNativeRevision!=nativeHome.snapshotRevision()){
-                refreshHomeSnapshot(false,true);cancelGenreRead();refreshBrowser();draw();
-            }else ensureGenreRead();
+                seenNativeRevision=nativeHome.snapshotRevision();
+                if(const auto *snapshot=nativeHome.snapshot()){
+                    const auto &incoming=snapshot->recordings;
+                    const bool same=incoming.size()==data.recordings.size()&&std::equal(incoming.begin(),incoming.end(),
+                        data.recordings.begin(),[](const Recording &a,const Recording &b){
+                            return a.fileName==b.fileName&&a.start==b.start&&a.title==b.title&&
+                                a.baseName==b.baseName&&a.description==b.description;
+                        });
+                    if(!same){data.recordings=incoming;cancelGenreRead();refreshBrowser();draw();}
+                }
+            }
+            ensureGenreRead();
         }
         const bool genreChanged=finishGenreRead();
         if(genreChanged&&osd&&recordingsActive)draw();
@@ -6139,8 +6107,8 @@ class cPluginSuiteOsd final : public cPlugin {
     NativeHomeCache nativeHome;
 public:
     void MainThreadHook() override {nativeHome.tick();}
-    void Stop() override {nativeHome.stop();}
-    bool Start() override { suiteosd::RegisterSuiteSkin(); return true; }
+    void Stop() override {skinReadOwner=nullptr;nativeHome.stop();}
+    bool Start() override { skinReadOwner=&nativeHome;suiteosd::RegisterSuiteSkin(); return true; }
     const char *Version() override { return VERSION; }
     const char *Description() override { return tr(DESCRIPTION); }
     const char *MainMenuEntry() override { return tr("VDR Suite"); }
@@ -6168,5 +6136,70 @@ public:
     }
 };
 } // namespace
+
+namespace suiteosd {
+SkinRecordingIdentity CopySkinRecording(const cRecording *recording)
+{
+    SkinRecordingIdentity copy;
+    if(!recording)return copy;
+    copy.fileName=recording->FileName()?recording->FileName():"";
+    const cString base=recording->BaseName();
+    copy.title=*base?*base:(recording->Name()?recording->Name():"");
+    if(const auto *info=recording->Info()){
+        if(info->ShortText())copy.subtitle=info->ShortText();
+        if(info->Description())copy.description=info->Description();
+    }
+    return copy;
+}
+SkinRecordingReader::~SkinRecordingReader(){clear();}
+void SkinRecordingReader::clear()
+{
+    if(cancel)cancel->store(true);
+    if(job.valid()&&skinReadOwner)skinReadOwner->retireDetail(std::move(job));
+    else if(job.valid())job={}; // only possible outside the running plugin lifecycle
+    cancel.reset();identity={};result={};pw=ph=fw=fh=0;
+}
+const SkinRecordingReadback &SkinRecordingReader::read(const SkinRecordingIdentity &recording,
+    int posterW,int posterH,int fanartW,int fanartH,bool homePreview)
+{
+    if(recording.fileName.empty()){
+        if(!identity.fileName.empty())clear();
+        return result;
+    }
+    posterW=std::clamp(posterW,0,1024);posterH=std::clamp(posterH,0,1024);
+    fanartW=std::clamp(fanartW,0,1024);fanartH=std::clamp(fanartH,0,1024);
+    const auto profile=gProfileRevision.load();
+    const auto revision=skinReadOwner?skinReadOwner->recordingRevision():0;
+    if(!(identity==recording)||pw!=posterW||ph!=posterH||fw!=fanartW||fh!=fanartH||
+        preview!=homePreview||profileRevision!=profile||recordingRevision!=revision){
+        clear();identity=recording;pw=posterW;ph=posterH;fw=fanartW;fh=fanartH;preview=homePreview;
+        profileRevision=profile;recordingRevision=revision;
+        result.metadata.title=identity.title;result.metadata.episode=identity.subtitle;result.metadata.overview=identity.description;
+        result.status="VDR-Aufnahmedaten";
+        if(skinReadOwner){
+            cancel=std::make_shared<std::atomic<bool>>(false);
+            Recording native;native.fileName=identity.fileName;native.baseName=identity.title;native.description=identity.description;
+            const std::string origin=gCoreUrl,path=deviceProfilePath(),subtitle=identity.subtitle;
+            auto token=cancel;
+            try{
+                job=dispatchAsync("skin_recording_submit",[native,origin,path,subtitle,posterW,posterH,fanartW,fanartH,homePreview,token]{
+                    auto readback=readCanonicalRecording(native,{},origin,path,posterW,posterH,fanartW,fanartH,homePreview,0,token);
+                    SkinRecordingReadback out;
+                    out.metadata=std::move(readback.image.metadata);out.poster=std::move(readback.image.poster);
+                    out.fanart=std::move(readback.image.fanart);out.status=std::move(readback.image.status);
+                    out.canonical=readback.image.canonical;
+                    if(!out.canonical)out.metadata.episode=subtitle;
+                    return out;
+                },token);
+            }catch(const std::exception &){result.status="Suite-Metadaten nicht verfügbar";}
+        }
+    }
+    if(job.valid()&&job.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+        try{result=job.get();}
+        catch(const std::exception &){result.status="Suite-Metadaten nicht verfügbar";}
+    }
+    return result;
+}
+} // namespace suiteosd
 
 VDRPLUGINCREATOR(cPluginSuiteOsd);

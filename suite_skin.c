@@ -1,12 +1,13 @@
 /*
  * VDR Suite Skin: TV and replay OSD.
  * The VDR core retains remote-key handling and playback ownership.
- * TVScraper is an optional, local VDR service; no external API is involved.
+ * TVScraper supplies native EPG; recording metadata uses canonical Suite reads.
  */
 #include "artwork_decode.h"
 #include "logo_locator.h"
 #include "web_palette.h"
 #include "skin_registration.h"
+#include "canonical_recording_skin.h"
 #include "vendor/tvscraper/services.h"
 
 #include <vdr/epg.h>
@@ -186,10 +187,14 @@ public:
             lastImagePath = path;
             cachedImage = LoadArtwork(path, W(270), H(156));
         }
-        if (!cachedImage.valid()) return;
-        cImage img(cSize(cachedImage.width, cachedImage.height), cachedImage.argb.data());
-        osd->DrawImage(cPoint(W(1275) + (W(270) - cachedImage.width) / 2,
-                              H(31) + (H(156) - cachedImage.height) / 2), img);
+        picture(cachedImage);
+    }
+    void picture(const Artwork &image)
+    {
+        if(!osd||!image.valid())return;
+        cImage img(cSize(image.width,image.height),image.argb.data());
+        osd->DrawImage(cPoint(W(1275)+(W(270)-image.width)/2,
+                              H(31)+(H(156)-image.height)/2),img);
     }
     void setLogo(const std::string &path)
     {
@@ -294,6 +299,8 @@ class DisplayReplay final : public cSkinDisplayReplay {
     std::string title;
     std::string currentTime, totalTime, jump, message;
     Media media;
+    SkinRecordingIdentity recordingIdentity;
+    SkinRecordingReader recordingReader;
     int current = 0, total = 0;
     bool play = true, forward = true;
     int speed = -1;
@@ -310,12 +317,7 @@ public:
             if (recording->Info()->Description())
                 media.description = recording->Info()->Description();
         }
-        cPlugin *scraper = cPluginManager::GetPlugin("tvscraper");
-        if (scraper && recording) {
-            cGetScraperVideo request(nullptr, recording);
-            if (scraper->Service("GetScraperVideo", &request) && request.m_scraperVideo)
-                media.fromScraper(request.m_scraperVideo.get());
-        }
+        recordingIdentity=CopySkinRecording(recording);
     }
     void SetTitle(const char *value) override { if (value) title = value; }
     void SetMode(bool Play, bool Forward, int Speed) override
@@ -336,14 +338,21 @@ public:
                      (forward ? "VORLAUF" : "RÜCKLAUF") : "WIEDERGABE",
                      2, white, 269);
         canvas.rect(339, 29, 342, 199, accent);
-        canvas.label(367, 28, media.title.empty() ? title : media.title,
-                     0, white, 869);
-        canvas.label(369, 84, media.subtitle, 1, muted, 860);
+        const auto &canonical=recordingReader.read(recordingIdentity,0,0,canvas.W(270),canvas.H(156),true);
+        Media display=media;
+        if(canonical.canonical){
+            const auto &d=canonical.metadata;
+            display.title=d.title;display.subtitle=d.episode;display.description=d.overview;
+            display.release=d.release;display.genres=joinGenres(d.genres);display.runtime=d.runtime;
+            display.season=d.season;display.episode=d.episodeNumber;display.rating=d.rating;
+        }
+        canvas.label(367, 28, display.title.empty() ? title : display.title,0,white,869);
+        canvas.label(369, 84, display.subtitle, 1, muted, 860);
         canvas.label(369, 120, currentTime + " / " + totalTime, 1, white, 741);
         canvas.progress(369, 165, 1129, total > 0 ? int(100LL * current / total) : 0);
         canvas.label(369, 192, !jump.empty() ? jump :
-                     (!message.empty() ? message : media.facts()), 2, muted, 830);
-        canvas.picture(media.fanartPath);
+                     (!message.empty() ? message : display.facts()), 2, muted, 830);
+        canvas.picture(canonical.fanart);
         canvas.flush();
     }
 };
