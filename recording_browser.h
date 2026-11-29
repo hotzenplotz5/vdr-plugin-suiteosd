@@ -1,8 +1,6 @@
 #ifndef SUITEOSD_RECORDING_BROWSER_H
 #define SUITEOSD_RECORDING_BROWSER_H
 
-#include "vendor/vdr-suite/CanonicalGenreRegistry.h"
-
 #include <algorithm>
 #include <ctime>
 #include <map>
@@ -19,7 +17,6 @@ struct BrowserRecording {
     std::string name;         // cRecording::Name(), with VDR's '~' folder delimiter
     std::string title;        // cRecording::BaseName()
     time_t start = 0;
-    std::vector<std::string> genres; // TVScraper; empty means "Ohne Genre"
 };
 
 struct BrowserEntry {
@@ -47,6 +44,9 @@ struct RecordingBrowser {
     int firstVisible = 0;
     std::vector<BrowserRecording> source;
     std::vector<BrowserEntry> entries;
+    // The Core owns the genre IDs, labels, counts and recording membership.
+    std::vector<BrowserEntry> genreFacets, genreMembers;
+    std::string genreMemberKey;
 
     static std::string ParentFolder(const std::string &value)
     {
@@ -59,19 +59,6 @@ struct RecordingBrowser {
         if (!recording.title.empty()) return recording.title;
         const size_t delimiter = recording.name.rfind('~');
         return delimiter == std::string::npos ? recording.name : recording.name.substr(delimiter + 1);
-    }
-
-    static std::set<std::string> GenreLabels(const BrowserRecording &rec)
-    {
-        static const CanonicalGenreRegistry registry;
-        std::set<std::string> labels;
-        for (const auto &raw : rec.genres) {
-            const auto canonical = registry.classify(raw);
-            if (canonical.id != "unclassified" && !canonical.labelDe.empty())
-                labels.insert(canonical.labelDe);
-        }
-        if (labels.empty()) labels.insert("Ohne Genre");
-        return labels;
     }
 
     void Refresh()
@@ -106,25 +93,17 @@ struct RecordingBrowser {
                 entry.count = child.second;
                 entries.push_back(std::move(entry));
             }
-        } else if (view == View::Genres && genre.empty()) {
-            std::map<std::string, int> counts;
-            for (const BrowserRecording &rec : source) {
-                for (const auto &label : GenreLabels(rec))
-                    ++counts[label];
-            }
-            for (const auto &item : counts) {
-                BrowserEntry entry;
-                entry.kind = BrowserEntry::Kind::Genre;
-                entry.title = entry.path = item.first;
-                entry.count = item.second;
-                entries.push_back(std::move(entry));
+        } else if (view == View::Genres) {
+            if (genre.empty())
+                entries = genreFacets;
+            else if (genre == genreMemberKey) {
+                std::set<std::string> local;
+                for (const auto &rec : source) local.insert(rec.fileName);
+                for (const auto &entry : genreMembers)
+                    if (local.count(entry.fileName)) entries.push_back(entry);
             }
         } else {
             for (const BrowserRecording &rec : source) {
-                if (view == View::Genres) {
-                    if (GenreLabels(rec).count(genre) == 0)
-                        continue;
-                }
                 BrowserEntry entry;
                 entry.kind = BrowserEntry::Kind::Recording;
                 entry.title = DisplayName(rec);

@@ -64,7 +64,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.26-dev";
+static const char *VERSION = "0.9.27-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -1190,7 +1190,17 @@ private:
     unsigned long detailGeneration=0;
     suiteosd::CreditNavigation detailCastNav;
     std::map<std::string, suiteosd::Artwork> detailCastCache;
-    std::map<std::string, std::vector<std::string>> recordingGenres;
+    struct GenreReadback {
+        std::string key;
+        suiteosd::CoreStatus status;
+        std::vector<suiteosd::BrowserEntry> entries;
+        std::map<std::string,suiteosd::CoreSearchRecording> rows;
+        std::size_t unmatched=0;
+    };
+    suiteosd::DispatchFuture<GenreReadback> genreJob;
+    std::shared_ptr<std::atomic<bool>> genreCancel=std::make_shared<std::atomic<bool>>(false);
+    std::string genreRequested, genreNotice;
+    bool genreAttempted=false;
     suiteosd::RecordingBrowser recordingBrowser;
     bool recordingsActive = false;
     bool photosActive = false;
@@ -1923,7 +1933,7 @@ private:
             });
             ++homePosterRevision;
             recordingDetailImages.erase(fileName);
-            recordingGenres.erase(fileName);
+            cancelGenreRead();
             refreshHomeSnapshot();
             refreshBrowser();
             browserNotice = "Aufnahme gelöscht";
@@ -2036,6 +2046,7 @@ private:
             default: return osContinue;
             }
         }
+        if(recordingsActive)ensureGenreRead();
         draw();
         return osContinue;
     }
@@ -2316,34 +2327,107 @@ private:
         return nullptr;
     }
 
-    const std::vector<std::string> &genresFor(const Recording &item)
+    void cancelGenreRead()
     {
-        const auto cached = recordingGenres.find(item.fileName);
-        if (cached != recordingGenres.end())
-            return cached->second;
+        genreCancel->store(true);
+        nativeHome.retireDetail(std::move(genreJob));
+        genreCancel=std::make_shared<std::atomic<bool>>(false);
+        genreAttempted=false;
+    }
 
-        std::vector<std::string> genres;
-        const auto art = recordingMeta.find(item.fileName);
-        if (art != recordingMeta.end()) {
-            genres = art->second.genres;
-        } else if (cPlugin *scraper = cPluginManager::GetPlugin("tvscraper")) {
-            // Genre is a native TVScraper attribute, not an HTTP metadata
-            // endpoint. Copy it under VDR's recordings read lock.
-            LOCK_RECORDINGS_READ;
-            const cRecording *rec = Recordings ?
-                Recordings->GetByName(item.fileName.c_str()) : nullptr;
-            if (rec) {
-                cGetScraperVideo request(nullptr, rec);
-                if (scraper->Service("GetScraperVideo", &request) && request.m_scraperVideo) {
-                    request.m_scraperVideo->getMovieOrTv(
-                        nullptr, nullptr, nullptr, nullptr,
-                        &genres, nullptr, nullptr, nullptr, nullptr, nullptr,
-                        nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-                        nullptr, nullptr, nullptr, nullptr, nullptr);
+    void ensureGenreRead()
+    {
+        if(recordingBrowser.view!=suiteosd::RecordingBrowser::View::Genres){
+            if(genreJob.valid())cancelGenreRead();
+            genreAttempted=false;genreNotice.clear();return;
+        }
+        const auto key=recordingBrowser.genre;
+        if(genreAttempted&&genreRequested==key)return;
+        if(genreJob.valid())cancelGenreRead();
+        genreAttempted=true;genreRequested=key;
+        genreNotice="Suite-Genres werden geladen …";
+        const std::string origin=gCoreUrl,profile=deviceProfilePath();
+        std::vector<std::string> names;
+        if(!key.empty())for(const auto &rec:data.recordings)names.push_back(rec.fileName);
+        auto cancel=genreCancel;
+        genreJob=suiteosd::dispatchAsync("genre_submit",[key,origin,profile,names=std::move(names),cancel]{
+            GenreReadback result;result.key=key;
+            suiteosd::CoreAdminClient client(origin);
+            suiteosd::DeviceCredential saved;
+            if(!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved)){
+                result.status={false,0,"Keine Geräteanmeldung"};return result;
+            }
+            std::set<std::string> seen;
+            for(int offset=0;!cancel->load();){
+                suiteosd::CoreHomePage page;
+                result.status=client.publicHomePage("default",key.empty()?suiteosd::HomeKind::Genres:suiteosd::HomeKind::Genre,
+                    key,30,offset,0,page);
+                if(!result.status.ok)return result;
+                for(const auto &card:page.cards){
+                    if(cancel->load())return result;
+                    if(!seen.insert(card.key).second)continue;
+                    suiteosd::BrowserEntry entry;
+                    entry.title=card.title;
+                    if(key.empty()){
+                        entry.kind=suiteosd::BrowserEntry::Kind::Genre;entry.path=card.key;
+                        entry.count=static_cast<int>(std::min<std::int64_t>(card.count,2147483647));
+                    }else{
+                        suiteosd::CoreSearchEvent detail;
+                        const auto status=client.publicRecordingDetail(card.recording,detail,true);
+                        if(!status.ok){result.status=status;return result;}
+                        entry.fileName=suiteosd::matchNativeRecording(card.recording,detail.nativeMatchProof,names);
+                        if(entry.fileName.empty()){++result.unmatched;continue;}
+                        if(!result.rows.emplace(entry.fileName,card.recording).second)continue;
+                        if(!detail.recordingMetadata.title.empty())entry.title=detail.recordingMetadata.title;
+                    }
+                    result.entries.push_back(std::move(entry));
+                }
+                if(!page.hasMore)break;
+                if(page.nextOffset<=offset||page.nextOffset>1000000){
+                    result.status={false,0,"Ungültige Genre-Seitenfolge"};return result;
+                }
+                offset=page.nextOffset;
+            }
+            return result;
+        },cancel);
+    }
+
+    bool finishGenreRead()
+    {
+        if(!genreJob.valid()||genreJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready||
+            browserDetails||browserDeleteConfirm)return false;
+        try{
+            auto result=genreJob.get();
+            if(!recordingsActive||recordingBrowser.view!=suiteosd::RecordingBrowser::View::Genres||
+                result.key!=recordingBrowser.genre)return false;
+            std::string selected;
+            if(const auto *entry=recordingBrowser.Selected())
+                selected=entry->kind==suiteosd::BrowserEntry::Kind::Genre?entry->path:entry->fileName;
+            if(result.status.ok){
+                if(result.key.empty())recordingBrowser.genreFacets=std::move(result.entries);
+                else{
+                    recordingBrowser.genreMemberKey=result.key;
+                    recordingBrowser.genreMembers=std::move(result.entries);
+                    for(auto &row:result.rows)detailRows[row.first]=std::move(row.second);
+                }
+                genreNotice=result.unmatched?std::to_string(result.unmatched)+" Aufnahmen ohne exakten lokalen Identitätsnachweis":"";
+            }else{
+                if(result.status.http==401||result.status.http==403){
+                    recordingBrowser.genreFacets.clear();recordingBrowser.genreMembers.clear();
+                }
+                genreNotice="Suite-Genres nicht verfügbar: "+result.status.message;
+            }
+            recordingBrowser.Refresh();
+            if(!selected.empty())for(int i=0;i<int(recordingBrowser.entries.size());++i){
+                const auto &entry=recordingBrowser.entries[i];
+                if((entry.kind==suiteosd::BrowserEntry::Kind::Genre?entry.path:entry.fileName)==selected){
+                    recordingBrowser.selected=i;recordingBrowser.KeepVisible();break;
                 }
             }
+        }catch(const std::exception &){
+            genreNotice="Suite-Genres konnten nicht geladen werden";
         }
-        return recordingGenres.emplace(item.fileName, std::move(genres)).first->second;
+        return true;
     }
 
     void refreshBrowser()
@@ -2356,13 +2440,10 @@ private:
             row.name = item.title;
             row.title = item.baseName;
             row.start = item.start;
-            // Loading genre data is demand-driven (only when the Genre tab
-            // is selected), never while opening Home or the Folder tab.
-            if (recordingBrowser.view == suiteosd::RecordingBrowser::View::Genres)
-                row.genres = genresFor(item);
             recordingBrowser.source.push_back(std::move(row));
         }
         recordingBrowser.Refresh();
+        ensureGenreRead();
     }
 
     void startLivePreview(bool home)
@@ -2420,6 +2501,8 @@ private:
 
         settingsActive = false;
         if (timelineActive) timelineActive = false;
+        cancelGenreRead();
+        recordingBrowser.genreFacets.clear();recordingBrowser.genreMembers.clear();recordingBrowser.genreMemberKey.clear();
         recordingBrowser.ChangeView(suiteosd::RecordingBrowser::View::Folders);
         recordingBrowser.tabsFocused = true;
         browserDetails = browserDeleteConfirm = false;
@@ -2433,6 +2516,9 @@ private:
     {
         restoreLivePreview();
         recordingsActive = false;
+        cancelGenreRead();
+        recordingBrowser.genreFacets.clear();recordingBrowser.genreMembers.clear();recordingBrowser.genreMemberKey.clear();
+        genreNotice.clear();
         browserDetails = browserDeleteConfirm = false;
         browserNotice.clear();
         nav.sideFocused = false;
@@ -2655,6 +2741,8 @@ private:
         std::string crumb = recordingBrowser.view ==
             suiteosd::RecordingBrowser::View::Folders ?
             recordingBrowser.folder : recordingBrowser.genre;
+        if(recordingBrowser.view==suiteosd::RecordingBrowser::View::Genres&&!crumb.empty())
+            for(const auto &facet:recordingBrowser.genreFacets)if(facet.path==crumb){crumb=facet.title;break;}
         std::replace(crumb.begin(), crumb.end(), '~', '/');
         if (crumb.empty())
             crumb = recordingBrowser.view == suiteosd::RecordingBrowser::View::Folders ?
@@ -2689,7 +2777,7 @@ private:
                   fontSmall,kMuted,192);
         }
         if (recordingBrowser.entries.empty())
-            print(178, 345, "Keine Aufnahmen in dieser Ansicht", fontBody, kMuted, 922);
+            print(178, 345, genreNotice.empty()?"Keine Aufnahmen in dieser Ansicht":genreNotice, fontBody, kMuted, 922);
 
         drawLivePreviewPanel();
         const Recording *selected = browserSelectedRecording();
@@ -2712,9 +2800,9 @@ private:
         print(650, 848, "Gelb: Löschen", fontSmall);
         print(885, 848, "OK / Blau: Info", fontSmall);
         print(1105, 848, "0: Sortierung  ·  Zurück: Ordner/Home", fontSmall);
-        if (!browserNotice.empty()) {
+        if (!browserNotice.empty()||(!genreNotice.empty()&&recordingBrowser.view==suiteosd::RecordingBrowser::View::Genres)) {
             fill(159, 782, 1563, 823, kSurface);
-            print(180, 791, browserNotice, fontSmall, kFocus, 1340);
+            print(180, 791, browserNotice.empty()?genreNotice:browserNotice, fontSmall, kFocus, 1340);
         }
         drawSidebar();
         drawBrowserDetails();
@@ -5436,7 +5524,7 @@ public:
         const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
         const bool pending=(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
             ((dashboard||searchActive)&&searchJob.valid())||(recordingDetail&&detailJob.valid())||
-            (recordingsActive&&!browserDetails&&cardJob.valid());
+            (recordingsActive&&!browserDetails&&!browserDeleteConfirm&&(cardJob.valid()||genreJob.valid()));
         return suiteosd::fastDispatch(pending);
     }
     ~cSuiteHome() override
@@ -5450,6 +5538,7 @@ public:
         isyslog("suiteosd: HOME_PERF_PROCESS http=%llu http_bytes=%llu http_us=%llu connections=%llu decode_attempts=%llu decode_us=%llu peak_rss_kib=%ld",
             suiteosd::homePerf.http.load()-startHttp,suiteosd::homePerf.httpBytes.load()-startHttpBytes,suiteosd::homePerf.httpUs.load()-startHttpUs,suiteosd::homePerf.connections.load()-startConnections,suiteosd::homePerf.decodes.load()-startDecodes,suiteosd::homePerf.decodeUs.load()-startDecodeUs,usage.ru_maxrss);
         detailCancel->store(true);
+        genreCancel->store(true);nativeHome.retireDetail(std::move(genreJob));
         nativeHome.retireDetail(std::move(detailJob));
         nativeHome.retireDetail(std::move(cardJob));nativeHome.retireDetail(std::move(publicFocusJob));
         nativeHome.closed();
@@ -5544,7 +5633,7 @@ public:
         bool metadataChanged=false;
         if(seenRecordingRevision!=nativeHome.recordingRevision()){
             seenRecordingRevision=nativeHome.recordingRevision();metadataChanged=true;
-            ++detailGeneration;recordingDetailImages.clear();detailCastCache.clear();cinematicComposites.clear();recordingMeta.clear();recordingGenres.clear();
+            ++detailGeneration;recordingDetailImages.clear();detailCastCache.clear();cinematicComposites.clear();recordingMeta.clear();cancelGenreRead();
             publicFocusPreviews.clear();focusPending=true;
             for(auto &entry:homeRails){entry.second.attempted=false;entry.second.loading=false;entry.second.requestId=0;}
             ++homePosterRevision;
@@ -5565,9 +5654,16 @@ public:
         const bool searchChanged=finishSearchRead();
         const bool detailChanged=finishRecordingDetail();
         const bool cardChanged=finishRecordingCard();
+        if(recordingsActive&&!browserDetails&&!browserDeleteConfirm){
+            if(seenNativeRevision!=nativeHome.snapshotRevision()){
+                refreshHomeSnapshot(false,true);cancelGenreRead();refreshBrowser();draw();
+            }else ensureGenreRead();
+        }
+        const bool genreChanged=finishGenreRead();
+        if(genreChanged&&osd&&recordingsActive)draw();
         const bool publicFocusChanged=finishPublicFocus();
         if(publicFocusChanged&&osd&&!searchActive&&!photosActive&&!settingsActive&&!timelineActive&&!recordingsActive&&!recordingDetails&&!homeProgrammeDetails){drawHomeFocusPanel();flushHomeOsd();}
-        if(cardChanged&&osd&&!searchActive&&!photosActive&&!settingsActive&&!timelineActive&&!recordingDetails&&!browserDetails)draw();
+        if(cardChanged&&osd&&!searchActive&&!photosActive&&!settingsActive&&!timelineActive&&!recordingDetails&&!browserDetails&&!browserDeleteConfirm)draw();
         if((detailChanged||metadataChanged)&&osd&&(recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording)))draw();
         const bool homeDashboard=osd&&!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
         if(seenGraphicsRevision!=nativeHome.graphicsRevision()){

@@ -4,18 +4,18 @@
 
 using namespace suiteosd;
 static BrowserRecording rec(const std::string &id, const std::string &name,
-                            time_t start, std::vector<std::string> genre = {})
+                            time_t start)
 {
-    return {id, name, "", start, genre};
+    return {id, name, "", start};
 }
 
 int main()
 {
     RecordingBrowser b;
     b.source = {
-        rec("one", "Action~Thriller~Film A", 10, {"Action", "Drama"}),
-        rec("two", "Action~Film B", 30, {"Action"}),
-        rec("three", "Dokumentation~Reportage", 20, {"Dokumentation"}),
+        rec("one", "Action~Thriller~Film A", 10),
+        rec("two", "Action~Film B", 30),
+        rec("three", "Dokumentation~Reportage", 20),
         rec("four", "News", 40)
     };
     b.Refresh();
@@ -40,11 +40,19 @@ int main()
     assert(!b.Back());
 
     b.ChangeView(RecordingBrowser::View::Genres);
-    assert(b.entries.size() == 4); // Action, Dokumentation, Drama, Ohne Genre
+    assert(b.entries.empty()); // no fabricated native genre classification
+    b.genreFacets = {{BrowserEntry::Kind::Genre,"Action","","action",2},
+                     {BrowserEntry::Kind::Genre,"Drama","","drama",1}};
+    b.Refresh();
+    assert(b.entries.size() == 2);
     assert(b.entries[0].title == "Action" && b.entries[0].count == 2);
-    assert(b.entries[3].title == "Ohne Genre");
     b.Open();
-    assert(b.genre == "Action");
+    assert(b.genre == "action" && b.entries.empty());
+    b.genreMemberKey = "action";
+    b.genreMembers = {{BrowserEntry::Kind::Recording,"Film A","one","",0},
+                      {BrowserEntry::Kind::Recording,"Film B","two","",0},
+                      {BrowserEntry::Kind::Recording,"Not local","unknown","",0}};
+    b.Refresh();
     assert(b.entries.size() == 2);
     assert(b.entries[0].fileName == "two"); // newest first
     assert(b.entries[1].fileName == "one");
@@ -62,22 +70,13 @@ int main()
     b.Move(0, -1);
     assert(b.tabsFocused); // first grid row -> tabs
 
-    RecordingBrowser aliases;
-    aliases.source = {
-        rec("a", "A", 10, {"Adventure", "Abenteuer", "Comedy", "Komödie"}),
-        rec("b", "B", 20, {"adventure", "documentary", "Dokumentarfilm"}),
-        rec("c", "C", 30, {" ", "Ohne Genre"}),
-        rec("d", "D", 40, {"Unbekanntes Genre"})
-    };
-    aliases.ChangeView(RecordingBrowser::View::Genres);
-    assert(aliases.entries.size() == 5);
-    assert(aliases.entries[0].title == "Abenteuer" && aliases.entries[0].count == 2);
-    assert(aliases.entries[1].title == "Dokumentation" && aliases.entries[1].count == 1);
-    assert(aliases.entries[2].title == "Komödie" && aliases.entries[2].count == 1);
-    aliases.Open();
-    assert(aliases.entries.size() == 2);
-    assert(aliases.entries[0].fileName == "b" && aliases.entries[1].fileName == "a");
-    assert(aliases.Back());
+    b.ChangeView(RecordingBrowser::View::Genres);
+    assert(b.entries.size() == 2);
+    b.selected = 1;
+    b.Open();
+    assert(b.genre == "drama" && b.entries.empty());
+    assert(b.Back());
+    assert(b.entries.size() == 2);
 
     RecordingBrowser many;
     for (int i = 0; i < 25; ++i)
