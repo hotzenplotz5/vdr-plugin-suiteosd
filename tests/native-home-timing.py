@@ -231,6 +231,19 @@ def measure(mode):
         by_id=collections.defaultdict(dict)
         for i,s,n in sample:
             if i: by_id[i][s]=n
+        # Existing monotonic traces distinguish frame generation, draw and
+        # flush costs without a new runtime profiler or CI threshold.
+        for label in ("frame","draw","flush","scraper_service","scraper_lock_scope","decode","scale"):
+            starts=collections.defaultdict(list)
+            times=[]
+            for ident,stage_name,ns in sample:
+                if stage_name==label+"_begin": starts[ident].append(ns)
+                elif stage_name==label+"_end" and starts[ident]:
+                    times.append((ns-starts[ident].pop())/1e6)
+            if times:
+                ordered=sorted(times)
+                print(f"NATIVE_STAGE {mode} {args.size} {label} count={len(times)} "
+                      f"p50_ms={statistics.median(times):.3f} p95_ms={ordered[(95*len(times)+99)//100-1]:.3f} max_ms={max(times):.3f}",flush=True)
         grouped=collections.defaultdict(list)
         for stages in by_id.values():
             kinds=[s for s in stages if s.endswith("_submit")]
