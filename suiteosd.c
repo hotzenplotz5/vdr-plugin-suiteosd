@@ -896,6 +896,19 @@ public:
     }
 
     std::size_t pixelBytes()const{return artwork.totalWeight(bytes)+logos.totalWeight(bytes);}
+    std::size_t graphicsPixelBytes()const{
+        std::size_t total=0;
+        for(const auto &a:backgrounds)total+=bytes(a);
+        total+=frames.totalWeight([](const auto &v){return bytes(v.image);});
+        for(const auto &v:glyphs)total+=bytes(v.second.image);
+        return total;
+    }
+    static std::size_t focusBytes(const NativeFocusPreview &v){
+        std::size_t total=bytes(v.fanart);
+        for(const auto &a:v.composedFanart)total+=bytes(a.image);
+        return total;
+    }
+    std::size_t focusPixelBytes()const{return focusPreviews.totalWeight(focusBytes);}
     const suiteosd::Artwork &programme(const Programme &p,bool visible=true){
         Work w;w.key=programmeKey(p);w.programme=p;
         w.w=HL::posterW*width/1600;w.h=HL::posterH*height/900;
@@ -1220,6 +1233,7 @@ private:
 
     using PerfClock=std::chrono::steady_clock;
     const PerfClock::time_point openedAt=PerfClock::now();
+    const std::clock_t cpuOpened=std::clock();
     PerfClock::time_point keyAt{};
     const unsigned long long startHits=nativeHome.hits,startMisses=nativeHome.misses,startScraper=nativeHome.scraperCalls,startScraperUs=nativeHome.scraperUs,startCompleted=nativeHome.completed;
     const bool warmOpen=nativeHome.artwork.size()!=0;
@@ -1229,11 +1243,28 @@ private:
     bool initialHomeResolved=false;
     int initialExpected=0,initialPixelCards=0;
     bool keyPending=false;
+    std::size_t cachePixelPeak=0;
+    std::size_t cachePixelBytes(){
+        auto bytes=[](const auto &a){return a.argb.capacity()*sizeof(uint32_t);};
+        std::size_t total=nativeHome.pixelBytes()+nativeHome.graphicsPixelBytes()+nativeHome.focusPixelBytes()+nativeHome.privateArtwork.pixelBytes();
+        total+=cinematicComposites.totalWeight([&](const auto &v){return bytes(v.image);});
+        total+=publicHomePosters.totalWeight([&](const auto &v){return bytes(v.poster);});
+        total+=publicFocusPreviews.totalWeight(NativeHomeCache::focusBytes);
+        total+=recordingMeta.totalWeight([&](const auto &v){return bytes(v.artwork);});
+        for(const auto &v:recordingDetailImages)total+=bytes(v.second.poster)+bytes(v.second.fanart);
+        for(const auto &v:channelLogos)total+=bytes(v.second);
+        for(const auto &v:timelineArtwork)total+=bytes(v.second);
+        for(const auto &v:detailCastCache)total+=bytes(v.second);
+        total+=bytes(photoBackdrop);
+        for(const auto &v:photoThumbnails)total+=bytes(v.second);
+        return total;
+    }
     bool firstHomeDraw=true,initialPreviewPending=true;
     void flushHomeOsd(){
         const auto began=PerfClock::now();suiteosd::homeTrace("flush_begin");osd->Flush();suiteosd::homeTrace("flush_end");
         const auto now=PerfClock::now();
         ++flushes;flushUs+=std::chrono::duration_cast<std::chrono::microseconds>(now-began).count();
+        if(suiteosd::homeTimingMode()!=suiteosd::HomeTimingMode::Off)cachePixelPeak=std::max(cachePixelPeak,cachePixelBytes());
         if(firstFrameUs<0){firstFrameUs=std::chrono::duration_cast<std::chrono::microseconds>(now-openedAt).count();suiteosd::homeTrace("first_flush");}
         if(initialRailsUs<0&&!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails&&homeCollections.empty()&&!nav.sideFocused&&nav.firstVisibleSection==0&&nav.firstCard[1]==0&&nav.firstCard[2]==0){
             int expected=0,resolved=0,pixels=0;
@@ -5536,6 +5567,14 @@ public:
             nativeHome.hits-startHits,nativeHome.misses-startMisses,nativeHome.scraperCalls-startScraper,
             nativeHome.scraperUs-startScraperUs,nativeHome.completed-startCompleted,nativeHome.pixelBytes(),nativeHome.privateArtwork.pixelBytes());
         struct rusage usage{};getrusage(RUSAGE_SELF,&usage);
+        if(suiteosd::homeTimingMode()!=suiteosd::HomeTimingMode::Off){
+            const auto cached=cachePixelBytes();
+            cachePixelPeak=std::max(cachePixelPeak,cached);
+            const double cpuMs=1000.0*double(std::clock()-cpuOpened)/CLOCKS_PER_SEC;
+            // Sampled retained raster capacities, not transient/provider/GPU allocations.
+            // RSS is the whole VDR process high-water mark, not just SuiteOSD.
+            std::fprintf(stderr,"NATIVE_RESOURCE %dx%d cached_pixel_bytes=%zu peak_cached_pixel_bytes=%zu peak_rss_kib=%ld process_cpu_ms=%.3f flushes=%llu full_draws=%llu dpad_max_us=%llu\n",width,height,cached,cachePixelPeak,usage.ru_maxrss,cpuMs,flushes,fullDraws,keyMaxUs);
+        }
         isyslog("suiteosd: HOME_PERF_PROCESS http=%llu http_bytes=%llu http_us=%llu connections=%llu decode_attempts=%llu decode_us=%llu peak_rss_kib=%ld",
             suiteosd::homePerf.http.load()-startHttp,suiteosd::homePerf.httpBytes.load()-startHttpBytes,suiteosd::homePerf.httpUs.load()-startHttpUs,suiteosd::homePerf.connections.load()-startConnections,suiteosd::homePerf.decodes.load()-startDecodes,suiteosd::homePerf.decodeUs.load()-startDecodeUs,usage.ru_maxrss);
         detailCancel->store(true);
@@ -5692,55 +5731,42 @@ public:
             advanceHomeAnimation();
             return osContinue;
         }
-        if(publicFocusChanged&&osd&&!searchActive&&!photosActive&&!settingsActive&&!timelineActive&&!recordingsActive&&!recordingDetails&&!homeProgrammeDetails){drawHomeFocusPanel();flushHomeOsd();}
-        if(cardChanged&&osd&&!searchActive&&!photosActive&&!settingsActive&&!timelineActive&&!recordingDetails&&!browserDetails&&!browserDeleteConfirm)draw();
-        if((detailChanged||metadataChanged)&&osd&&(recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording)))draw();
         const bool homeDashboard=osd&&!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
-        if(seenGraphicsRevision!=nativeHome.graphicsRevision()){
-            seenGraphicsRevision=nativeHome.graphicsRevision();cinematicComposites.clear();
-            if(homeDashboard)draw();
-        }
+        if(cardChanged&&!homeDashboard&&osd&&!searchActive&&!photosActive&&!settingsActive&&!timelineActive&&!recordingDetails&&!browserDetails&&!browserDeleteConfirm)draw();
+        if((detailChanged||metadataChanged)&&osd&&(recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording)))draw();
+        const bool graphicsChanged=seenGraphicsRevision!=nativeHome.graphicsRevision();
+        if(graphicsChanged){seenGraphicsRevision=nativeHome.graphicsRevision();cinematicComposites.clear();}
         std::vector<std::string> localKeys;std::vector<std::uintptr_t> localEvictions;
         nativeHome.takeChanges(localKeys,localEvictions);
         if(!localEvictions.empty())cinematicComposites.eraseIf([&](const auto &key,const auto &){
             return std::find(localEvictions.begin(),localEvictions.end(),key.second)!=localEvictions.end();
         });
-        if(homeDashboard&&!homeChanged&&std::find(localKeys.begin(),localKeys.end(),focusKey)!=localKeys.end()){
-            drawHomeFocusPanel();flushHomeOsd();
-        }
-        if(!localKeys.empty()&&homeDashboard&&!homeChanged){
-            if(!homeCollections.empty())draw();
+        if(homeDashboard){
+            const bool any=homeChanged||cardChanged||graphicsChanged||publicFocusChanged||!localKeys.empty()||!posterChanged.empty();
+            if(homeChanged||cardChanged||graphicsChanged||(!homeCollections.empty()&&any))draw();
             else {
+                // Coalesce simultaneous worker completions into one redraw of
+                // each affected visible rail and a single focus/OSD flush.
                 const bool events=std::any_of(localKeys.begin(),localKeys.end(),[](const auto &k){return k.rfind("epg:",0)==0;});
                 const bool recordings=std::any_of(localKeys.begin(),localKeys.end(),[](const auto &k){return k.rfind("rec:",0)==0;});
                 const bool logos=std::any_of(localKeys.begin(),localKeys.end(),[](const auto &k){return k.rfind("logo:",0)==0;});
-                bool changed=false;const int first=nav.firstVisibleSection;
-                for(int section=first;section<first+HL::rows;++section){
-                    if((events&&(section==1||section==2))||(logos&&section<=2)||(recordings&&section>=3)){
-                        redrawHomeRail(section,first,true);changed=true;
-                    }
-                }
-                if(changed){drawHomeFocusPanel();flushHomeOsd();}
-            }
-        }
-        if(homeChanged&&homeDashboard)draw(); // also when a remote key arrives with the readback
-        if(!posterChanged.empty()&&osd&&!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails){
-            if(!homeCollections.empty())draw();
-            else {
-                bool changed=false;
+                bool changed=publicFocusChanged||std::find(localKeys.begin(),localKeys.end(),focusKey)!=localKeys.end();
                 const int first=nav.firstVisibleSection;
                 for(int section=first;section<first+HL::rows;++section){
+                    bool rail=(events&&(section==1||section==2))||(logos&&section<=2)||(recordings&&section>=3);
                     const auto it=homeRails.find(section);
-                    if(it==homeRails.end())continue;
-                    const auto &cards=it->second.page.cards;
-                    const int start=nav.firstCard[section];
-                    for(int i=start;i<start+HL::visibleColumns(nav.sideFocused)&&i<int(cards.size());++i)
-                        if(std::find(posterChanged.begin(),posterChanged.end(),homePosterKey(cards[i].recording))!=posterChanged.end()){
-                            redrawHomeRail(section,first,true);changed=true;break;
-                        }
+                    if(!rail&&!posterChanged.empty()&&it!=homeRails.end()){
+                        const auto &cards=it->second.page.cards;
+                        const int start=nav.firstCard[section];
+                        for(int i=start;i<start+HL::visibleColumns(nav.sideFocused)&&i<int(cards.size());++i)
+                            if(std::find(posterChanged.begin(),posterChanged.end(),homePosterKey(cards[i].recording))!=posterChanged.end()){
+                                rail=true;break;
+                            }
+                    }
+                    if(rail){redrawHomeRail(section,first,true);changed=true;}
                 }
                 if(changed){drawHomeFocusPanel();flushHomeOsd();}
-                scheduleVisibleHomePoster();
+                if(!posterChanged.empty())scheduleVisibleHomePoster();
             }
         }
         if(searchChanged&&!searchActive&&base==kNone&&osd){draw();return osContinue;}

@@ -2,11 +2,19 @@
 #include <vdr/device.h>
 #include <vdr/osd.h>
 #include <vdr/plugin.h>
+#include <cstdlib>
+#include <cstdio>
 class TestDevice final : public cDevice {
 public:
     bool HasDecoder() const override {return true;}
     bool SetPlayMode(ePlayMode) override {return true;}
-    void GetOsdSize(int &w,int &h,double &aspect) override {w=1280;h=720;aspect=1.0;}
+    void GetOsdSize(int &w,int &h,double &aspect) override {
+        w=1280;h=720;aspect=1.0;
+        if(const char *size=std::getenv("SUITEOSD_TEST_SIZE")){
+            int x=0,y=0;
+            if(std::sscanf(size,"%dx%d",&x,&y)==2&&x>=640&&x<=3840&&y>=360&&y<=2160){w=x;h=y;}
+        }
+    }
     cRect CanScaleVideo(const cRect &r,int) override {return r;}
     void ScaleVideo(const cRect &) override {}
 };

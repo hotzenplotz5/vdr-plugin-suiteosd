@@ -77,7 +77,6 @@ struct HomePerfCounters {
 inline HomePerfCounters homePerf;
 // Measure only the Service call, separately from image decode and lock scope.
 struct ScraperServicePerf {
-    const std::chrono::steady_clock::time_point start=std::chrono::steady_clock::now();
     ScraperServicePerf(){homeTrace("scraper_service_begin");}
     ~ScraperServicePerf(){homeTrace("scraper_service_end");}
 };

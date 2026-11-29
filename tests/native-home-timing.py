@@ -24,6 +24,8 @@ parser.add_argument("vdr", type=Path)
 parser.add_argument("plugins", type=Path)
 parser.add_argument("work", type=Path)
 parser.add_argument("--recordings", type=int, default=0)
+parser.add_argument("--size", choices=("1280x720","1920x1080","3840x2160"),default="1280x720")
+parser.add_argument("--mode", choices=("both","fast","baseline"),default="both")
 args = parser.parse_args()
 vdr, plugins, work = (p.resolve() for p in (args.vdr, args.plugins, args.work))
 work.mkdir(parents=True, exist_ok=True)
@@ -111,7 +113,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 trace_re=re.compile(r"HOME_TRACE mode=(\w+) id=(\d+) stage=(\w+) ns=(\d+)")
 def measure(mode):
-    folder=work/mode
+    folder=work/args.size/mode
     config=folder/"config"
     for name in ("config/plugins/suiteosd","cache","resource","video"):
         (folder/name).mkdir(parents=True,exist_ok=True)
@@ -139,13 +141,14 @@ def measure(mode):
              "--cachedir="+str(folder/"cache"),"--resdir="+str(folder/"resource"),"-E-",
              "-L",str(plugins),"-p",str(port),"-P","suiteosdtestoutput","-P","suiteosd"]
     process=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
-                             text=True,errors="replace",bufsize=1,env={**os.environ,"LC_ALL":"C.UTF-8","VDR_SUITEOSD_TIMING":mode})
+                             text=True,errors="replace",bufsize=1,env={**os.environ,"LC_ALL":"C.UTF-8","VDR_SUITEOSD_TIMING":mode,"SUITEOSD_TEST_SIZE":args.size})
     cv=threading.Condition()
     traces=[]
     def observer():
         with (folder/"vdr.log").open("w") as log:
             for line in process.stdout:
                 log.write(line);log.flush()
+                if line.startswith("NATIVE_RESOURCE "): print(f"{mode} {line.strip()}",flush=True)
                 if m:=trace_re.search(line):
                     with cv:
                         traces.append((int(m[2]),m[3],int(m[4])))
@@ -252,5 +255,5 @@ def measure(mode):
             except subprocess.TimeoutExpired: process.kill();process.wait()
         reader.join(timeout=5)
         core.shutdown();core.server_close()
-for mode in ("baseline","fast"):
+for mode in (("baseline","fast") if args.mode=="both" else (args.mode,)):
     measure(mode)
