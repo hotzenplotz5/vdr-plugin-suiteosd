@@ -27,9 +27,11 @@ inline double CinemaRoundDistance(double x,double y,double w,double h,double r) 
     if(dx<=0.0||dy<=0.0)return std::max(dx,dy)-r;
     return std::hypot(dx,dy)-r;
 }
-inline Artwork CinematicBackground(int w,int h,int sideRight) {
+inline Artwork CinematicBackground(int w,int h,int sideRight,
+                                   const Artwork *common=nullptr,int commonSideRight=0) {
     if(w<=0||h<=0)return {};
-    Artwork out{w,h,std::vector<uint32_t>(size_t(w)*h)};
+    const bool reuse=common&&common->valid()&&common->width==w&&common->height==h;
+    Artwork out=reuse?*common:Artwork{w,h,std::vector<uint32_t>(size_t(w)*h)};
     // Separable illumination: compute the exact same Gaussian factors once
     // per axis rather than evaluating exp repeatedly for every screen pixel.
     struct Column {double u,blue,lower,top,fade,cyan,sidebar,markX;};
@@ -40,11 +42,22 @@ inline Artwork CinematicBackground(int w,int h,int sideRight) {
             -35+.28*(u-590)+.00014*(u-590)*(u-590),CinemaGaussian(u-690,215),
             .55*CinemaGaussian(u-650,155),CinemaGaussian(u-95,155),u-46});
     }
+    // The two sidebar geometries share every pixel except the band between
+    // their boundaries (and the antialiased boundary edges). Both headers
+    // are identical. Reuse those exact pixels, not a scaled approximation.
+    int begin=0,end=w;
+    if(reuse){
+        const double lo=std::min(sideRight,commonSideRight)-1.0;
+        const double hi=std::max(sideRight,commonSideRight)+1.0;
+        while(begin<end&&columns[begin].u<lo)++begin;
+        while(end>begin&&columns[end-1].u>hi)--end;
+    }
     for(int y=0;y<h;++y){
       const double v=(y+.5)*900/h;
+      if(reuse&&v<71)continue;
       const double blueY=CinemaGaussian(v-90,320),lowerY=CinemaGaussian(v-710,340);
       const double cyanY=v<71?CinemaGaussian(v+9,26):0;
-      for(int x=0;x<w;++x) {
+      for(int x=begin;x<end;++x) {
         const auto &col=columns[x];const double u=col.u;
         uint32_t c=0xFF031020u;
         c=CinemaMix(c,0xFF08233Eu,col.blue*blueY);
@@ -90,6 +103,12 @@ inline Artwork CinematicBackground(int w,int h,int sideRight) {
       }
     }
     return out;
+}
+// 4K frames contain four times as many pixels as Full HD; a fixed 16 MiB
+// repeatedly evicted visible geometry. Keep the existing small-resolution
+// budget and a bounded 32 MiB geometry-only working set at larger sizes.
+inline constexpr std::size_t CinematicFrameBudget(int w,int h) {
+    return (w>0&&h>0&&std::size_t(w)*h>1920U*1080U?32U:16U)*1024U*1024U;
 }
 enum class CinemaStyle { Poster, Focus, Panel, Sidebar, Pill };
 struct CinemaPatch { int x=0,y=0; Artwork image; };

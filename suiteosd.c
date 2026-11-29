@@ -700,7 +700,7 @@ class NativeHomeCache {
                 graphicsReady_=backgrounds[0].valid()&&backgrounds[1].valid();++graphicsRevision_;
                 const auto bytes=[](const auto &p){return p.image.argb.capacity()*sizeof(uint32_t);};
                 for(auto &item:result.frames){
-                    if(frames.find(item.first)==frames.end()&&frames.totalWeight(bytes)+bytes(item.second)<=16U*1024U*1024U)
+                    if(frames.find(item.first)==frames.end()&&frames.totalWeight(bytes)+bytes(item.second)<=suiteosd::CinematicFrameBudget(width,height))
                         frames.emplace(item.first,std::move(item.second));
                 }
             }
@@ -709,14 +709,16 @@ class NativeHomeCache {
         backgroundW=width;backgroundH=height;
         backgroundJob=suiteosd::dispatchAsync("background_submit",[w=width,h=height]{
             PreparedGraphics result;
-            result.backgrounds={suiteosd::CinematicBackground(w,h,112),suiteosd::CinematicBackground(w,h,272)};
+            result.backgrounds[0]=suiteosd::CinematicBackground(w,h,112);
+            result.backgrounds[1]=suiteosd::CinematicBackground(w,h,272,&result.backgrounds[0],112);
+            const auto frameBudget=suiteosd::CinematicFrameBudget(w,h);
             size_t used=0;
             auto add=[&](int x,int y,int fw,int fh,int radius,suiteosd::CinemaStyle style){
                 const std::array<int,7> key{{x,y,fw,fh,radius,int(style),0}};
                 auto patch=suiteosd::CinematicFrame(result.backgrounds[0],x*w/1600,y*h/900,fw*w/1600,fh*h/900,
                     std::max(1,radius*w/1600),style,std::max(.5,double(w)/1600),9);
                 const size_t size=patch.image.argb.capacity()*sizeof(uint32_t);
-                if(size<=16U*1024U*1024U-used){used+=size;result.frames.emplace_back(key,std::move(patch));}
+                if(size<=frameBudget-used){used+=size;result.frames.emplace_back(key,std::move(patch));}
             };
             add(HL::right,HL::detailY,HL::rightWidth,HL::detailBottom-HL::detailY,16,suiteosd::CinemaStyle::Panel);
             add(HL::heroX(false),HL::liveY,HL::heroW(false),HL::liveH,16,suiteosd::CinemaStyle::Focus);
@@ -2210,7 +2212,7 @@ private:
             for(int i=0;i<ph;++i){patch.image.argb[size_t(i)*pw]=edge;patch.image.argb[size_t(i)*pw+pw-1]=edge;}
         }
         const auto bytes=[](const auto &p){return p.image.argb.capacity()*sizeof(uint32_t);};
-        while(cinematicFrames.size()&&(cinematicFrames.size()>=160||cinematicFrames.totalWeight(bytes)+bytes(patch)>16U*1024U*1024U))cinematicFrames.evictOldest();
+        while(cinematicFrames.size()&&(cinematicFrames.size()>=160||cinematicFrames.totalWeight(bytes)+bytes(patch)>suiteosd::CinematicFrameBudget(width,height)))cinematicFrames.evictOldest();
         return cinematicFrames.emplace(key,std::move(patch)).first->second;
     }
     void cinemaPanel(int x,int y,int w,int h,int radius,suiteosd::CinemaStyle style)
@@ -2962,7 +2964,6 @@ private:
         return false;
     }
     void drawHomeFocusPanel() {
-        cinemaPanel(HL::right,HL::detailY,HL::rightWidth,HL::detailBottom-HL::detailY,16,suiteosd::CinemaStyle::Panel);
         const Programme *p=homeCollections.empty()?selectedHomeProgramme():nullptr;
         const auto *card=p?nullptr:focusedCoreCard();
         const Recording *rec=nullptr;
@@ -3012,6 +3013,10 @@ private:
                 focusPending=false;
             }else if(!rec&&!publicCard)focusPending=false;
         }
+        // A valid fanart composition already contains the complete panel
+        // frame. Draw that or the base panel, never both full rasters.
+        if(cached==cache.end()||!cached->second.fanart.valid())
+            cinemaPanel(HL::right,HL::detailY,HL::rightWidth,HL::detailBottom-HL::detailY,16,suiteosd::CinemaStyle::Panel);
         if(cached!=cache.end()){
             const auto &v=cached->second;
             if(v.fanart.valid()){

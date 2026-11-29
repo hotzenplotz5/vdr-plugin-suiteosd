@@ -126,6 +126,13 @@ inline CinemaPatch CinematicFrame(const Artwork &bg,int x,int y,int w,int h,
 int main()
 {
     using suiteosd::HomeLayout;
+    static_assert(suiteosd::CinematicFrameBudget(1280,720)==16U*1024U*1024U);
+    static_assert(suiteosd::CinematicFrameBudget(1920,1080)==16U*1024U*1024U);
+    static_assert(suiteosd::CinematicFrameBudget(3840,2160)==32U*1024U*1024U);
+    const auto normalBg=suiteosd::CinematicBackground(800,450,112);
+    const auto expandedBg=suiteosd::CinematicBackground(800,450,272,&normalBg,112);
+    assert(expandedBg.argb==raster_reference::CinematicBackground(800,450,272).argb);
+    assert(suiteosd::CinematicBackground(800,450,112,&expandedBg,272).argb==normalBg.argb);
     for(int side:{112,272}){
         const auto old=raster_reference::CinematicBackground(800,450,side);
         const auto now=suiteosd::CinematicBackground(800,450,side);
