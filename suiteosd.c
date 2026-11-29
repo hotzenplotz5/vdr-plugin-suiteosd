@@ -562,6 +562,7 @@ struct NativeFocusPreview {
     suiteosd::DetailMetadata metadata;
     suiteosd::Artwork fanart;
     std::array<suiteosd::CinemaPatch,2> composedFanart;
+    unsigned long compositionRevision=0;
     std::string channel;
     int duration=-1;
 };
@@ -642,6 +643,8 @@ class NativeHomeCache {
     bool hasPreparedSnapshot=false;
     unsigned long requestedSnapshotRevision=1,launchedSnapshotRevision=0;
     int backgroundW=0,backgroundH=0;
+    bool graphicsReady_=false;
+    unsigned long graphicsRevision_=0;
     bool nativePrimeRequested=true;
     unsigned long snapshotRevision_=0;
     class StatusMonitor final : public cStatus {
@@ -693,7 +696,9 @@ class NativeHomeCache {
         if(backgroundJob.valid()&&backgroundJob.wait_for(std::chrono::seconds(0))==std::future_status::ready){
             auto result=backgroundJob.get();
             if(backgroundW==width&&backgroundH==height){
-                for(size_t i=0;i<result.backgrounds.size();++i)if(!backgrounds[i].valid())backgrounds[i]=std::move(result.backgrounds[i]);
+                backgrounds=std::move(result.backgrounds);
+                frames.clear();glyphs.clear();
+                graphicsReady_=backgrounds[0].valid()&&backgrounds[1].valid();++graphicsRevision_;
                 const auto bytes=[](const auto &p){return p.image.argb.capacity()*sizeof(uint32_t);};
                 for(auto &item:result.frames){
                     if(frames.find(item.first)==frames.end()&&frames.totalWeight(bytes)+bytes(item.second)<=16U*1024U*1024U)
@@ -701,7 +706,7 @@ class NativeHomeCache {
                 }
             }
         }
-        if(menu||backgroundJob.valid()||width<=0||height<=0||(backgrounds[0].valid()&&backgrounds[1].valid()))return;
+        if(backgroundJob.valid()||width<=0||height<=0||graphicsReady_)return;
         backgroundW=width;backgroundH=height;
         backgroundJob=suiteosd::dispatchAsync("background_submit",[w=width,h=height]{
             PreparedGraphics result;
@@ -894,7 +899,7 @@ public:
         return "rec:"+r.fileName+":"+std::to_string(w)+":"+std::to_string(h)+":"+std::to_string(r.start);
     }
     void reset(){
-        ++generation;pending.clear();missing.clear();artwork.clear();titles.clear();logos.clear();focusPreviews.clear();backgrounds={};frames.clear();glyphs.clear();
+        ++generation;pending.clear();missing.clear();artwork.clear();titles.clear();logos.clear();focusPreviews.clear();backgrounds={};frames.clear();glyphs.clear();graphicsReady_=false;++graphicsRevision_;
         dirty.clear();evicted.clear();nativePrimeRequested=true;publicPrimeCancel.store(true);publicPrimeRequested=true;privateArtwork.clear();
     }
     void setSize(int w,int h){
@@ -903,8 +908,10 @@ public:
     }
     void opened(){menu=true;if(publicPrime.valid())publicPrimeRequested=true;publicPrimeCancel.store(true);dirty.clear();evicted.clear();}
     void closed(){menu=false;dirty.clear();evicted.clear();inFlightVisible=false;for(auto &w:pending)w.visible=false;}
+    bool graphicsReady()const{return graphicsReady_;}
+    unsigned long graphicsRevision()const{return graphicsRevision_;}
     bool visibleWorkPending()const{
-        return (job.valid()&&inFlightVisible)||!dirty.empty()||!evicted.empty()||snapshotJob.valid()||
+        return (job.valid()&&inFlightVisible)||!dirty.empty()||!evicted.empty()||snapshotJob.valid()||backgroundJob.valid()||
             std::any_of(pending.begin(),pending.end(),[](const Work &w){return w.visible;});
     }
     void cancelPending(){++generation;pending.clear();nativePrimeRequested=true;}
@@ -982,7 +989,7 @@ public:
                     const auto cached=privateArtwork.get(key);
                     std::string bytes,asset;int maxAge=0;
                     const auto began=Clock::now();
-                    auto status=client.publicRecordingArtwork(row,bytes,&asset,cached.asset,&maxAge);
+                    auto status=client.publicRecordingArtwork(row,bytes,&asset,cached.asset,&maxAge,{},true);
                     if(publicPrimeCancel.load())return;
                     if(!status.ok||maxAge<=0||bytes.empty()||asset.empty())continue;
                     auto pixels=suiteosd::CoverHomePoster(suiteosd::LoadArtworkBytes(bytes,std::min(1024,w*2),std::min(1024,h*2)),w,h,0);
@@ -1170,7 +1177,7 @@ private:
     suiteosd::HomeLru<std::string, suiteosd::Artwork> &homeArtwork=nativeHome.artwork;
     std::map<std::string, suiteosd::Artwork> timelineArtwork;
     Snapshot data;
-    unsigned long seenNativeRevision=0;
+    unsigned long seenNativeRevision=0,seenGraphicsRevision=0;
     suiteosd::HomeLru<std::string,RecordingMeta> recordingMeta;
     suiteosd::DispatchFuture<RecordingDetailReadback> cardJob,publicFocusJob;
     suiteosd::HomeLru<std::string,NativeFocusPreview> publicFocusPreviews;
@@ -1238,6 +1245,7 @@ private:
     const unsigned long long startHttp=suiteosd::homePerf.http.load(),startHttpBytes=suiteosd::homePerf.httpBytes.load(),startHttpUs=suiteosd::homePerf.httpUs.load(),startConnections=suiteosd::homePerf.connections.load(),startDecodes=suiteosd::homePerf.decodes.load(),startDecodeUs=suiteosd::homePerf.decodeUs.load();
     unsigned long long fullDraws=0,flushes=0,flushUs=0,keySamples=0,keyUs=0,keyMaxUs=0;
     long long firstFrameUs=-1,initialRailsUs=-1;
+    bool initialHomeResolved=false;
     int initialExpected=0,initialPixelCards=0;
     bool keyPending=false;
     bool firstHomeDraw=true,initialPreviewPending=true;
@@ -1258,6 +1266,12 @@ private:
             }
             initialExpected=expected;initialPixelCards=pixels;
             if(expected>0&&expected==resolved){initialRailsUs=std::chrono::duration_cast<std::chrono::microseconds>(now-openedAt).count();suiteosd::homeTrace("initial_epg_resolved");}
+        }
+        if(!initialHomeResolved&&initialRailsUs>=0&&nativeHome.graphicsReady()&&nativeHome.snapshot()&&
+            !searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails&&
+            homeHeroVisible()&&!nav.sideFocused&&nav.section==0&&(!gLivePreviewEnabled||!initialPreviewPending)&&
+            (!selectedHomeProgramme()||(!focusPending&&focusPreviews.find(focusKey)!=focusPreviews.end()))){
+            initialHomeResolved=true;suiteosd::homeTrace("initial_home_resolved");
         }
         if(keyPending){
             const auto us=static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::microseconds>(now-keyAt).count());
@@ -2129,7 +2143,9 @@ private:
         auto &bg=cinematicBackgrounds[nav.sideFocused?1:0];
         if(!bg.valid()||bg.width!=width||bg.height!=height){
             cinematicFrames.clear();cinematicComposites.clear();cinematicGlyphs.clear();
-            bg=suiteosd::CinematicBackground(width,height,cinematicSidebarWidth());
+            // The full approved raster is generated by prepareBackground() on its worker.
+            // On a genuinely cold start use the same dark base while it is pending.
+            bg={width,height,std::vector<uint32_t>(size_t(width)*height,kBackground)};
         }
         return bg;
     }
@@ -2151,9 +2167,21 @@ private:
         const std::array<int,7> key{{x,y,w,h,radius,int(style),nav.sideFocused?1:0}};
         auto it=cinematicFrames.find(key);
         if(it!=cinematicFrames.end())return it->second;
-        auto patch=suiteosd::CinematicFrame(bg,X(x),Y(y),X(w),Y(h),
-            std::max(1,X(radius)),style,std::max(.5,double(width)/1600),
-            nav.sideFocused&&(style==suiteosd::CinemaStyle::Poster||style==suiteosd::CinemaStyle::Focus)?7:9);
+        suiteosd::CinemaPatch patch;
+        if(nativeHome.graphicsReady()){
+            suiteosd::PerfStage frame("frame_begin","frame_end");
+            patch=suiteosd::CinematicFrame(bg,X(x),Y(y),X(w),Y(h),
+                std::max(1,X(radius)),style,std::max(.5,double(width)/1600),
+                nav.sideFocused&&(style==suiteosd::CinemaStyle::Poster||style==suiteosd::CinemaStyle::Focus)?7:9);
+        }else{
+            // Neutral, bounded cold placeholder; the prepared raster replaces it once.
+            patch.x=X(x);patch.y=Y(y);
+            const int pw=std::max(1,X(w)),ph=std::max(1,Y(h));
+            const auto edge=style==suiteosd::CinemaStyle::Focus||style==suiteosd::CinemaStyle::Sidebar?kFocus:kLine;
+            patch.image={pw,ph,std::vector<uint32_t>(size_t(pw)*ph,kSurface)};
+            for(int i=0;i<pw;++i){patch.image.argb[i]=edge;patch.image.argb[size_t(ph-1)*pw+i]=edge;}
+            for(int i=0;i<ph;++i){patch.image.argb[size_t(i)*pw]=edge;patch.image.argb[size_t(i)*pw+pw-1]=edge;}
+        }
         const auto bytes=[](const auto &p){return p.image.argb.capacity()*sizeof(uint32_t);};
         while(cinematicFrames.size()&&(cinematicFrames.size()>=160||cinematicFrames.totalWeight(bytes)+bytes(patch)>16U*1024U*1024U))cinematicFrames.evictOldest();
         return cinematicFrames.emplace(key,std::move(patch)).first->second;
@@ -2373,7 +2401,7 @@ private:
         scaledRect = cRect(available.X() - left, available.Y() - top,
                            available.Width(), available.Height());
         const auto scaleStart=std::chrono::steady_clock::now();
-        device->ScaleVideo(available);
+        suiteosd::homeTrace("video_scale_begin");device->ScaleVideo(available);suiteosd::homeTrace("video_scale_end");
         isyslog("suiteosd: HOME_PERF_VIDEO scale_us=%lld",(long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-scaleStart).count());
     }
 
@@ -2736,7 +2764,7 @@ private:
         const int number=!initial&&selected?selected->channelNumber:0;
         if(initial||prepared){
             if(const auto *snapshot=nativeHome.snapshot())data=*snapshot;
-            else data=readVdrSnapshot(true);
+            else data=Snapshot{}; // initial structure never waits on the native recording scan
         }else data=readVdrSnapshot();
         seenNativeRevision=nativeHome.snapshotRevision();
         int index=0;
@@ -2874,6 +2902,9 @@ private:
             const auto &v=cached->second;
             if(v.fanart.valid()){
                 const auto &frame=cinemaFrame(HL::right,HL::detailY,HL::rightWidth,HL::detailBottom-HL::detailY,16,suiteosd::CinemaStyle::Panel);
+                if(cached->second.compositionRevision!=nativeHome.graphicsRevision()){
+                    cached->second.composedFanart={};cached->second.compositionRevision=nativeHome.graphicsRevision();
+                }
                 auto &patch=cached->second.composedFanart[nav.sideFocused?1:0];
                 if(!patch.image.valid()){
                     patch=frame;
@@ -4880,7 +4911,7 @@ private:
         return changed;
     }
     std::string applyHomePoster(HomePosterRead result){
-        if(result.generation!=homePosterGeneration)return {};
+        if(result.generation!=homePosterGeneration||result.revision!=homePosterRevision)return {};
         const auto key=result.key;
         if(result.detailStatus.ok&&!result.nativeId.empty()){
             const auto sep=key.find('\n');
@@ -5402,13 +5433,14 @@ public:
         if(!osd)return false;
         const bool dashboard=!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
         const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
-        const bool pending=(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled)))||
+        const bool pending=(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
             ((dashboard||searchActive)&&searchJob.valid())||(recordingDetail&&detailJob.valid())||
             (recordingsActive&&!browserDetails&&cardJob.valid());
         return suiteosd::fastDispatch(pending);
     }
     ~cSuiteHome() override
     {
+        suiteosd::PerfStage closing("close_begin","close_end");
         isyslog("suiteosd: HOME_PERF warm=%d first_flush_us=%lld initial_epg_resolved_us=%lld initial_epg_cards=%d initial_epg_pixel_cards=%d full_draws=%llu flushes=%llu flush_us=%llu dpad_samples=%llu dpad_total_us=%llu dpad_max_us=%llu native_hits=%llu native_misses=%llu scraper_calls=%llu scraper_us=%llu native_completed=%llu native_pixel_bytes=%zu private_pixel_bytes=%zu",
             int(warmOpen),firstFrameUs,initialRailsUs,initialExpected,initialPixelCards,fullDraws,flushes,flushUs,keySamples,keyUs,keyMaxUs,
             nativeHome.hits-startHits,nativeHome.misses-startMisses,nativeHome.scraperCalls-startScraper,
@@ -5437,8 +5469,9 @@ public:
     {
         suiteosd::PerfStage opening("show_begin","show_end");
         const auto started=PerfClock::now();
-        refreshHomeSnapshot(true);
+        suiteosd::homeTrace("snapshot_read_begin");refreshHomeSnapshot(true);suiteosd::homeTrace("snapshot_read_end");
         const auto snapshotDone=PerfClock::now();
+        suiteosd::homeTrace("osd_init_begin");
         int outputW=0,outputH=0;
         double pixelAspect=1.0;
         if(auto *device=cDevice::PrimaryDevice())
@@ -5446,7 +5479,7 @@ public:
         const auto area=suiteosd::FullscreenOsdRect(outputW,outputH,
             {cOsd::OsdLeft(),cOsd::OsdTop(),cOsd::OsdWidth(),cOsd::OsdHeight()});
         width=area.w;height=area.h;osdOriginX=area.x;osdOriginY=area.y;
-        nativeHome.setSize(width,height);
+        nativeHome.setSize(width,height);seenGraphicsRevision=nativeHome.graphicsRevision();
         osd = cOsdProvider::NewOsd(osdOriginX,osdOriginY);
         if (!osd)
             return;
@@ -5458,7 +5491,7 @@ public:
         }
         isyslog("suiteosd: dashboard OSD %dx%d at (%d,%d), output %dx%d",
             width,height,osdOriginX,osdOriginY,outputW,outputH);
-        const auto osdDone=PerfClock::now();
+        const auto osdDone=PerfClock::now();suiteosd::homeTrace("osd_init_end");suiteosd::homeTrace("fonts_begin");
         // Cover the entire output before exposing any intentional video slot.
         osd->DrawRectangle(0,0,width-1,height-1,kBackground);
         fontTitle = cFont::CreateFont("Sans:Bold", std::max(20, Y(50)));
@@ -5468,7 +5501,7 @@ public:
         fontCinemaBrand = cFont::CreateFont("Sans:Bold",std::max(20,Y(34)));
         fontCinemaCard = cFont::CreateFont("Sans:Bold",std::max(12,Y(18)));
         fontCinemaMeta = cFont::CreateFont("Sans",std::max(11,Y(16)));
-        const auto fontsDone=PerfClock::now();
+        const auto fontsDone=PerfClock::now();suiteosd::homeTrace("fonts_end");
         nav.section=0;
         seenRecordingRevision=nativeHome.recordingRevision();
         seenProgressRevision=nativeHome.progressRevision();
@@ -5536,6 +5569,10 @@ public:
         if(cardChanged&&osd&&!searchActive&&!photosActive&&!settingsActive&&!timelineActive&&!recordingDetails&&!browserDetails)draw();
         if((detailChanged||metadataChanged)&&osd&&(recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording)))draw();
         const bool homeDashboard=osd&&!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
+        if(seenGraphicsRevision!=nativeHome.graphicsRevision()){
+            seenGraphicsRevision=nativeHome.graphicsRevision();cinematicComposites.clear();
+            if(homeDashboard)draw();
+        }
         std::vector<std::string> localKeys;std::vector<std::uintptr_t> localEvictions;
         nativeHome.takeChanges(localKeys,localEvictions);
         if(!localEvictions.empty())cinematicComposites.eraseIf([&](const auto &key,const auto &){
