@@ -7,6 +7,7 @@
  * images are decoded only after those calls, in Flush().
  */
 #include "artwork_decode.h"
+#include "home_perf.h"
 #include "scraper_detail.h"
 #include "recording_detail_view.h"
 #include "canonical_recording_skin.h"
@@ -614,7 +615,7 @@ public:
             cPlugin *scraper = cPluginManager::GetPlugin("tvscraper");
             if (scraper) {
                 cGetScraperVideo request(event, nullptr);
-                if (scraper->Service("GetScraperVideo", &request) && request.m_scraperVideo)
+                if (suiteosd::measureScraperService([&]{return scraper->Service("GetScraperVideo",&request);}) && request.m_scraperVideo)
                     info.ReadScraper(request.m_scraperVideo.get());
             }
             pendingPreview = std::move(info);
@@ -707,7 +708,7 @@ public:
         cPlugin *scraper = cPluginManager::GetPlugin("tvscraper");
         if (scraper) {
             cGetScraperVideo request(event, nullptr);
-            if (scraper->Service("GetScraperVideo", &request) && request.m_scraperVideo)
+            if (suiteosd::measureScraperService([&]{return scraper->Service("GetScraperVideo",&request);}) && request.m_scraperVideo)
                 preview.ReadScraper(request.m_scraperVideo.get(), true);
         }
         rawText = preview.description;

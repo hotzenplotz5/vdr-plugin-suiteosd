@@ -5,6 +5,8 @@ vdr-plugin-suiteosd (0.9.27~dev) unstable; urgency=medium
   * Cancel stale genre reads and refresh on native/SSE recording changes.
   * Share canonical asynchronous recording metadata and artwork with native menu and replay skins.
   * Remove the unused native recording TVScraper artwork path.
+  * Advance Home rail transitions using native key dispatch without sleeps.
+  * Move EPG detail image decoding off the UI thread and trace scraper calls separately.
 
  -- VDR-Suite contributors <noreply@github.com>  Sun, 29 Nov 2026 22:20:00 +0100
 

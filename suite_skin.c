@@ -4,6 +4,7 @@
  * TVScraper supplies native EPG; recording metadata uses canonical Suite reads.
  */
 #include "artwork_decode.h"
+#include "home_perf.h"
 #include "logo_locator.h"
 #include "web_palette.h"
 #include "skin_registration.h"
@@ -262,7 +263,7 @@ public:
         cPlugin *scraper = cPluginManager::GetPlugin("tvscraper");
         if (scraper && now) {
             cGetScraperVideo request(now, nullptr);
-            if (scraper->Service("GetScraperVideo", &request) && request.m_scraperVideo)
+            if (suiteosd::measureScraperService([&]{return scraper->Service("GetScraperVideo",&request);}) && request.m_scraperVideo)
                 media.fromScraper(request.m_scraperVideo.get());
         }
     }

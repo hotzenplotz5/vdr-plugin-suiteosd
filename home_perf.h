@@ -75,6 +75,13 @@ struct HomePerfCounters {
     std::atomic<unsigned long long> http{0}, httpBytes{0}, httpUs{0}, connections{0}, decodes{0}, decodeUs{0};
 };
 inline HomePerfCounters homePerf;
+// Measure only the Service call, separately from image decode and lock scope.
+struct ScraperServicePerf {
+    const std::chrono::steady_clock::time_point start=std::chrono::steady_clock::now();
+    ScraperServicePerf(){homeTrace("scraper_service_begin");}
+    ~ScraperServicePerf(){homeTrace("scraper_service_end");}
+};
+template<class F> bool measureScraperService(F &&fn){ScraperServicePerf perf;return fn();}
 struct DecodePerf {
     std::chrono::steady_clock::time_point start=std::chrono::steady_clock::now();
     DecodePerf(){homeTrace("decode_begin");}

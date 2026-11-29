@@ -773,6 +773,7 @@ class NativeHomeCache {
         const auto began=Clock::now();
         auto *scraper=cPluginManager::GetPlugin("tvscraper");
         if(!work.logoOnly&&scraper){
+            suiteosd::PerfStage locks("scraper_lock_scope_begin","scraper_lock_scope_end");
             LOCK_CHANNELS_READ;
             LOCK_SCHEDULES_READ;
             const auto *ch=Channels?Channels->GetByNumber(work.programme.channelNumber):nullptr;
@@ -781,7 +782,7 @@ class NativeHomeCache {
             if(event&&work.programme.start&&event->StartTime()==work.programme.start){
                 cGetScraperVideo req(event,nullptr);
                 ++scraperCalls;
-                if(scraper->Service("GetScraperVideo",&req)&&req.m_scraperVideo){
+                if(suiteosd::measureScraperService([&]{return scraper->Service("GetScraperVideo",&req);})&&req.m_scraperVideo){
                     if(work.focus)preview.metadata=suiteosd::ReadScraperDetail(req.m_scraperVideo.get());
                     else path=req.m_scraperVideo->getImage(cImageLevels(eImageLevel::episodeMovie,eImageLevel::seasonMovie,eImageLevel::tvShowCollection),
                         cOrientations(eOrientation::portrait,eOrientation::landscape,eOrientation::banner),true).path;
@@ -1140,6 +1141,8 @@ private:
     std::map<std::string, suiteosd::Artwork> channelLogos;
     suiteosd::HomeLru<std::string, suiteosd::Artwork> &homeArtwork=nativeHome.artwork;
     std::map<std::string, suiteosd::Artwork> timelineArtwork;
+    suiteosd::DispatchFuture<suiteosd::Artwork> timelineArtworkJob;
+    std::string timelineArtworkKey;
     Snapshot data;
     unsigned long seenNativeRevision=0,seenGraphicsRevision=0;
     suiteosd::HomeLru<std::string,RecordingMeta> recordingMeta;
@@ -1570,6 +1573,7 @@ private:
             std::to_string(selected->id) + ":" + std::to_string(selected->start);
         auto it = timelineArtwork.find(key);
         if (it != timelineArtwork.end()) return it->second;
+        if(timelineArtworkJob.valid())return empty; // one bounded local decode at a time
         if (timelineArtwork.size() >= 12) timelineArtwork.clear();
 
         std::string imagePath;
@@ -1577,6 +1581,7 @@ private:
         if (scraper) {
             // TVScraper borrows cEvent. Keep VDR schedule/channel locks only
             // while calling its service and copying the returned image path.
+            suiteosd::PerfStage locks("scraper_lock_scope_begin","scraper_lock_scope_end");
             LOCK_CHANNELS_READ;
             LOCK_SCHEDULES_READ;
             const cChannel *channel = Channels ? Channels->GetByNumber(number) : nullptr;
@@ -1585,7 +1590,7 @@ private:
             const cEvent *event = schedule ? schedule->GetEventById(selected->id) : nullptr;
             if (event && event->StartTime() == selected->start) {
                 cGetScraperVideo request(event, nullptr);
-                if (scraper->Service("GetScraperVideo", &request) && request.m_scraperVideo) {
+                if (suiteosd::measureScraperService([&]{return scraper->Service("GetScraperVideo",&request);}) && request.m_scraperVideo) {
                     cTvMedia picture = request.m_scraperVideo->getImage(
                         cImageLevels(eImageLevel::episodeMovie,
                                      eImageLevel::seasonMovie,
@@ -1597,9 +1602,25 @@ private:
                 }
             }
         }
-        // Decode only the chosen EPG detail, without holding VDR locks.
-        return timelineArtwork.emplace(key,
-            suiteosd::LoadArtwork(imagePath, X(310), Y(210))).first->second;
+        // Copy the path and dimensions only. Never borrow cEvent on a worker.
+        if(imagePath.empty())return timelineArtwork.emplace(key,suiteosd::Artwork{}).first->second;
+        timelineArtworkKey=key;
+        const int w=X(310),h=Y(210);
+        timelineArtworkJob=suiteosd::dispatchAsync("timeline_art_submit",[path=std::move(imagePath),w,h]{
+            return suiteosd::LoadArtwork(path,w,h);
+        });
+        return empty;
+    }
+    bool finishTimelineArtwork(){
+        if(!timelineArtworkJob.valid()||timelineArtworkJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+        suiteosd::Artwork art;
+        try{art=timelineArtworkJob.get();}catch(const std::exception &){}
+        if(timelineActive){
+            if(timelineArtwork.size()>=12)timelineArtwork.clear();
+            timelineArtwork.insert_or_assign(timelineArtworkKey,std::move(art));
+        }
+        timelineArtworkKey.clear();
+        return timelineActive&&timelineDetails;
     }
 
     std::string createSelectedVdrTimer()
@@ -1744,6 +1765,7 @@ private:
         timelineDetails = false;
         timelineTimerConfirm = false;
         timelineTimerNotice.clear();
+        nativeHome.retireDetail(std::move(timelineArtworkJob));timelineArtworkKey.clear();
         timelineArtwork.clear();
         channelLogos.clear();
         notice.clear();
@@ -5501,7 +5523,8 @@ public:
         const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
         const bool pending=(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
             ((dashboard||searchActive)&&searchJob.valid())||(recordingDetail&&detailJob.valid())||
-            (recordingsActive&&!browserDetails&&!browserDeleteConfirm&&(cardJob.valid()||genreJob.valid()));
+            (recordingsActive&&!browserDetails&&!browserDeleteConfirm&&(cardJob.valid()||genreJob.valid()))||
+            (timelineActive&&timelineDetails&&timelineArtworkJob.valid());
         return suiteosd::fastDispatch(pending);
     }
     ~cSuiteHome() override
@@ -5518,6 +5541,7 @@ public:
         detailCancel->store(true);
         genreCancel->store(true);nativeHome.retireDetail(std::move(genreJob));
         nativeHome.retireDetail(std::move(detailJob));
+        nativeHome.retireDetail(std::move(timelineArtworkJob));
         nativeHome.retireDetail(std::move(cardJob));nativeHome.retireDetail(std::move(publicFocusJob));
         nativeHome.closed();
         for(auto &entry:homePosterJobs)nativeHome.retireDetail(std::move(entry.second));
@@ -5650,6 +5674,7 @@ public:
             }
             ensureGenreRead();
         }
+        if(finishTimelineArtwork()&&osd)draw();
         const bool genreChanged=finishGenreRead();
         if(genreChanged&&osd&&recordingsActive)draw();
         const bool publicFocusChanged=finishPublicFocus();
