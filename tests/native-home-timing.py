@@ -180,7 +180,7 @@ def measure(mode):
     def open_home():
         start=cursor()
         entered=time.monotonic_ns()
-        assert svdrp("PLUG suiteosd MAIN")==900
+        assert svdrp("PLUG suiteosd MAIN")==250
         stage("first_flush",start)
         stage("initial_home_resolved",start)
         with cv:
@@ -205,7 +205,7 @@ def measure(mode):
         key("Back");stage("close_end",start)
         core.hold=True
         start=cursor()
-        assert svdrp("PLUG suiteosd MAIN")==900
+        assert svdrp("PLUG suiteosd MAIN")==250
         stage("first_flush",start)
         # Trigger actual navigation; no synthetic wakeup keys.
         for _ in range(3): key("Down")
