@@ -121,6 +121,40 @@ jobs:
           make VDR_SOURCE_PARENT=upstream -j2
           test -s libvdr-suiteosd.so
 
+      # Package validation uses the real yaVDR development package, not
+      # the runner's older distribution headers. No install on a real VDR.
+      - name: Debian package on matching yaVDR Resolute 2.8.3 (non-gating diagnostic)
+        if: matrix.vdr == '2.8.3'
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          set -eu
+          package_src=$(mktemp -d "$RUNNER_TEMP/suiteosd-package.XXXXXX")
+          trap 'rm -rf "$package_src"' EXIT
+          git archive HEAD | tar -x -C "$package_src"
+          docker run --rm -v "$package_src:/src:ro" ubuntu:26.04 bash -euxc '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update
+            apt-get install -y ca-certificates software-properties-common
+            add-apt-repository -y ppa:seahawk1986-hotmail/vdr-2.8.3
+            apt-get update
+            apt-cache policy vdr-dev
+            apt-get install -y vdr-dev=2.8.3-0yavdr0~resolute debhelper g++ make pkg-config libpng-dev libjpeg-dev libwebp-dev librsvg2-dev libcurl4-openssl-dev libssl-dev libjson-c-dev
+            dpkg-query -W vdr-dev
+            useradd -m builder
+            cp -a /src /home/builder/suiteosd
+            chown -R builder:builder /home/builder/suiteosd
+            runuser -u builder -- bash -ec "cd /home/builder/suiteosd; dpkg-buildpackage -b -us -uc"
+            api=$(pkg-config --variable=apiversion vdr)
+            test -n "$api"
+            set -- /home/builder/vdr-plugin-suiteosd_*_*.deb
+            test "$#" -eq 1
+            dpkg-deb -f "$1" Package Version Architecture Depends
+            dpkg-deb -c "$1"
+            dpkg-deb -c "$1" | grep -F "usr/lib/vdr/plugins/libvdr-suiteosd.so.$api"
+            echo "SUITEOSD_PACKAGE=PASS api=$api"
+          '
+
       # Diagnostic only: reuse the just-built plugin, no mandatory new check.
       - name: Native Home dispatch A/B timing (non-gating diagnostic)
         if: matrix.vdr == '2.8.4'
