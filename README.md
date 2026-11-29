@@ -13,6 +13,12 @@ Ein eigenständiges natives VDR-Frontend für **VDR-Suite**. Das Plugin soll die
 - **Bestehende Komponenten wiederverwenden:** Teletext über vorhandene VDR-Plugins, HbbTV über vdr-plugin-web/cefbrowser/remotetranscode, Medienwiedergabe über nachgewiesene VDR-/Ausgabeplugin-Schnittstellen.
 - **Keine zusätzlichen Aktivierungs- oder Berechtigungsgates:** Vorhandene Suite-Autorisierung beibehalten; eine Addon-Beschreibung erzeugt keine eigenen Rechte.
 
+## Home-Performance (0.9.26-dev)
+
+Die native VDR-Eingabewartezeit wird bei ausstehenden sichtbaren Home-/Detailaufträgen über `NeedsFastResponse()` bedarfsgerecht verkürzt (2.8.3/2.8.4: 1000 ms → 10 ms). Kein zusätzlicher Datenpolling-Thread, keine künstlichen Fernbedienungsereignisse. Ohne sichtbare Aufträge bleibt die normale VDR-Wartezeit erhalten. Der kalte Home-Aufruf rendert eine vorläufige dunkle Grundfläche, bis Snapshot und freigegebene Hintergrundgrafik bereitstehen. Beim Schließen werden noch laufende Lese-Futures an den Plugin-Lebenszyklus übergeben; laufende HTTP-Reads erhalten ein Abbruchsignal.
+
+Optionales A/B-Profil im isolierten Test-VDR: `VDR_SUITEOSD_TIMING=baseline` erzwingt die normale VDR-Wartezeit für den Dispatcher, `VDR_SUITEOSD_TIMING=fast` aktiviert die bedarfsabhängige schnelle Antwort und dieselben monotonen Trace-Marken. Ohne Variable arbeitet der schnelle Dispatcher ohne detaillierte Trace-Logs. `HOME_TRACE` korreliert Worker-Submission, Start, HTTP, Dekodierung, Skalierung, Return und Übernahme sowie OSD-Flush. `worker_return` liegt unmittelbar vor der Veröffentlichung durch std::async; Flush ist keine Messung der physischen Bildausgabe. `initial_home_resolved` bezeichnet die anfängliche Live-/EPG-Ansicht einschließlich aufgelöster Artwork-Zustände (auch fehlende Bilder), nicht alle nachfolgend erreichbaren Medienreihen. Details und Abnahmegrenzen: [Roadmap](docs/roadmap.md).
+
 ## Home-Performance (0.9.24-dev)
 
 Home-Daten und Geometrie werden ereignisgesteuert vorbereitet. SSE für Aufnahmen und Wiedergabefortschritt läuft pluginweit, auch bei geschlossenem Menü. Aufnahme-Details, Browser-Kacheln, Replay-Info und Aufnahme-Fokus verwenden kanonische Suite-Metadaten mit exaktem Identitätsnachweis statt Titelgleichheit. Public-v1-Previews sind optional; ältere Core-Versionen bleiben über das Originalbild kompatibel. `HOME_PERF_OPEN` und `HOME_PERF_VIDEO` messen die Eröffnungsphasen und Videoskalierung. Reale TV-Abnahme steht aus. Die native Genre-Gruppierung, Geräte-Bootstrap und ImageNext-Bereitschaft verwenden noch ihre bisherigen Owner-Verträge.
