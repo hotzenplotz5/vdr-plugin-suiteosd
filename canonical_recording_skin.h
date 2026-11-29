@@ -44,4 +44,18 @@ public:
         int posterW,int posterH,int fanartW,int fanartH,bool homePreview);
     const SkinRecordingReadback &value() const {return result;}
 };
+// A passive display has at most one local decode in flight per image slot.
+// A changed selection discards stale pixels immediately; only the newest
+// requested image can be published. VDR retains drawing/Flush ownership.
+class SkinLocalArtworkReader {
+    using Key=std::tuple<std::string,std::string,int,int,bool,bool>;
+    Key requested{},submitted{};
+    DispatchFuture<Artwork> job;
+    Artwork result;
+    bool resolved=false;
+public:
+    ~SkinLocalArtworkReader();
+    const Artwork &read(const std::string &pathOrName,int w,int h,
+        bool detail=false,bool logo=false,const std::string &shortName={});
+};
 } // namespace suiteosd

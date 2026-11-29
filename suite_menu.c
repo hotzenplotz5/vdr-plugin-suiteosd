@@ -189,9 +189,7 @@ class SuiteMenu final : public cSkinDisplayMenu {
     std::string rawText;
     bool fixedText = false;
     int firstTextLine = 0;
-    std::string lastPicture;
-    Artwork cachedPicture;
-    int cachedPictureW = 0, cachedPictureH = 0;
+    SkinLocalArtworkReader pictureReader;
     SkinRecordingReader recordingReader;
     std::map<std::string,Artwork> heroPortraits;
 
@@ -277,12 +275,7 @@ class SuiteMenu final : public cSkinDisplayMenu {
             osd->DrawImage(cPoint(X(x)+(X(w)-art.width)/2,Y(y)+(Y(h)-art.height)/2),image);
             return;
         }
-        if(preview.picture.empty())return;
-        if (lastPicture != preview.picture || cachedPictureW != X(w) || cachedPictureH != Y(h)) {
-            lastPicture = preview.picture;
-            cachedPictureW = X(w); cachedPictureH = Y(h);
-            cachedPicture = LoadDetailArtwork(preview.picture, X(w), Y(h));
-        }
+        const auto &cachedPicture=pictureReader.read(preview.picture,X(w),Y(h),true);
         if (!cachedPicture.valid()) return;
         cImage image(cSize(cachedPicture.width, cachedPicture.height),
                      cachedPicture.argb.data());

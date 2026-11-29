@@ -124,9 +124,8 @@ class Canvas {
     cFont *small = nullptr;
     int width = 0;
     int height = 0;
-    std::string lastImagePath;
-    Artwork cachedImage;
-    Artwork cachedLogo;
+    SkinLocalArtworkReader pictureReader,logoReader;
+    std::string logoName,logoShortName;
 
 public:
     explicit Canvas(int nominalHeight)
@@ -181,14 +180,8 @@ public:
     }
     void picture(const std::string &path)
     {
-        if (!osd || path.empty()) return;
-        // Flush() is called frequently during replay. Reuse the small decoded
-        // image until TVScraper returns a different local image path.
-        if (lastImagePath != path) {
-            lastImagePath = path;
-            cachedImage = LoadArtwork(path, W(270), H(156));
-        }
-        picture(cachedImage);
+        if (!osd) return;
+        picture(pictureReader.read(path,W(270),H(156)));
     }
     void picture(const Artwork &image)
     {
@@ -197,13 +190,13 @@ public:
         osd->DrawImage(cPoint(W(1275)+(W(270)-image.width)/2,
                               H(31)+(H(156)-image.height)/2),img);
     }
-    void setLogo(const std::string &path)
+    void setLogo(const std::string &name,const std::string &shortName)
     {
-        cachedLogo = path.empty() ? Artwork{} : LoadArtwork(path, W(245), H(100));
-        OpaqueArtwork(cachedLogo, webLogo);
+        logoName=name;logoShortName=shortName;
     }
     bool logo()
     {
+        const auto &cachedLogo=logoReader.read(logoName,W(245),H(100),false,true,logoShortName);
         if (!osd || !cachedLogo.valid()) return false;
         rect(52,30,297,130,webLogo);
         cImage img(cSize(cachedLogo.width, cachedLogo.height), cachedLogo.argb.data());
@@ -240,7 +233,7 @@ public:
     {
         channel = ch && ch->Name() ? ch->Name() : "Kein Sender";
         channelNumber = std::to_string(number > 0 ? number : (ch ? ch->Number() : 0));
-        canvas.setLogo(ch ? FindChannelLogo(channel, ch->ShortName() ? ch->ShortName() : "") : "");
+        canvas.setLogo(ch?channel:"",ch&&ch->ShortName()?ch->ShortName():"");
         // Invalidate preceding artwork when the user switches channels.
         media = Media{};
         present.clear();

@@ -6239,6 +6239,33 @@ SkinRecordingIdentity CopySkinRecording(const cRecording *recording)
     }
     return copy;
 }
+SkinLocalArtworkReader::~SkinLocalArtworkReader()
+{
+    if(job.valid()&&skinReadOwner)skinReadOwner->retireDetail(std::move(job));
+}
+const Artwork &SkinLocalArtworkReader::read(const std::string &pathOrName,int w,int h,
+    bool detail,bool logo,const std::string &shortName)
+{
+    const Key key{pathOrName,shortName,w,h,detail,logo};
+    if(key!=requested){requested=key;result={};resolved=false;}
+    if(job.valid()&&job.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+        Artwork next;
+        try{next=job.get();}catch(const std::exception &){}
+        if(submitted==requested){result=std::move(next);resolved=true;}
+    }
+    if(!resolved&&!job.valid()&&!pathOrName.empty()&&skinReadOwner){
+        submitted=requested;
+        try{
+            job=dispatchAsync("skin_local_art_submit",[pathOrName,shortName,w,h,detail,logo]{
+                const auto path=logo?FindChannelLogo(pathOrName,shortName):pathOrName;
+                auto art=detail?LoadDetailArtwork(path,w,h):LoadArtwork(path,w,h);
+                if(logo)OpaqueArtwork(art,webLogo);
+                return art;
+            });
+        }catch(const std::exception &){resolved=true;}
+    }
+    return result;
+}
 SkinRecordingReader::~SkinRecordingReader(){clear();}
 void SkinRecordingReader::clear()
 {

@@ -9,6 +9,7 @@ vdr-plugin-suiteosd (0.9.27~dev) unstable; urgency=medium
   * Move EPG detail image decoding off the UI thread and trace scraper calls separately.
   * Coalesce Home readbacks into one redraw and report combined raster cache and process resource measurements.
   * Reevaluate Home preview support on the existing SSE daemon epoch change.
+  * Prepare passive native skin artwork and channel logos off the UI thread.
 
  -- VDR-Suite contributors <noreply@github.com>  Sun, 29 Nov 2026 22:20:00 +0100
 
