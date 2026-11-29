@@ -597,7 +597,16 @@ CoreAdminClient::Reply CoreAdminClient::request(
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS, long(CURLPROTO_HTTP | CURLPROTO_HTTPS));
     const auto began=std::chrono::steady_clock::now();
-    const CURLcode code = curl_easy_perform(curl);
+    if(dispatchCancel){
+        curl_easy_setopt(curl,CURLOPT_NOPROGRESS,0L);
+        curl_easy_setopt(curl,CURLOPT_XFERINFOFUNCTION,+[](void *p,curl_off_t,curl_off_t,curl_off_t,curl_off_t)->int{
+            return static_cast<const std::atomic<bool>*>(p)->load()?1:0;
+        });
+        curl_easy_setopt(curl,CURLOPT_XFERINFODATA,const_cast<std::atomic<bool>*>(dispatchCancel));
+    }
+    homeTrace(image?"image_http_begin":"api_begin");
+    const CURLcode code = dispatchCancelled()?CURLE_ABORTED_BY_CALLBACK:curl_easy_perform(curl);
+    homeTrace(image?"image_http_end":"api_end");
     ++homePerf.http;homePerf.httpBytes+=receive.body.size();
     homePerf.httpUs+=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-began).count();
     long connections=0;curl_easy_getinfo(curl,CURLINFO_NUM_CONNECTS,&connections);

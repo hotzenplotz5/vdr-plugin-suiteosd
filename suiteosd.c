@@ -50,6 +50,7 @@
 #include <cmath>
 #include <chrono>
 #include <future>
+#include <functional>
 #include <memory>
 #include <condition_variable>
 #include <mutex>
@@ -379,11 +380,11 @@ const std::array<const char *, 13> kSidebar = {{
 // pressed during replay. It displays canonical Suite data but leaves the
 // playback engine and transport keys entirely with cReplayControl.
 class NativeHomeCache;
-void retireRecordingDetail(NativeHomeCache *,std::future<RecordingDetailReadback>);
+void retireRecordingDetail(NativeHomeCache *,suiteosd::DispatchFuture<RecordingDetailReadback>);
 class cSuiteReplayInfo final : public cOsdObject {
     NativeHomeCache *owner;
     Recording recordingIdentity;
-    std::future<RecordingDetailReadback> readJob;
+    suiteosd::DispatchFuture<RecordingDetailReadback> readJob;
     std::shared_ptr<std::atomic<bool>> cancel=std::make_shared<std::atomic<bool>>(false);
     std::string sourceStatus;
     cOsd *view = nullptr;
@@ -476,9 +477,9 @@ public:
         const auto rec=recordingIdentity;auto stopped=cancel;
         const int pw=std::min(1024,X(262)),ph=std::min(1024,Y(402)),fw=std::min(1024,X(1050)),fh=std::min(1024,Y(500));
         sourceStatus="Suite-Metadaten werden geladen …";
-        readJob=std::async(std::launch::async,[rec,origin,profile,pw,ph,fw,fh,stopped]{
+        readJob=suiteosd::dispatchAsync("replay_submit",[rec,origin,profile,pw,ph,fw,fh,stopped]{
             return readCanonicalRecording(rec,{},origin,profile,pw,ph,fw,fh,false,0,stopped);
-        });
+        },stopped);
         if(detail.title.empty()) detail.title=title;
         if(detail.episode.empty()) detail.episode=episode;
         Render();
@@ -500,6 +501,7 @@ public:
               "Runter / Blau: Personen",bodyFont,kText,610);
         view->Flush();
     }
+    bool NeedsFastResponse() override {return cOsdObject::NeedsFastResponse()||suiteosd::fastDispatch(readJob.valid());}
     eOSState ProcessKey(eKeys key) override
     {
         const eKeys base = static_cast<eKeys>(key & ~k_Repeat);
@@ -570,7 +572,7 @@ class NativeHomeCache {
         std::string key;
         Programme programme;
         Recording recording;
-        bool epg=false,focus=false,logoOnly=false;
+        bool epg=false,focus=false,logoOnly=false,visible=false;
         int w=0,h=0,logoW=0,logoH=0,pad=0;
         unsigned long generation=0;
     };
@@ -582,8 +584,8 @@ class NativeHomeCache {
         bool missing=false;
     };
     std::deque<Work> pending;
-    std::future<Result> job;
-    std::vector<std::future<RecordingDetailReadback>> retiredDetails;
+    suiteosd::DispatchFuture<Result> job;
+    std::vector<std::function<bool()>> retiredReads;
     std::future<void> publicPrime;
     std::atomic<bool> publicPrimeCancel{false};
     bool publicPrimeRequested=true;
@@ -634,8 +636,8 @@ class NativeHomeCache {
         std::array<suiteosd::Artwork,2> backgrounds;
         std::vector<std::pair<std::array<int,7>,suiteosd::CinemaPatch>> frames;
     };
-    std::future<PreparedGraphics> backgroundJob;
-    std::future<Snapshot> snapshotJob;
+    suiteosd::DispatchFuture<PreparedGraphics> backgroundJob;
+    suiteosd::DispatchFuture<Snapshot> snapshotJob;
     Snapshot preparedSnapshot;
     bool hasPreparedSnapshot=false;
     unsigned long requestedSnapshotRevision=1,launchedSnapshotRevision=0;
@@ -684,7 +686,7 @@ class NativeHomeCache {
         if(!snapshotJob.valid()&&snapshotRevision_!=requestedSnapshotRevision){
             launchedSnapshotRevision=requestedSnapshotRevision;
             const int live=cDevice::CurrentChannel();
-            snapshotJob=std::async(std::launch::async,[live]{return readVdrSnapshot(false,live);});
+            snapshotJob=suiteosd::dispatchAsync("snapshot_submit",[live]{return readVdrSnapshot(false,live);});
         }
     }
     void prepareBackground(){
@@ -701,7 +703,7 @@ class NativeHomeCache {
         }
         if(menu||backgroundJob.valid()||width<=0||height<=0||(backgrounds[0].valid()&&backgrounds[1].valid()))return;
         backgroundW=width;backgroundH=height;
-        backgroundJob=std::async(std::launch::async,[w=width,h=height]{
+        backgroundJob=suiteosd::dispatchAsync("background_submit",[w=width,h=height]{
             PreparedGraphics result;
             result.backgrounds={suiteosd::CinematicBackground(w,h,112),suiteosd::CinematicBackground(w,h,272)};
             size_t used=0;
@@ -723,6 +725,7 @@ class NativeHomeCache {
         });
     }
     std::string inFlight;
+    bool inFlightVisible=false;
     std::map<std::string,bool> missing;
     unsigned long generation=0;
     int width=0,height=0;
@@ -743,14 +746,16 @@ class NativeHomeCache {
             ++hits;
             return it->second;
         }else ++misses;
-        if(stopped||request.key==inFlight)return it==artwork.end()?empty:it->second;
+        if(stopped)return it==artwork.end()?empty:it->second;
+        if(request.key==inFlight){inFlightVisible|=visible;return it==artwork.end()?empty:it->second;}
         auto queued=std::find_if(pending.begin(),pending.end(),[&](const Work &w){return w.key==request.key;});
         if(queued!=pending.end()){
+            queued->visible|=visible;
             if(visible&&queued!=pending.begin()){
                 auto item=std::move(*queued);pending.erase(queued);pending.push_front(std::move(item));
             }
         }else{
-            request.generation=generation;
+            request.generation=generation;request.visible=visible;
             if(pending.size()>=64)pending.pop_back();
             if(visible)pending.push_front(std::move(request));else pending.push_back(std::move(request));
         }
@@ -801,8 +806,8 @@ class NativeHomeCache {
             }
         }
         scraperUs+=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-began).count();
-        inFlight=work.key;
-        job=std::async(std::launch::async,[work=std::move(work),path=std::move(path),title=std::move(title),preview=std::move(preview)]() mutable {
+        inFlight=work.key;inFlightVisible=work.visible;
+        job=suiteosd::dispatchAsync("native_art_submit",[work=std::move(work),path=std::move(path),title=std::move(title),preview=std::move(preview)]() mutable {
             Result result;result.work=std::move(work);result.title=std::move(title);
             const auto &w=result.work;
             if(w.logoOnly){
@@ -897,13 +902,21 @@ public:
         reset();width=w;height=h;
     }
     void opened(){menu=true;if(publicPrime.valid())publicPrimeRequested=true;publicPrimeCancel.store(true);dirty.clear();evicted.clear();}
-    void closed(){menu=false;dirty.clear();evicted.clear();}
+    void closed(){menu=false;dirty.clear();evicted.clear();inFlightVisible=false;for(auto &w:pending)w.visible=false;}
+    bool visibleWorkPending()const{
+        return (job.valid()&&inFlightVisible)||!dirty.empty()||!evicted.empty()||snapshotJob.valid()||
+            std::any_of(pending.begin(),pending.end(),[](const Work &w){return w.visible;});
+    }
     void cancelPending(){++generation;pending.clear();nativePrimeRequested=true;}
     unsigned long snapshotRevision()const{return snapshotRevision_;}
     const Snapshot *snapshot()const{return hasPreparedSnapshot?&preparedSnapshot:nullptr;}
     unsigned long recordingRevision()const{return recordingRevision_;}
     unsigned long progressRevision()const{return progressRevision_;}
-    void retireDetail(std::future<RecordingDetailReadback> job){if(job.valid())retiredDetails.push_back(std::move(job));}
+    template<class T> void retireDetail(suiteosd::DispatchFuture<T> job){
+        if(!job.valid())return;
+        auto owned=std::make_shared<suiteosd::DispatchFuture<T>>(std::move(job));
+        retiredReads.emplace_back([owned]{return owned->wait_for(std::chrono::seconds(0))==std::future_status::ready;});
+    }
 
     std::size_t pixelBytes()const{return artwork.totalWeight(bytes)+logos.totalWeight(bytes);}
     const suiteosd::Artwork &programme(const Programme &p,bool visible=true){
@@ -923,7 +936,9 @@ public:
         if(stopped||(!p&&!r))return;
         Work w;w.focus=true;w.epg=p!=nullptr;
         if(p){w.programme=*p;w.key=focusProgrammeKey(*p);}else{w.recording=*r;w.key=focusRecordingKey(*r);}
-        if(focusPreviews.find(w.key)!=focusPreviews.end()||inFlight==w.key)return;
+        if(focusPreviews.find(w.key)!=focusPreviews.end())return;
+        if(inFlight==w.key){inFlightVisible|=visible;return;}
+        w.visible=visible;
         // Only the most recent settled focus needs preparing.
         pending.erase(std::remove_if(pending.begin(),pending.end(),[](const Work &v){return v.focus;}),pending.end());
         w.w=std::max(1,(HL::rightWidth-4)*width/1600);w.h=std::max(1,210*height/900);w.generation=generation;
@@ -981,10 +996,10 @@ public:
     }
     void tick(){
         if(stopped)return;
-        retiredDetails.erase(std::remove_if(retiredDetails.begin(),retiredDetails.end(),[](auto &f){return f.wait_for(std::chrono::seconds(0))==std::future_status::ready;}),retiredDetails.end());
+        retiredReads.erase(std::remove_if(retiredReads.begin(),retiredReads.end(),[](auto &ready){return ready();}),retiredReads.end());
         if(job.valid()&&job.wait_for(std::chrono::seconds(0))==std::future_status::ready){
             try{apply(job.get());++completed;}catch(const std::exception &){esyslog("suiteosd: native Home preparation failed");}
-            inFlight.clear();
+            inFlight.clear();inFlightVisible=false;
         }
         observeNativeChanges();
         try{prepareSnapshot();}catch(const std::exception &){snapshotRevision_=requestedSnapshotRevision;esyslog("suiteosd: snapshot preparation failed");}
@@ -1018,7 +1033,7 @@ public:
         }
         if(!job.valid()&&!pending.empty()){
             auto work=std::move(pending.front());pending.pop_front();
-            try{launch(std::move(work));}catch(const std::exception &){inFlight.clear();esyslog("suiteosd: cannot launch native Home preparation");}
+            try{launch(std::move(work));}catch(const std::exception &){inFlight.clear();inFlightVisible=false;esyslog("suiteosd: cannot launch native Home preparation");}
         }
     }
     void stop(){
@@ -1029,12 +1044,11 @@ public:
         if(publicPrime.valid())publicPrime.wait();
         if(backgroundJob.valid())backgroundJob.wait();
         if(snapshotJob.valid())snapshotJob.wait();
-        for(auto &f:retiredDetails)if(f.valid())f.wait();
-        retiredDetails.clear();
+        retiredReads.clear(); // joining outstanding cancelled reads is safe at plugin shutdown
     }
 };
 
-void retireRecordingDetail(NativeHomeCache *cache,std::future<RecordingDetailReadback> job){
+void retireRecordingDetail(NativeHomeCache *cache,suiteosd::DispatchFuture<RecordingDetailReadback> job){
     if(cache)cache->retireDetail(std::move(job));
 }
 
@@ -1071,7 +1085,7 @@ private:
         std::string nativeId;
     };
     bool homeDetailPending=false;
-    std::future<SearchReadback> searchJob;
+    suiteosd::DispatchFuture<SearchReadback> searchJob;
     SearchRead pendingSearch;
     bool searchQueued=false;
     unsigned long searchGeneration=0;
@@ -1095,7 +1109,7 @@ private:
         std::string origin,profile,key;
     };
     struct HomeReadback { HomeRead request; suiteosd::CoreStatus status; suiteosd::CoreHomePage page; };
-    std::future<HomeReadback> homeReadJob;
+    suiteosd::DispatchFuture<HomeReadback> homeReadJob;
     std::deque<HomeRead> homeReadQueue;
     struct HomePosterRead {
         std::string key,nativeId,assetId;
@@ -1106,7 +1120,7 @@ private:
         unsigned long generation=0,revision=0;
         bool reused=false;
     };
-    std::map<std::string,std::future<HomePosterRead>> homePosterJobs;
+    std::map<std::string,suiteosd::DispatchFuture<HomePosterRead>> homePosterJobs;
     suiteosd::HomeLru<std::string,HomePosterRead> publicHomePosters;
     unsigned long homePosterGeneration=0,homePosterRevision=0;
     unsigned long homeReadSerial=0;
@@ -1158,13 +1172,13 @@ private:
     Snapshot data;
     unsigned long seenNativeRevision=0;
     suiteosd::HomeLru<std::string,RecordingMeta> recordingMeta;
-    std::future<RecordingDetailReadback> cardJob,publicFocusJob;
+    suiteosd::DispatchFuture<RecordingDetailReadback> cardJob,publicFocusJob;
     suiteosd::HomeLru<std::string,NativeFocusPreview> publicFocusPreviews;
     // Titles are copied together with the portrait path, not obtained by a second scraper request.
     suiteosd::HomeLru<std::string, suiteosd::DetailMetadata> &homeRecordingTitles=nativeHome.titles;
     std::map<std::string, RecordingDetailImage> recordingDetailImages;
     std::map<std::string,suiteosd::CoreSearchRecording> detailRows;
-    std::future<RecordingDetailReadback> detailJob;
+    suiteosd::DispatchFuture<RecordingDetailReadback> detailJob;
     std::shared_ptr<std::atomic<bool>> detailCancel=std::make_shared<std::atomic<bool>>(false);
     unsigned long detailGeneration=0;
     suiteosd::CreditNavigation detailCastNav;
@@ -1226,12 +1240,12 @@ private:
     long long firstFrameUs=-1,initialRailsUs=-1;
     int initialExpected=0,initialPixelCards=0;
     bool keyPending=false;
-    bool firstHomeDraw=true;
+    bool firstHomeDraw=true,initialPreviewPending=true;
     void flushHomeOsd(){
-        const auto began=PerfClock::now();osd->Flush();
+        const auto began=PerfClock::now();suiteosd::homeTrace("flush_begin");osd->Flush();suiteosd::homeTrace("flush_end");
         const auto now=PerfClock::now();
         ++flushes;flushUs+=std::chrono::duration_cast<std::chrono::microseconds>(now-began).count();
-        if(firstFrameUs<0)firstFrameUs=std::chrono::duration_cast<std::chrono::microseconds>(now-openedAt).count();
+        if(firstFrameUs<0){firstFrameUs=std::chrono::duration_cast<std::chrono::microseconds>(now-openedAt).count();suiteosd::homeTrace("first_flush");}
         if(initialRailsUs<0&&!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails&&homeCollections.empty()&&!nav.sideFocused&&nav.firstVisibleSection==0&&nav.firstCard[1]==0&&nav.firstCard[2]==0){
             int expected=0,resolved=0,pixels=0;
             const auto &cache=nativeHome.artwork;
@@ -1243,7 +1257,7 @@ private:
                 }
             }
             initialExpected=expected;initialPixelCards=pixels;
-            if(expected==resolved)initialRailsUs=std::chrono::duration_cast<std::chrono::microseconds>(now-openedAt).count();
+            if(expected>0&&expected==resolved){initialRailsUs=std::chrono::duration_cast<std::chrono::microseconds>(now-openedAt).count();suiteosd::homeTrace("initial_epg_resolved");}
         }
         if(keyPending){
             const auto us=static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::microseconds>(now-keyAt).count());
@@ -1906,6 +1920,7 @@ private:
 
     eOSState browserKey(eKeys base)
     {
+        if(base==kNone)return osContinue;
         if (browserDeleteConfirm) {
             if (base == kBack || base == kYellow) {
                 browserDeleteConfirm = false;
@@ -2240,9 +2255,9 @@ private:
             const std::string origin=gCoreUrl,profile=deviceProfilePath();
             const int pw=std::min(1024,X(204)),ph=std::min(1024,Y(194));
             const auto generation=detailGeneration;auto cancel=detailCancel;
-            cardJob=std::async(std::launch::async,[item,row,origin,profile,pw,ph,generation,cancel]{
+            cardJob=suiteosd::dispatchAsync("card_submit",[item,row,origin,profile,pw,ph,generation,cancel]{
                 return readCanonicalRecording(item,row,origin,profile,pw,ph,0,0,true,generation,cancel);
-            });
+            },cancel);
         }
         static const RecordingMeta empty;
         return empty;
@@ -2444,9 +2459,9 @@ private:
             const int pw=std::min(1024,X(262)),ph=std::min(1024,Y(402));
             const auto generation=detailGeneration;
             auto cancel=detailCancel;
-            detailJob=std::async(std::launch::async,[rec,known,origin,profile,fw,fh,pw,ph,generation,cancel]{
+            detailJob=suiteosd::dispatchAsync("detail_submit",[rec,known,origin,profile,fw,fh,pw,ph,generation,cancel]{
                 return readCanonicalRecording(rec,known,origin,profile,pw,ph,fw,fh,false,generation,cancel);
-            });
+            },cancel);
         }else{
             // Do not cache a placeholder for a second selection until its
             // own request has actually been launched.
@@ -2848,10 +2863,10 @@ private:
                 const std::string origin=gCoreUrl,profile=deviceProfilePath();
                 const int fw=std::min(1024,X(HL::rightWidth-4)),fh=std::min(1024,Y(210));
                 const auto generation=detailGeneration;auto cancel=detailCancel;
-                publicFocusJob=std::async(std::launch::async,[native,row,key,origin,profile,fw,fh,generation,cancel]{
+                publicFocusJob=suiteosd::dispatchAsync("focus_submit",[native,row,key,origin,profile,fw,fh,generation,cancel]{
                     auto result=readCanonicalRecording(native,row,origin,profile,0,0,fw,fh,true,generation,cancel);
                     result.fileName=key;return result;
-                });
+                },cancel);
                 focusPending=false;
             }else if(!rec&&!publicCard)focusPending=false;
         }
@@ -4201,7 +4216,7 @@ private:
         auto request=std::move(pendingSearch);
         searchQueued=false;
         try {
-            searchJob=std::async(std::launch::async,[request=std::move(request)]{
+            searchJob=suiteosd::dispatchAsync("search_submit",[request=std::move(request)]{
                 SearchReadback result;
                 result.request=request;
                 suiteosd::CoreAdminClient client(request.origin);
@@ -4221,7 +4236,7 @@ private:
                         suiteosd::SearchNavigation::pageSize,request.offset,result.results);
                 }
                 return result;
-            });
+            },detailCancel);
         }catch(const std::exception &){
             searchNotice="Suchauftrag konnte nicht gestartet werden";
         }
@@ -4645,7 +4660,7 @@ private:
     void launchHomeRead(){
         if(homeReadJob.valid()||homeReadQueue.empty())return;
         auto request=std::move(homeReadQueue.front());homeReadQueue.pop_front();
-        homeReadJob=std::async(std::launch::async,[request]{
+        homeReadJob=suiteosd::dispatchAsync("rail_submit",[request]{
             HomeReadback result;result.request=request;
             suiteosd::CoreAdminClient client(request.origin);
             suiteosd::DeviceCredential saved;
@@ -4656,7 +4671,7 @@ private:
             result.status=client.publicHomePage("default",request.kind,request.key,12,
                 request.offset,request.year,result.page);
             return result;
-        });
+        },detailCancel);
     }
     void queueHomeRead(HomeRail &rail,int section,suiteosd::HomeKind kind,const std::string &key,int offset){
         rail.attempted=true;rail.loading=true; // keep the existing projection visible during normal readback
@@ -4818,7 +4833,7 @@ private:
         auto *privateArtwork=&nativeHome.privateArtwork;
         std::vector<std::string> names;
         if(row.backendId=="default")for(const auto &rec:data.recordings)names.push_back(rec.fileName);
-        homePosterJobs.emplace(homePosterKey(row),std::async(std::launch::async,[row,origin,profile,generation,revision,w,h,privateArtwork,names=std::move(names)]{
+        homePosterJobs.emplace(homePosterKey(row),suiteosd::dispatchAsync("poster_submit",[row,origin,profile,generation,revision,w,h,privateArtwork,names=std::move(names)]{
             HomePosterRead result;result.key=homePosterKey(row);result.generation=generation;result.revision=revision;
             suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
             if(!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved))return result;
@@ -4850,7 +4865,7 @@ private:
                 privateArtwork->erase(key);
             }
             return result;
-        }));
+        },detailCancel));
         }
     }
     std::vector<std::string> finishHomePosters(){
@@ -5235,6 +5250,7 @@ private:
     {
         if (!osd)
             return;
+        suiteosd::PerfStage render("draw_begin","draw_end");
         ++fullDraws;
         if (searchActive) {
             restoreLivePreview();
@@ -5380,7 +5396,17 @@ private:
     }
 
 public:
-    explicit cSuiteHome(NativeHomeCache &cache):nativeHome(cache){nativeHome.opened();}
+    explicit cSuiteHome(NativeHomeCache &cache):nativeHome(cache){suiteosd::homeTrace("menu_enter");nativeHome.opened();}
+    bool NeedsFastResponse() override {
+        if(cOsdObject::NeedsFastResponse())return true; // existing ImageNext animation
+        if(!osd)return false;
+        const bool dashboard=!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
+        const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
+        const bool pending=(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled)))||
+            ((dashboard||searchActive)&&searchJob.valid())||(recordingDetail&&detailJob.valid())||
+            (recordingsActive&&!browserDetails&&cardJob.valid());
+        return suiteosd::fastDispatch(pending);
+    }
     ~cSuiteHome() override
     {
         isyslog("suiteosd: HOME_PERF warm=%d first_flush_us=%lld initial_epg_resolved_us=%lld initial_epg_cards=%d initial_epg_pixel_cards=%d full_draws=%llu flushes=%llu flush_us=%llu dpad_samples=%llu dpad_total_us=%llu dpad_max_us=%llu native_hits=%llu native_misses=%llu scraper_calls=%llu scraper_us=%llu native_completed=%llu native_pixel_bytes=%zu private_pixel_bytes=%zu",
@@ -5394,7 +5420,8 @@ public:
         nativeHome.retireDetail(std::move(detailJob));
         nativeHome.retireDetail(std::move(cardJob));nativeHome.retireDetail(std::move(publicFocusJob));
         nativeHome.closed();
-        for(auto &entry:homePosterJobs)if(entry.second.valid())entry.second.wait();
+        for(auto &entry:homePosterJobs)nativeHome.retireDetail(std::move(entry.second));
+        nativeHome.retireDetail(std::move(homeReadJob));nativeHome.retireDetail(std::move(searchJob));
         restoreLivePreview();
         delete osd;
         delete fontTitle;
@@ -5408,6 +5435,7 @@ public:
 
     void Show() override
     {
+        suiteosd::PerfStage opening("show_begin","show_end");
         const auto started=PerfClock::now();
         refreshHomeSnapshot(true);
         const auto snapshotDone=PerfClock::now();
@@ -5460,13 +5488,15 @@ public:
     eOSState ProcessKey(eKeys key) override
     {
         const eKeys base = static_cast<eKeys>(key & ~k_Repeat);
+        if(base!=kNone)suiteosd::homeTrace("key_enter");
         keyPending=base==kUp||base==kDown||base==kLeft||base==kRight;
         if(keyPending)keyAt=PerfClock::now();
         if(base==kNone&&osd&&gLivePreviewEnabled&&!searchActive&&!photosActive&&!settingsActive&&!timelineActive){
             const bool home=!recordingsActive;
             const bool wantsPreview=home?(homeHeroVisible()&&!recordingDetails&&!homeProgrammeDetails):
                 (!browserDetails&&!browserDeleteConfirm);
-            if(wantsPreview&&std::chrono::steady_clock::now()>=nextPreviewAttempt){
+            if(wantsPreview&&(initialPreviewPending||std::chrono::steady_clock::now()>=nextPreviewAttempt)){
+                initialPreviewPending=false;
                 nextPreviewAttempt=std::chrono::steady_clock::now()+std::chrono::milliseconds(750);
                 const auto *previous=scaledDevice;
                 startLivePreview(home);
@@ -5573,6 +5603,7 @@ public:
         if (settingsActive)
             return settingsKey(base);
         if (homeProgrammeDetails) {
+            if(base==kNone)return osContinue;
             if(homeTimerConfirm){
                 if(base==kOk){
                     const auto *p=selectedHomeProgramme();
@@ -5979,7 +6010,7 @@ public:
     const char *Version() override { return VERSION; }
     const char *Description() override { return tr(DESCRIPTION); }
     const char *MainMenuEntry() override { return tr("VDR Suite"); }
-    cOsdObject *MainMenuAction() override { return new cSuiteHome(nativeHome); }
+    cOsdObject *MainMenuAction() override { suiteosd::homeTrace("main_menu_action");return new cSuiteHome(nativeHome); }
     cMenuSetupPage *SetupMenu() override { return new cMenuSuiteOsdSetup(); }
     bool SetupParse(const char *Name, const char *Value) override
     {

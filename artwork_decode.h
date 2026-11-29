@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include <utility>
+#include "home_perf.h"
 
 namespace suiteosd {
 
@@ -38,6 +39,7 @@ inline void OpaqueArtwork(Artwork &art, uint32_t matte)
 // normal thumbnail decoder still never enlarges its source images.
 inline void ExpandArtwork(Artwork &art, int maxWidth, int maxHeight)
 {
+    PerfStage stage("scale_begin","scale_end");
     if (!art.valid() || maxWidth < 1 || maxHeight < 1 ||
         maxWidth > 1024 || maxHeight > 1024) return;
     const double scale = std::min(double(maxWidth)/art.width,double(maxHeight)/art.height);
@@ -85,6 +87,7 @@ inline void FadeArtwork(Artwork &art,uint32_t matte)
 inline Artwork CoverHomePoster(Artwork source,int w,int h,int radius,
                                 uint32_t matte=0xFF091B30u)
 {
+    PerfStage stage("scale_begin","scale_end");
     if(!source.valid()||w<1||h<1||w>1024||h>1024)return {};
     OpaqueArtwork(source,matte);
     Artwork out{w,h,std::vector<uint32_t>(size_t(w)*h)};
