@@ -185,6 +185,19 @@ Implementiert auf main: bedarfsabhängiger Dispatcher (`36c0cfb1`), asynchrone k
 
 `VDR_SUITEOSD_TIMING=baseline|fast` aktiviert monotone Nanosekunden-Tracepunkte. Pro Worker-ID lassen sich submit → worker_start → worker_return → take und HTTP-/Decode-/Scale-Abschnitte trennen. OSD-Initialisierung, Fonts, Zeichnen und Flush sowie initialer aufgelöster Live-/EPG-Bereich werden separat markiert. Kein Trace von Credentials, Titeln oder Pfaden. Ohne Opt-in keine detaillierten Trace-Logs. Der Worker-Return ist eine Näherung unmittelbar vor Future-Readiness. Der native Test misst echte VDR-Eventloop-Zustellung auf einem Speicher-OSD, keine HDMI-/TV-Latenz.
 
-Die optionale Diagnose in der bestehenden VDR-2.8.4-CI baut den echten VDR, lädt das SuiteOSD-Plugin und den Test-OSD-Provider und ruft `python3 tests/native-home-timing.py <VDR-Quellbaum> <Plugin-Libdir> <temporäres-Testverzeichnis> --recordings 1000` auf. Die Fixture erzeugt 1000 native Aufnahmeverzeichnisse und liefert eine simulierte paginierte Core-Bibliothek mit Gesamtzahl 100002, echte PNG-Bilder und verzögerte Antworten. Die simulierte Gesamtzahl ist keine echte 100k-Datenbankmessung. Der erste Testlauf (46258004496) scheiterte am falschen erwarteten SVDRP-Status, nicht am Plugin-Build. Erneute A/B-Messung und deren Logauswertung sind noch offen.
+Die optionale Diagnose in der bestehenden VDR-2.8.4-CI baut den echten VDR, lädt das SuiteOSD-Plugin und den Test-OSD-Provider und ruft `python3 tests/native-home-timing.py <VDR-Quellbaum> <Plugin-Libdir> <temporäres-Testverzeichnis> --recordings 1000` auf. Die Fixture erzeugt 1000 native Aufnahmeverzeichnisse und liefert eine simulierte paginierte Core-Bibliothek mit Gesamtzahl 100002, echte PNG-Bilder und verzögerte Antworten. Die simulierte Gesamtzahl ist keine echte 100k-Datenbankmessung. Der erste Testlauf (46258004496) scheiterte am falschen erwarteten SVDRP-Status, nicht am Plugin-Build. Die korrigierten Läufe 46258451490 (HEAD `4750fec80378dda0c63312afc53d487d2eb45a68`) und 46258513856 (HEAD `d1d669060605cae3a6a182f81ec8f718829adeac`) waren jeweils 14/14 erfolgreich, einschließlich der optionalen nativen A/B-Diagnose; die tatsächlichen Joblogs wurden geprüft. Beide Modi benutzen dasselbe jeweilige Plugin-Binary. Gemessene Millisekunden aus Run 46258513856, Job 141332585554:
+
+| Messpunkt | Baseline | Fast |
+| --- | ---: | ---: |
+| Erster Home-Aufruf, erster Flush | 16.359 | 16.058 |
+| Initialer aufgelöster Live-/EPG-Bereich | 15070.262 | 284.337 |
+| Wiederöffnung, initial aufgelöst | 7.299 | 7.073 |
+| Native Artwork-Dispatch p50 (20) | 1002.573 | 12.557 |
+| Poster-Dispatch p50 (6) | 990.853 | 6.199 |
+| Rail-Dispatch p50 (2) | 999.488 | 9.139 |
+| Hintergrund-Dispatch (1) | 797.437 | 2.281 |
+| Poster-Worker p50 (6) | 10.590 | 11.164 |
+
+Run 46258451490 reproduzierte den initialen Bereich mit 15066.728 → 271.803 ms. Die Diagnose navigiert auch während eines gehaltenen HTTP-Reads und schließt das Menü vor Freigabe der Serverantwort. Das belegt die nicht blockierende Menüschließung im Fixture, aber noch keine gemessene Abbruchlatenz des HTTP-Transfers. Native Artwork-Dispatch-Maximum im Fast-Modus: 253.029 ms (weitere Hauptthread-Arbeit bleibt messbar). Die A/B-Baseline ist der normale VDR-Wartezyklus mit ansonsten identischem neuen Code, nicht ein vollständiger Vergleich gegen die alte Produktversion. Fehlendes EPG-/Scraper-Artwork zählt als aufgelöst, nicht als geladenes Bild; die native Fixture verwendet keinen realen TVScraper oder physischen Ausgabeprovider.
 
 Noch offen: native TVScraper-Service-Zeit unter VDR-Lock, verbleibende synchrone Pfade im Standard-Skin und Genre-Browser, bisherige zeitgesteuerte Animationsschleifen (keine neue Sleep-Schleife), vollständige Cold-/Warm-/Offline-Testmatrix, RAM-Budget sowie tatsächliche WARPy-/SkinDesigner-/TV-Ausgabe. Pairing-Bootstrap und ImageNext-Bereitschaft bleiben unverändert erlaubte Sonderfälle. Kein Produktivtest und keine Installation erfolgt.
