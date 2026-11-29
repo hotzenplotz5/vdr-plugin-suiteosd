@@ -1,0 +1,246 @@
+"""Run actual unmodified VDR + SuiteOSD against a disposable memory OSD and Core fixture.
+No observer SVDRP requests are sent while measuring worker dispatch.
+The fixture's held response simulates a slow API; no production timers/keys are added.
+"""
+import argparse
+import collections
+import http.server
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import statistics
+import struct
+import subprocess
+import threading
+import time
+import urllib.parse
+import zlib
+
+parser = argparse.ArgumentParser()
+parser.add_argument("vdr", type=Path)
+parser.add_argument("plugins", type=Path)
+parser.add_argument("work", type=Path)
+parser.add_argument("--recordings", type=int, default=0)
+args = parser.parse_args()
+vdr, plugins, work = (p.resolve() for p in (args.vdr, args.plugins, args.work))
+work.mkdir(parents=True, exist_ok=True)
+def chunk(tag, data):
+    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag+data) & 0xffffffff)
+# Real PNG decoder path, compact synthetic 400 x 600 portrait.
+png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB",400,600,8,2,0,0,0))
+       + chunk(b"IDAT", zlib.compress((b"\0"+b"\x20\x80\xb0"*400)*600))
+       + chunk(b"IEND",b""))
+class Core(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    def __init__(self):
+        super().__init__(("127.0.0.1",0), Handler)
+        self.hold = False
+        self.blocked = threading.Event()
+        self.release = threading.Event()
+        self.requests = collections.Counter()
+        self.lock = threading.Lock()
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *_): pass
+    def do_GET(self):
+        u = urllib.parse.urlsplit(self.path)
+        q = urllib.parse.parse_qs(u.query)
+        path = u.path
+        with self.server.lock:
+            self.server.requests[path] += 1
+        def reply(value, code=200, cache="no-store"):
+            raw = value if isinstance(value, bytes) else json.dumps(value).encode()
+            try:
+                self.send_response(code)
+                self.send_header("Content-Type", "image/png" if isinstance(value,bytes) else "application/json")
+                self.send_header("Cache-Control", cache)
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Connection","close")
+                self.end_headers()
+                self.wfile.write(raw)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            self.close_connection = True
+        if path == "/api/v1/events":
+            # Keep the existing SSE transport independent of test data.
+            domain=q.get("domain",["recordings"])[0]
+            msg=("event: hello\ndata: "+json.dumps({"backendId":"default","daemonEpoch":"fixture",
+                 "subscriptionSequence":0,"authorizedDomains":[domain]})+"\n\n").encode()
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type","text/event-stream")
+                self.send_header("Connection","close")
+                self.end_headers()
+                self.wfile.write(msg)
+                self.wfile.flush()
+                self.server.release.wait(25)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            self.close_connection=True
+            return
+        if self.headers.get("Authorization") != "VDR-Suite-Device fixture-credential.fixture-secret":
+            return reply({"code":"authentication_required"},401)
+        if self.server.hold:
+            self.server.blocked.set()
+            self.server.release.wait(12)
+        if path.startswith("/api/v1/recordings/"):
+            fields=path.split("/")
+            rid=fields[4]
+            if len(fields)==5:
+                return reply({"recordingId":rid,"backendId":"default","title":"Fixture",
+                              "metadata":{"providerTitle":"Fixture","overview":"Native OSD test"}})
+            if len(fields)==6 and fields[5]=="artwork":
+                return reply({"recordingId":rid,"backendId":"default","items":[
+                    {"artworkId":"a"*32,"kind":"poster"},{"artworkId":"b"*32,"kind":"fanart"}]})
+            if len(fields)==7:
+                # Exercise current main's backward-compatible original route.
+                if q.get("variant")==["home"]: return reply({"code":"invalid_request"},400)
+                return reply(png,cache="private, max-age=300")
+        if path=="/api/v1/genres":
+            items=[{"genreId":"drama","label":"Drama","count":100002}]
+        else:
+            items=[{"kind":"recording","recordingId":f"rec_{i:032x}","backendId":"default",
+                    "title":f"Fixture {i}","durationSeconds":600} for i in range(1,13)]
+        if "recording-playback-sessions" in path:
+            return reply({"backendId":"default","items":items})
+        return reply({"items":items,"page":{"totalCount":100002,"offset":int(q.get("offset",["0"])[0]),
+                            "limit":int(q.get("limit",["12"])[0]),"hasMore":True}})
+
+trace_re=re.compile(r"HOME_TRACE mode=(\w+) id=(\d+) stage=(\w+) ns=(\d+)")
+def measure(mode):
+    folder=work/mode
+    config=folder/"config"
+    for name in ("config/plugins/suiteosd","cache","resource","video"):
+        (folder/name).mkdir(parents=True,exist_ok=True)
+    for name in ("sources.conf","channels.conf"):
+        shutil.copyfile(vdr/name, config/name)
+    (config/"svdrphosts.conf").write_text("127.0.0.1\n")
+    # Optional genuine native recording scan; no actual media is played.
+    for i in range(args.recordings):
+        rec=folder/"video"/f"Synthetic {i:06d}"/"2026-01-01.20.00.1-0.rec"
+        rec.mkdir(parents=True,exist_ok=True)
+        (rec/"info").write_text(f"T Synthetic {i:06d}\nD Disposable timing fixture\n")
+        (rec/"00001.ts").touch()
+    core=Core()
+    server=threading.Thread(target=core.serve_forever,daemon=True)
+    server.start()
+    origin=f"http://127.0.0.1:{core.server_port}"
+    (config/"setup.conf").write_text(f"PrimaryDVB = 1\nsuiteosd.CoreURL = {origin}\nsuiteosd.LivePreview = 1\n")
+    profile=config/"plugins/suiteosd/device-profiles.json"
+    profile.write_text(json.dumps({origin:{"deviceId":"fixture-device","credentialId":"fixture-credential","secret":"fixture-secret"}}))
+    profile.chmod(0o600)
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1",0))
+        port=probe.getsockname()[1]
+    command=[str(vdr/"vdr"),"-D-","--no-kbd","-c",str(config),"-v",str(folder/"video"),
+             "--cachedir="+str(folder/"cache"),"--resdir="+str(folder/"resource"),"-E-",
+             "-L",str(plugins),"-p",str(port),"-P","suiteosdtestoutput","-P","suiteosd"]
+    process=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                             text=True,errors="replace",bufsize=1,env={**os.environ,"LC_ALL":"C.UTF-8","VDR_SUITEOSD_TIMING":mode})
+    cv=threading.Condition()
+    traces=[]
+    def observer():
+        with (folder/"vdr.log").open("w") as log:
+            for line in process.stdout:
+                log.write(line);log.flush()
+                if m:=trace_re.search(line):
+                    with cv:
+                        traces.append((int(m[2]),m[3],int(m[4])))
+                        cv.notify_all()
+        with cv: cv.notify_all()
+    reader=threading.Thread(target=observer,daemon=True)
+    reader.start()
+    def cursor():
+        with cv: return len(traces)
+    def until(label,predicate,timeout=35):
+        with cv:
+            ok=cv.wait_for(lambda:predicate(traces) or process.poll() is not None,timeout)
+            assert ok and predicate(traces),(mode,label,process.poll(),traces[-20:])
+    def stage(name,start=0):
+        until(name,lambda t:any(s==name for _,s,_ in t[start:]))
+    def svdrp(line):
+        with socket.create_connection(("127.0.0.1",port),timeout=5) as sock:
+            sock.settimeout(10)
+            with sock.makefile("rwb") as stream:
+                def response():
+                    while True:
+                        raw=stream.readline()
+                        assert raw, "SVDRP disconnected"
+                        if len(raw)>=4 and raw[3:4]==b" ": return int(raw[:3])
+                assert response()==220
+                stream.write((line+"\r\n").encode());stream.flush()
+                return response()
+    def key(name):
+        start=cursor()
+        assert svdrp("HITK "+name)==250
+        stage("key_enter",start)
+    def open_home():
+        start=cursor()
+        entered=time.monotonic_ns()
+        assert svdrp("PLUG suiteosd MAIN")==900
+        stage("first_flush",start)
+        stage("initial_home_resolved",start)
+        with cv:
+            stamps={s:n for _,s,n in traces[start:] if s in ("main_menu_action","first_flush","initial_home_resolved")}
+        print(f"NATIVE_HOME {mode} first_ms={(stamps['first_flush']-entered)/1e6:.3f} "
+              f"plugin_first_ms={(stamps['first_flush']-stamps['main_menu_action'])/1e6:.3f} "
+              f"initial_complete_ms={(stamps['initial_home_resolved']-entered)/1e6:.3f}",flush=True)
+    try:
+        # This is an external observer, not a remote input used to wake a worker.
+        stage("snapshot_submit")
+        open_home()
+        for _ in range(3): key("Down")
+        until("six public poster completions",lambda t:len({i for i,s,_ in t if s=="poster_submit"}&
+                  {i for i,s,_ in t if s=="take"})>=6,60)
+        for k in ("Right","Right","Left"): key(k)
+        start=cursor()
+        key("Back")
+        stage("close_end",start)
+        open_home()  # same native caches, different menu lifecycle
+        # A new menu's no-store rail read will be held by the fixture.
+        start=cursor()
+        key("Back");stage("close_end",start)
+        core.hold=True
+        start=cursor()
+        assert svdrp("PLUG suiteosd MAIN")==900
+        stage("first_flush",start)
+        # Trigger actual navigation; no synthetic wakeup keys.
+        for _ in range(3): key("Down")
+        assert core.blocked.wait(15), "no held read"
+        start=cursor()
+        key("Back")
+        stage("close_end",start)
+        core.release.set()
+        with cv: sample=list(traces)
+        by_id=collections.defaultdict(dict)
+        for i,s,n in sample:
+            if i: by_id[i][s]=n
+        grouped=collections.defaultdict(list)
+        for stages in by_id.values():
+            kinds=[s for s in stages if s.endswith("_submit")]
+            if len(kinds)!=1 or not {"worker_start","worker_return","take"}<=stages.keys():
+                continue
+            k=kinds[0]
+            a,b,c,d=[stages[s] for s in (k,"worker_start","worker_return","take")]
+            assert a<=b<=c<=d,(k,stages)
+            grouped[k].append(((b-a)/1e6,(c-b)/1e6,(d-c)/1e6))
+        assert grouped["poster_submit"],"no actual native poster delivery"
+        for k,rows in sorted(grouped.items()):
+            print(f"NATIVE_DISPATCH {mode} {k} count={len(rows)} "
+                  f"worker_start_p50_ms={statistics.median(r[0] for r in rows):.3f} "
+                  f"worker_p50_ms={statistics.median(r[1] for r in rows):.3f} "
+                  f"dispatch_p50_ms={statistics.median(r[2] for r in rows):.3f} "
+                  f"dispatch_max_ms={max(r[2] for r in rows):.3f}",flush=True)
+    finally:
+        core.release.set()
+        if process.poll() is None:
+            process.terminate()
+            try: process.wait(timeout=20)
+            except subprocess.TimeoutExpired: process.kill();process.wait()
+        reader.join(timeout=5)
+        core.shutdown();core.server_close()
+for mode in ("baseline","fast"):
+    measure(mode)

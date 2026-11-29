@@ -120,3 +120,18 @@ jobs:
         run: |
           make VDR_SOURCE_PARENT=upstream -j2
           test -s libvdr-suiteosd.so
+
+      # Diagnostic only: reuse the just-built plugin, no mandatory new check.
+      - name: Native Home dispatch A/B timing (non-gating diagnostic)
+        if: matrix.vdr == '2.8.4'
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          sudo apt-get install -y gettext libcap-dev libfreetype6-dev libfontconfig1-dev python3
+          make -C upstream/vdr -j2 vdr include-dir
+          mkdir -p "$RUNNER_TEMP/suiteosd-native-lib"
+          api=$(sed -n 's/^#define APIVERSION[[:space:]]*"\([^"]*\)".*/\1/p' upstream/vdr/config.h)
+          test -n "$api"
+          cp libvdr-suiteosd.so "$RUNNER_TEMP/suiteosd-native-lib/libvdr-suiteosd.so.$api"
+          g++ -std=c++17 -shared -fPIC -pthread -Iupstream/vdr/include -o "$RUNNER_TEMP/suiteosd-native-lib/libvdr-suiteosdtestoutput.so.$api" tests/native-home-output.c
+          python3 tests/native-home-timing.py upstream/vdr "$RUNNER_TEMP/suiteosd-native-lib" "$RUNNER_TEMP/suiteosd-native-home" --recordings 1000
