@@ -2421,8 +2421,12 @@ private:
             if(const auto *entry=recordingBrowser.Selected())
                 selected=entry->kind==suiteosd::BrowserEntry::Kind::Genre?entry->path:entry->fileName;
             if(result.status.ok){
-                if(result.key.empty())recordingBrowser.genreFacets=std::move(result.entries);
-                else{
+                if(result.key.empty()){
+                    recordingBrowser.genreFacets=std::move(result.entries);
+                    if(!recordingBrowser.genreFacets.empty())suiteosd::homeTrace("genre_facets_published");
+                }else{
+                    if(!result.entries.empty())suiteosd::homeTrace("genre_members_published");
+                    if(result.unmatched)suiteosd::homeTrace("genre_unmatched");
                     recordingBrowser.genreMemberKey=result.key;
                     recordingBrowser.genreMembers=std::move(result.entries);
                     for(auto &row:result.rows)detailRows[row.first]=std::move(row.second);
@@ -2610,6 +2614,10 @@ private:
             if(result.generation!=detailGeneration)return true;
             detailCastCache.clear();
             if(!result.row.id.empty())detailRows[result.fileName]=result.row;
+            if(result.image.canonical){
+                suiteosd::homeTrace("recording_detail_canonical");
+                if(result.image.poster.valid()&&result.image.fanart.valid())suiteosd::homeTrace("recording_detail_artwork_ready");
+            }
             recordingDetailImages[result.fileName]=std::move(result.image);
         }catch(const std::exception &){
             recordingDetailImages.clear();
@@ -5325,6 +5333,7 @@ private:
     }
     bool animateHeroChannels(int previous,bool forward){
         if(!osd||previous==nav.card[0])return false;
+        suiteosd::PerfStage prep("hero_prep_begin","hero_prep_end");
         const int x0=X(homeLeft()-12),x1=X(HL::right-9);
         const int y0=Y(HL::top),y1=Y(HL::headingY(1));
         const int w=x1-x0,h=y1-y0;
@@ -5352,6 +5361,7 @@ private:
     bool animateHomeRows(int previousFirst,int first)
     {
         if(!osd||std::abs(first-previousFirst)!=1)return false;
+        suiteosd::PerfStage prep("rows_prep_begin","rows_prep_end");
         if(previousFirst==0||first==0)restoreLivePreview();
         const int x0=X(homeLeft()-12),x1=X(HL::right-9);
         const int y0=Y(HL::top),y1=Y(HL::viewportBottom);
@@ -5652,12 +5662,16 @@ public:
     eOSState ProcessKey(eKeys key) override
     {
         const eKeys base = static_cast<eKeys>(key & ~k_Repeat);
+        const auto keyReceived=PerfClock::now();
         if(base!=kNone){
             suiteosd::homeTrace("key_enter");
+            keyPending=false;
             if(homeAnimation.strip)finishHomeAnimation();
         }
+        // Include the time spent settling an interrupted animation, not just
+        // the work after it. Its old frame does not count as this key's flush.
         keyPending=base==kUp||base==kDown||base==kLeft||base==kRight;
-        if(keyPending)keyAt=PerfClock::now();
+        if(keyPending)keyAt=keyReceived;
         if(base==kNone&&!homeAnimation.strip&&osd&&gLivePreviewEnabled&&!searchActive&&!photosActive&&!settingsActive&&!timelineActive){
             const bool home=!recordingsActive;
             const bool wantsPreview=home?(homeHeroVisible()&&!recordingDetails&&!homeProgrammeDetails):
@@ -5930,7 +5944,8 @@ public:
                           (railLoaded&&previous.section==target));
             if(nav.section!=previous.section)
                 redrawHomeRail(nav.section,first,previous.firstCard[nav.section]!=nav.firstCard[nav.section]||railLoaded);
-            if(previous.section==0||nav.section==0)drawHomeLivePanel();
+            // redrawHomeRail already painted the visible hero if section 0
+            // is involved; a second draw of the same hero is redundant.
             drawHomeFocusPanel();
             flushHomeOsd();
         }else draw();

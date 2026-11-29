@@ -4,6 +4,7 @@ The fixture's held response simulates a slow API; no production timers/keys are 
 """
 import argparse
 import collections
+import hashlib
 import http.server
 import json
 import os
@@ -43,6 +44,8 @@ class Core(http.server.ThreadingHTTPServer):
         self.blocked = threading.Event()
         self.release = threading.Event()
         self.requests = collections.Counter()
+        self.response_bytes = collections.Counter()
+        self.native_file = ""
         self.lock = threading.Lock()
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -55,6 +58,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.server.requests[path] += 1
         def reply(value, code=200, cache="no-store"):
             raw = value if isinstance(value, bytes) else json.dumps(value).encode()
+            with self.server.lock:
+                self.server.response_bytes["images" if isinstance(value,bytes) else "json"] += len(raw)
             try:
                 self.send_response(code)
                 self.send_header("Content-Type", "image/png" if isinstance(value,bytes) else "application/json")
@@ -92,8 +97,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             fields=path.split("/")
             rid=fields[4]
             if len(fields)==5:
+                proof=""
+                if q.get("nativeMatch")==["1"] and self.server.native_file:
+                    # Only the first result maps to a real native file. The
+                    # second has identical canonical title but a different proof.
+                    name=self.server.native_file if rid==f"rec_{1:032x}" else self.server.native_file+".not-present"
+                    proof=hashlib.sha256(f"suiteosd-native-match/1\ndefault\n{rid}\n{name}".encode()).hexdigest()
                 return reply({"recordingId":rid,"backendId":"default","title":"Fixture",
-                              "metadata":{"providerTitle":"Fixture","overview":"Native OSD test"}})
+                              "nativeMatchProof":proof,
+                              "metadata":{"providerTitle":"Papillon","releaseDate":"1973-12-16","overview":"Native OSD test"}})
             if len(fields)==6 and fields[5]=="artwork":
                 return reply({"recordingId":rid,"backendId":"default","items":[
                     {"artworkId":"a"*32,"kind":"poster"},{"artworkId":"b"*32,"kind":"fanart"}]})
@@ -101,8 +113,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 # Exercise current main's backward-compatible original route.
                 if q.get("variant")==["home"]: return reply({"code":"invalid_request"},400)
                 return reply(png,cache="private, max-age=300")
-        if path=="/api/v1/genres":
-            items=[{"genreId":"drama","label":"Drama","count":100002}]
+        if path in ("/api/v1/genres","/api/v1/genres/recordings"):
+            items=([{"genreId":"drama","label":"Drama","count":2}] if path.endswith("/genres") else
+                   [{"kind":"recording","recordingId":f"rec_{i:032x}","backendId":"default",
+                     "title":"Papillon","durationSeconds":600} for i in (1,2)])
+            offset=int(q.get("offset",["0"])[0])
+            limit=int(q.get("limit",["30"])[0])
+            return reply({"items":items[offset:offset+limit],"page":{"totalCount":len(items),
+                          "offset":offset,"limit":limit,"hasMore":offset+limit<len(items)}})
         else:
             items=[{"kind":"recording","recordingId":f"rec_{i:032x}","backendId":"default",
                     "title":f"Fixture {i}","durationSeconds":600} for i in range(1,13)]
@@ -127,6 +145,8 @@ def measure(mode):
         (rec/"info").write_text(f"T Synthetic {i:06d}\nD Disposable timing fixture\n")
         (rec/"00001.ts").touch()
     core=Core()
+    if args.recordings:
+        core.native_file=str(folder/"video"/"Synthetic 000000"/"2026-01-01.20.00.1-0.rec")
     server=threading.Thread(target=core.serve_forever,daemon=True)
     server.start()
     origin=f"http://127.0.0.1:{core.server_port}"
@@ -213,6 +233,24 @@ def measure(mode):
         key("Back")
         stage("close_end",start)
         open_home()  # same native caches, different menu lifecycle
+        if args.recordings and mode=="fast" and args.size=="1280x720":
+            # Exercise native recording browser -> canonical genre -> exact
+            # recording identity -> detail + both decoded images, via VDR keys.
+            key("Recordings")
+            start=cursor()
+            key("Right")
+            stage("genre_facets_published",start)
+            key("Down")
+            start=cursor()
+            key("Ok")
+            stage("genre_members_published",start)
+            stage("genre_unmatched",start)
+            start=cursor()
+            key("Ok")
+            stage("recording_detail_canonical",start)
+            stage("recording_detail_artwork_ready",start)
+            for _ in range(3): key("Back")
+            print("NATIVE_GENRE_DETAIL PASS exact identity, rejected mismatched same title, poster and fanart",flush=True)
         # A new menu's no-store rail read will be held by the fixture.
         start=cursor()
         key("Back");stage("close_end",start)
@@ -233,7 +271,7 @@ def measure(mode):
             if i: by_id[i][s]=n
         # Existing monotonic traces distinguish frame generation, draw and
         # flush costs without a new runtime profiler or CI threshold.
-        for label in ("frame","draw","flush","scraper_service","scraper_lock_scope","decode","scale"):
+        for label in ("frame","draw","flush","hero_prep","rows_prep","scraper_service","scraper_lock_scope","decode","scale"):
             starts=collections.defaultdict(list)
             times=[]
             for ident,stage_name,ns in sample:
@@ -254,6 +292,9 @@ def measure(mode):
             assert a<=b<=c<=d,(k,stages)
             grouped[k].append(((b-a)/1e6,(c-b)/1e6,(d-c)/1e6))
         assert grouped["poster_submit"],"no actual native poster delivery"
+        with core.lock:
+            print(f"NATIVE_HTTP {mode} {args.size} requests={sum(core.requests.values())} "
+                  f"image_body_bytes={core.response_bytes['images']} json_body_bytes={core.response_bytes['json']}",flush=True)
         for k,rows in sorted(grouped.items()):
             print(f"NATIVE_DISPATCH {mode} {k} count={len(rows)} "
                   f"worker_start_p50_ms={statistics.median(r[0] for r in rows):.3f} "

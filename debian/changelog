@@ -3,6 +3,8 @@ vdr-plugin-suiteosd (0.9.28~dev) unstable; urgency=medium
   * Optimize exact Home raster operations and verify pixel equivalence.
   * Extend native performance trace summaries and validate package creation
     against the matching yaVDR Resolute development headers.
+  * Exercise native genre and recording detail navigation and measure interrupted
+    animation costs including the earlier frame settlement.
 
  -- VDR-Suite contributors <noreply@github.com>  Sun, 29 Nov 2026 22:55:00 +0100
 
