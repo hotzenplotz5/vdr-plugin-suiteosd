@@ -64,7 +64,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.25-dev";
+static const char *VERSION = "0.9.26-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -1265,11 +1265,11 @@ private:
                 }
             }
             initialExpected=expected;initialPixelCards=pixels;
-            if(expected>0&&expected==resolved){initialRailsUs=std::chrono::duration_cast<std::chrono::microseconds>(now-openedAt).count();suiteosd::homeTrace("initial_epg_resolved");}
+            if(nativeHome.snapshot()&&seenNativeRevision==nativeHome.snapshotRevision()&&expected==resolved){initialRailsUs=std::chrono::duration_cast<std::chrono::microseconds>(now-openedAt).count();suiteosd::homeTrace("initial_epg_resolved");}
         }
         if(!initialHomeResolved&&initialRailsUs>=0&&nativeHome.graphicsReady()&&nativeHome.snapshot()&&
             !searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails&&
-            homeHeroVisible()&&!nav.sideFocused&&nav.section==0&&(!gLivePreviewEnabled||!initialPreviewPending)&&
+            homeHeroVisible()&&!nav.sideFocused&&nav.section==0&&
             (!selectedHomeProgramme()||(!focusPending&&focusPreviews.find(focusKey)!=focusPreviews.end()))){
             initialHomeResolved=true;suiteosd::homeTrace("initial_home_resolved");
         }
@@ -2837,15 +2837,16 @@ private:
     bool finishPublicFocus(){
         if(!publicFocusJob.valid()||publicFocusJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
         try{
-            auto result=publicFocusJob.get();if(result.generation!=detailGeneration)return true;
+            auto result=publicFocusJob.get();if(result.generation!=detailGeneration)return false;
             NativeFocusPreview preview;preview.metadata=std::move(result.image.metadata);preview.fanart=std::move(result.image.fanart);
             const size_t budget=16U*1024U*1024U;
             const size_t panelBytes=size_t(X(HL::rightWidth+18))*Y(HL::detailBottom-HL::detailY+18)*4;
             const auto limit=std::clamp<size_t>(budget/std::max<size_t>(1,2*panelBytes+preview.fanart.argb.capacity()*4),1,6);
             while(publicFocusPreviews.size()>=limit)publicFocusPreviews.evictOldest();
             publicFocusPreviews.insertOrAssign(result.fileName,std::move(preview));
+            return result.fileName==focusKey;
         }catch(const std::exception &){esyslog("suiteosd: canonical recording focus read failed");}
-        return true;
+        return false;
     }
     void drawHomeFocusPanel() {
         cinemaPanel(HL::right,HL::detailY,HL::rightWidth,HL::detailBottom-HL::detailY,16,suiteosd::CinemaStyle::Panel);
@@ -5682,7 +5683,7 @@ public:
                 }
                 scheduleVisibleHomePoster();
             }
-            if(osd&&focusPending&&std::chrono::steady_clock::now()-focusSince>=std::chrono::milliseconds(220)){
+            if(osd&&focusPending&&(!publicFocusJob.valid()||selectedHomeProgramme())&&std::chrono::steady_clock::now()-focusSince>=std::chrono::milliseconds(220)){
                 drawHomeFocusPanel();flushHomeOsd();
             }
             else if(osd&&notice.empty()&&focusClockMinute!=time(nullptr)/60){
