@@ -1189,6 +1189,12 @@ private:
     // Only rail drawing is redirected while preparing a clipped animation strip.
     cPixmap *railDrawPixmap=nullptr;
     int railDrawX=0,railDrawY=0;
+    struct HomeAnimation {
+        cPixmap *strip=nullptr;
+        bool vertical=false,refreshAll=false;
+        int from=0,to=0,first=0;
+        std::chrono::steady_clock::time_point start{},last{};
+    } homeAnimation;
     std::array<suiteosd::Artwork,2> &cinematicBackgrounds=nativeHome.backgrounds;
     suiteosd::HomeLru<std::array<int,7>,suiteosd::CinemaPatch> &cinematicFrames=nativeHome.frames;
     suiteosd::HomeLru<std::pair<std::array<int,7>,std::uintptr_t>,suiteosd::CinemaPatch> cinematicComposites;
@@ -5218,6 +5224,52 @@ private:
     // Slide only the hero rail; the decoder stays on the tuned channel.
     // During the transition both compositions are opaque, then the true
     // video cutout is restored only for the tuned selection.
+    // Animation pixels and pixmap ownership stay on VDR's main thread.
+    // The native fast-response dispatcher advances a frame only when due;
+    // input and worker completions are never held in a sleep loop.
+    void beginHomeAnimation(cPixmap *strip,bool vertical,int from,int to,int first){
+        const auto now=std::chrono::steady_clock::now();
+        homeAnimation={strip,vertical,false,from,to,first,now,now};
+        suiteosd::homeTrace(vertical?"home_rows_begin":"home_hero_begin");
+        strip->SetDrawPortPoint(vertical?cPoint(0,-from):cPoint(-from,0));
+        flushHomeOsd();
+    }
+    void destroyHomeAnimation(){
+        if(!homeAnimation.strip)return;
+        osd->DestroyPixmap(homeAnimation.strip);
+        homeAnimation={};
+        suiteosd::homeTrace("home_animation_cancel");
+    }
+    void finishHomeAnimation(){
+        if(!homeAnimation.strip)return;
+        const auto state=homeAnimation;
+        homeAnimation={};
+        if(state.refreshAll){
+            osd->DestroyPixmap(state.strip);
+            draw();
+        }else{
+            if(state.vertical){
+                for(int row=0;row<HL::rows;++row)
+                    redrawHomeRail(state.first+row,state.first,true);
+            }else redrawHomeRail(0,0,true);
+            osd->DestroyPixmap(state.strip);
+            if(state.vertical&&state.first==0){startLivePreview(true);drawHomeHero(HL::top);}
+            drawHomeFocusPanel();flushHomeOsd();
+        }
+        suiteosd::homeTrace(state.vertical?"home_rows_end":"home_hero_end");
+    }
+    void advanceHomeAnimation(){
+        if(!homeAnimation.strip)return;
+        const auto now=std::chrono::steady_clock::now();
+        const int duration=homeAnimation.vertical?HL::scrollDurationMs:HL::heroScrollDurationMs;
+        const int elapsed=int(std::chrono::duration_cast<std::chrono::milliseconds>(now-homeAnimation.start).count());
+        if(elapsed>=duration){finishHomeAnimation();return;}
+        if(now-homeAnimation.last<std::chrono::milliseconds(24))return;
+        homeAnimation.last=now;
+        const int offset=HL::scrollOffset(homeAnimation.from,homeAnimation.to,elapsed*HL::scrollDurationMs/duration);
+        homeAnimation.strip->SetDrawPortPoint(homeAnimation.vertical?cPoint(0,-offset):cPoint(-offset,0));
+        flushHomeOsd();
+    }
     bool animateHeroChannels(int previous,bool forward){
         if(!osd||previous==nav.card[0])return false;
         const int x0=X(homeLeft()-12),x1=X(HL::right-9);
@@ -5239,19 +5291,7 @@ private:
             drawHomeHero(HL::top);
         }
         nav.card[0]=selected;railDrawPixmap=nullptr;
-        strip->SetDrawPortPoint(cPoint(-from,0));flushHomeOsd();
-        const auto began=std::chrono::steady_clock::now();
-        for(;;){
-            const auto now=std::chrono::steady_clock::now();
-            const int ms=int(std::chrono::duration_cast<std::chrono::milliseconds>(now-began).count());
-            if(ms>=HL::heroScrollDurationMs)break;
-            strip->SetDrawPortPoint(cPoint(-HL::scrollOffset(from,to,ms*HL::scrollDurationMs/HL::heroScrollDurationMs),0));
-            flushHomeOsd();
-            std::this_thread::sleep_until(now+std::chrono::milliseconds(24));
-        }
-        redrawHomeRail(0,0,true);
-        osd->DestroyPixmap(strip);
-        drawHomeFocusPanel();flushHomeOsd();
+        beginHomeAnimation(strip,false,from,to,0);
         return true;
     }
     // Render four adjacent rails once, then move their native draw port inside
@@ -5289,30 +5329,7 @@ private:
             railDrawPixmap=nullptr;
         }
         const int from=(previousFirst-start)*step,to=(first-start)*step;
-        strip->SetDrawPortPoint(cPoint(0,-from));
-        flushHomeOsd();
-        // VDR's normal idle key cadence is not a video frame clock. Keep
-        // this short transition on the existing OSD owner, using elapsed
-        // time so a slow provider skips frames rather than extending it.
-        const auto began=std::chrono::steady_clock::now();
-        for(;;){
-            const auto now=std::chrono::steady_clock::now();
-            const int elapsed=int(std::chrono::duration_cast<std::chrono::milliseconds>(now-began).count());
-            if(elapsed>=HL::scrollDurationMs)break;
-            strip->SetDrawPortPoint(cPoint(0,-HL::scrollOffset(from,to,elapsed)));
-            flushHomeOsd();
-            std::this_thread::sleep_until(now+std::chrono::milliseconds(24));
-        }
-        strip->SetDrawPortPoint(cPoint(0,-to));
-        flushHomeOsd();
-        // Restore the normal static rendering at the exact destination before
-        // removing the temporary layer. Subsequent focus redraws stay local.
-        for(int row=0;row<HL::rows;++row)
-            redrawHomeRail(first+row,first,true);
-        osd->DestroyPixmap(strip);
-        if(first==0){startLivePreview(true);drawHomeHero(HL::top);}
-        drawHomeFocusPanel();
-        flushHomeOsd();
+        beginHomeAnimation(strip,true,from,to,first);
         return true;
     }
     void drawHomeNotice()
@@ -5328,6 +5345,7 @@ private:
     {
         if (!osd)
             return;
+        destroyHomeAnimation(); // mode transitions never retain a temporary strip
         suiteosd::PerfStage render("draw_begin","draw_end");
         ++fullDraws;
         if (searchActive) {
@@ -5476,6 +5494,7 @@ private:
 public:
     explicit cSuiteHome(NativeHomeCache &cache):nativeHome(cache){suiteosd::homeTrace("menu_enter");nativeHome.opened();}
     bool NeedsFastResponse() override {
+        if(homeAnimation.strip)return true;
         if(cOsdObject::NeedsFastResponse())return true; // existing ImageNext animation
         if(!osd)return false;
         const bool dashboard=!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
@@ -5488,6 +5507,7 @@ public:
     ~cSuiteHome() override
     {
         suiteosd::PerfStage closing("close_begin","close_end");
+        destroyHomeAnimation();
         isyslog("suiteosd: HOME_PERF warm=%d first_flush_us=%lld initial_epg_resolved_us=%lld initial_epg_cards=%d initial_epg_pixel_cards=%d full_draws=%llu flushes=%llu flush_us=%llu dpad_samples=%llu dpad_total_us=%llu dpad_max_us=%llu native_hits=%llu native_misses=%llu scraper_calls=%llu scraper_us=%llu native_completed=%llu native_pixel_bytes=%zu private_pixel_bytes=%zu",
             int(warmOpen),firstFrameUs,initialRailsUs,initialExpected,initialPixelCards,fullDraws,flushes,flushUs,keySamples,keyUs,keyMaxUs,
             nativeHome.hits-startHits,nativeHome.misses-startMisses,nativeHome.scraperCalls-startScraper,
@@ -5569,10 +5589,13 @@ public:
     eOSState ProcessKey(eKeys key) override
     {
         const eKeys base = static_cast<eKeys>(key & ~k_Repeat);
-        if(base!=kNone)suiteosd::homeTrace("key_enter");
+        if(base!=kNone){
+            suiteosd::homeTrace("key_enter");
+            if(homeAnimation.strip)finishHomeAnimation();
+        }
         keyPending=base==kUp||base==kDown||base==kLeft||base==kRight;
         if(keyPending)keyAt=PerfClock::now();
-        if(base==kNone&&osd&&gLivePreviewEnabled&&!searchActive&&!photosActive&&!settingsActive&&!timelineActive){
+        if(base==kNone&&!homeAnimation.strip&&osd&&gLivePreviewEnabled&&!searchActive&&!photosActive&&!settingsActive&&!timelineActive){
             const bool home=!recordingsActive;
             const bool wantsPreview=home?(homeHeroVisible()&&!recordingDetails&&!homeProgrammeDetails):
                 (!browserDetails&&!browserDeleteConfirm);
@@ -5630,6 +5653,20 @@ public:
         const bool genreChanged=finishGenreRead();
         if(genreChanged&&osd&&recordingsActive)draw();
         const bool publicFocusChanged=finishPublicFocus();
+        if(homeAnimation.strip){
+            // Consume completed jobs while the strip is visible. Apply any
+            // accumulated content/graphics changes once at the destination.
+            std::vector<std::string> keys;std::vector<std::uintptr_t> evictions;
+            nativeHome.takeChanges(keys,evictions);
+            if(!evictions.empty())cinematicComposites.eraseIf([&](const auto &key,const auto &){
+                return std::find(evictions.begin(),evictions.end(),key.second)!=evictions.end();
+            });
+            const bool graphicsChanged=seenGraphicsRevision!=nativeHome.graphicsRevision();
+            if(graphicsChanged){seenGraphicsRevision=nativeHome.graphicsRevision();cinematicComposites.clear();}
+            homeAnimation.refreshAll|=homeChanged||!posterChanged.empty()||searchChanged||detailChanged||cardChanged||metadataChanged||publicFocusChanged||graphicsChanged||!keys.empty();
+            advanceHomeAnimation();
+            return osContinue;
+        }
         if(publicFocusChanged&&osd&&!searchActive&&!photosActive&&!settingsActive&&!timelineActive&&!recordingsActive&&!recordingDetails&&!homeProgrammeDetails){drawHomeFocusPanel();flushHomeOsd();}
         if(cardChanged&&osd&&!searchActive&&!photosActive&&!settingsActive&&!timelineActive&&!recordingDetails&&!browserDetails&&!browserDeleteConfirm)draw();
         if((detailChanged||metadataChanged)&&osd&&(recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording)))draw();

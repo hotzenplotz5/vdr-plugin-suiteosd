@@ -192,7 +192,17 @@ def measure(mode):
         # This is an external observer, not a remote input used to wake a worker.
         stage("snapshot_submit")
         open_home()
+        # Real navigation, not a synthetic worker wakeup. Test both native
+        # animation directions and a second key during a pending transition.
+        start=cursor()
+        key("Right")
+        stage("home_hero_begin",start)
+        key("Left")
+        stage("home_hero_end",start)
+        until("both hero transitions finish",lambda t:sum(s=="home_hero_end" for _,s,_ in t[start:])>=2)
         for _ in range(3): key("Down")
+        stage("home_rows_begin",start)
+        stage("home_rows_end",start)
         until("six public poster completions",lambda t:len({i for i,s,_ in t if s=="poster_submit"}&
                   {i for i,s,_ in t if s=="take"})>=6,60)
         for k in ("Right","Right","Left"): key(k)
