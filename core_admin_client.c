@@ -27,6 +27,21 @@ namespace suiteosd {
 namespace {
 
 using Document = std::unique_ptr<json_object, decltype(&json_object_put)>;
+// Capability is per server/backend and daemon epoch, never a permission.
+// The existing authorized recordings SSE hello invalidates old observations
+// on a daemon restart. No additional probe or periodic network request.
+struct PreviewCapability {
+    std::string epoch;
+    bool legacy=false;
+    unsigned long revision=0;
+};
+std::mutex previewCapabilityMutex;
+std::map<std::pair<std::string,std::string>,PreviewCapability> previewCapabilities;
+void observePreviewEpoch(const std::string &origin,const std::string &backend,const std::string &epoch){
+    std::lock_guard<std::mutex> lock(previewCapabilityMutex);
+    auto &cap=previewCapabilities[{origin,backend}];
+    if(cap.epoch!=epoch){cap.epoch=epoch;cap.legacy=false;++cap.revision;}
+}
 void initializeCurl() { static std::once_flag once; std::call_once(once, []{curl_global_init(CURL_GLOBAL_DEFAULT);}); }
 
 Document parse(const std::string &data) {
@@ -878,6 +893,7 @@ long CoreAdminClient::recordingEvents(const std::string &backend,const std::atom
     initializeCurl();
     CURL *curl=curl_easy_init();if(!curl)return 0;
     struct Stream {
+        const std::string &origin;
         const std::string &backend;
         const std::string &domain;
         const std::atomic<bool> &stop;
@@ -904,7 +920,10 @@ long CoreAdminClient::recordingEvents(const std::string &backend,const std::atom
                             if(json_object_is_type(d,json_type_string)&&
                                std::string(json_object_get_string(d))==domain){
                                 if(hello)admitted=!epoch.empty()&&incomingSequence==0;
-                                if(admitted){sequence=incomingSequence;changed.store(true);}
+                                if(admitted){
+                                    if(hello&&domain=="recordings")observePreviewEpoch(origin,backend,epoch);
+                                    sequence=incomingSequence;changed.store(true);
+                                }
                             }
                         }
                 }
@@ -928,7 +947,7 @@ long CoreAdminClient::recordingEvents(const std::string &backend,const std::atom
             }
             return count;
         }
-    } stream{backend,domain,stop,changed,{},{},{},{},false,0};
+    } stream{origin_,backend,domain,stop,changed,{},{},{},{},false,0};
     const auto url=origin_+"/api/v1/events?backendId="+queryEncode(backend)+"&domain="+queryEncode(domain);
     const auto auth="Authorization: VDR-Suite-Device "+device_.credentialId+"."+device_.secret;
     curl_slist *headers=nullptr;
@@ -1170,20 +1189,21 @@ CoreStatus CoreAdminClient::publicRecordingArtwork(const CoreSearchRecording &ro
     // Only visible Home thumbnails opt in. The current main daemon rejects
     // the optional query with 400; the exact same authorized image is then
     // requested once without the variant. No retry of permission or IO errors.
-    static std::mutex variantMutex;
-    static std::set<std::pair<std::string,std::string>> legacyOrigins;
     const auto variantScope=std::make_pair(origin_,row.backendId);
     bool tryPreview=homePreview;
+    unsigned long capabilityRevision=0;
     if(tryPreview){
-        std::lock_guard<std::mutex> lock(variantMutex);
-        tryPreview=legacyOrigins.count(variantScope)==0;
+        std::lock_guard<std::mutex> lock(previewCapabilityMutex);
+        const auto &cap=previewCapabilities[variantScope];
+        tryPreview=!cap.legacy;capabilityRevision=cap.revision;
     }
     auto image=request("GET",imagePath+(tryPreview?"&variant=home":""),"","","","","",false,true);
     if(tryPreview&&image.http==400){
         image=request("GET",imagePath,"","","","","",false,true);
         if(image.ok()){
-            std::lock_guard<std::mutex> lock(variantMutex);
-            legacyOrigins.insert(variantScope);
+            std::lock_guard<std::mutex> lock(previewCapabilityMutex);
+            auto &cap=previewCapabilities[variantScope];
+            if(cap.revision==capabilityRevision)cap.legacy=true;
         }
     }
     if(!status(image).ok)return last_;

@@ -321,7 +321,7 @@ int main() {
     len=sizeof(bindTo);
     assert(getsockname(pairFd,reinterpret_cast<sockaddr*>(&bindTo),&len)==0);
     std::thread pairMock([&]{
-        for(int i=0;i<29;++i){
+        for(int i=0;i<32;++i){
             const int fd=accept(pairFd,nullptr,nullptr);assert(fd>=0);
             const auto req=readRequest(fd);
             assert(!req.headers.count("cookie")&&!req.headers.count("x-csrf-token"));
@@ -379,22 +379,29 @@ int main() {
                 }else if(i==18){
                     assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef/artwork?backendId=default");
                     answer(fd,R"({"code":"permission_denied"})","",403);
-                }else if(i==19){
+                }else if(i==19||i==29){
                     assert(req.path=="/api/v1/events?backendId=default&domain=recordings");
                     assert(req.headers.at("accept")=="text/event-stream");
                     const std::string body="event: hello\ndata: {\"backendId\":\"default\",\"daemonEpoch\":\"daemon_test\",\"subscriptionSequence\":0,\"authorizedDomains\":[\"recordings\"]}\n\n"
                         "event: update\ndata: {\"backendId\":\"default\",\"daemonEpoch\":\"daemon_test\",\"subscriptionSequence\":1,\"changedDomains\":[\"recordings\"]}\n\n";
-                    const std::string response="HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"+body;
+                    std::string updated=body;
+                    if(i==29){
+                        std::size_t pos=0;
+                        while((pos=updated.find("daemon_test",pos))!=std::string::npos){
+                            updated.replace(pos,11,"daemon_updated");pos+=14;
+                        }
+                    }
+                    const std::string response="HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"+updated;
                     assert(send(fd,response.data(),response.size(),MSG_NOSIGNAL)==ssize_t(response.size()));
                 }else{
                     const std::string base="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef/artwork";
-                    const std::string backend=i>=25?"backend-b":"default";
+                    const std::string backend=i>=25&&i<=28?"backend-b":"default";
                     const std::string scope="?backendId="+backend;
-                    if(i==20||i==23||i==25||i==27){
+                    if(i==20||i==23||i==25||i==27||i==30){
                         assert(req.path==base+scope);
                         answer(fd,"{\"recordingId\":\"rec_0123456789abcdef0123456789abcdef\",\"backendId\":\""+backend+"\",\"items\":[{\"artworkId\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"kind\":\"poster\"}]}");
                     }else{
-                        const bool preview=i==21||i==26||i==28;
+                        const bool preview=i==21||i==26||i==28||i==31;
                         assert(req.path==base+"/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"+scope+(preview?"&variant=home":""));
                         if(i==21)answer(fd,R"({"code":"invalid_request"})","",400);
                         else if(i==28)answer(fd,R"({"code":"permission_denied"})","",403);
@@ -469,6 +476,12 @@ int main() {
     imageRow.backendId="backend-b";
     assert(reopened.publicRecordingArtwork(imageRow,imageBytes,nullptr,{},&maxAge,{},true).ok&&imageBytes=="preview"&&maxAge==0);
     assert(reopened.publicRecordingArtwork(imageRow,imageBytes,nullptr,{},&maxAge,{},true).http==403&&imageBytes.empty());
+    // Same origin/backend after a real SSE daemon epoch change must probe
+    // the preview on demand, not retain the former Core's unsupported result.
+    imageRow.backendId="default";changed.store(false);
+    reopened.recordingEvents("default",stop,changed);
+    assert(changed.load());
+    assert(reopened.publicRecordingArtwork(imageRow,imageBytes,nullptr,{},&maxAge,{},true).ok&&imageBytes=="preview"&&maxAge==0);
     pairMock.join();
     assert(suiteosd::loadDeviceProfile(vault,issuedCopy.origin,credential)&&credential.secret==issuedCopy.secret);
     pairingClient.setOrigin("https://other.invalid");
