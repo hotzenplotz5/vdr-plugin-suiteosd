@@ -249,3 +249,25 @@ Vorher/Nachher aus den tatsächlichen nativen Joblogs, Fast-Modus, unterschiedli
 | 4K Peak RSS (KiB) | 242436 | 244260 | 244496 |
 
 Quellen: Jobs [141504404702](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/46313307873/job/141504404702), [141508270350](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/46314527911/job/141508270350), [141508624098](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/46314639472/job/141508624098). Kein isolierter CPU-Mikrobenchmark, keine physische HDMI-Latenz; CI-Runner-Streuung bleibt möglich. Die neue Messdefinition darf nicht unqualifiziert mit den älteren Zahlen verglichen werden. 100-ms-Ziel unter der erweiterten Definition und Speicherwirkung des größeren Framecaches noch offen, ebenso vollständige physische WARPy-/SkinDesigner-/TV-Abnahme, echter TVScraper und tatsächliche Core-Preview-Bytes. Keine Änderung am VDR-Core, Core-Repo, Ausgabeplugin oder AGENTS.md, keine Produktivinstallation.
+
+
+### Verifizierter Zwischenstand und nächste Messung (30.11.2026)
+
+Run [46358990793](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/46358990793), HEAD `ef0a7946fed24e02208076476d955d21380c0425`, 14/14 Jobs erfolgreich. Tatsächliche native Diagnose [141649597315](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/46358990793/job/141649597315) vollständig durchgelaufen: Genre-Tab über die Suite-Seitenleiste, exakter nativer Identitätsnachweis, falscher gleichnamiger Treffer verworfen, Detail und beide Artwork-Bilder. Frühere grüne Gesamtstatus konnten den fehlgeschlagenen optionalen Direktmenü-Test verdecken; diese Diagnose benutzt den tatsächlichen Suite-Menüpfad.
+
+| Auflösung (Fast) | D-Pad p50 (ms) | p95 (ms) | max (ms) | Raster-Cache Peak (Bytes) | Prozess-Peak-RSS (KiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1280 × 720 | 2.128 | 7.620 | 7.620 | 15084812 | 60964 |
+| 1920 × 1080 | 3.598 | 15.683 | 15.683 | 28717620 | 88652 |
+| 3840 × 2160 | 16.121 | 61.499 | 61.499 | 113379108 | 243764 |
+
+11 D-Pad-Samples bei 1080p und 4K, 17 bei 720p (zusätzlicher Genre-/Detailpfad). Messung enthält die Kosten einer unterbrochenen Animation; p95 und Maximum fallen bei dieser kleinen Stichprobe zusammen. 4K warm aufgelöst 62,781 ms, kalt aufgelöst 536,226 ms, vertikale Animationsvorbereitung maximal 61,487 ms. 100-ms-Ziel für D-Pad in dieser Fixture erreicht, nicht physische HDMI-Latenz.
+
+Paketjob [141649597345](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/46358990793/job/141649597345): `SUITEOSD_PACKAGE=PASS api=14` und `SUITEOSD_PACKAGE_LOAD=PASS api=14`; Installation und Laden in isoliertem Ubuntu-26.04-Container mit passendem yaVDR 2.8.3, keine Service-Starts und keine Produktivinstallation. Kein veröffentlichter Binärkandidat.
+
+Weitere Änderungen (Nachmessung noch offen):
+
+- `0ffa1ff2233ed25f8f47f5f284e61520d7ab7f09`: Hintergrund-Crops direkt in native cImage-Puffer, identische Randzeile innerhalb einer Animation wiederverwendet, keine zusätzliche dauerhafte Rasterallokation; separate Prep-/Settle-Zeiten. [46372147517](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/46372147517).
+- `d51e137afa267e20e4a23bf017857af5f4eae6f9`: native Fixture für simulierte Metadatenkorrektur mit SSE-Update, HTTP 503 und native Ersatzdaten, Rückkehr zum Genre, Reconnect mit neuer Daemon-Epoche und erneuter kanonischer Readback. [46372285521](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/46372285521). Kein tatsächlicher Netzwerkausfall, keine persönliche Bibliothek, keine physische Pixelabnahme.
+
+Core-PR 563 zum Prüfzeitpunkt offen, Head `5bed999e1bde5449efdc463dc70afea6a843de6c`. Kein Core-Write. Reale Preview-Bytes/Qualität, TVScraper-, Ausgabeplugin- und physische TV-Abnahme bleiben offen.
