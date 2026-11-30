@@ -113,6 +113,7 @@ struct Programme {
     tEventID eventId = 0;
     time_t start = 0, end = 0;
     std::string subtitle;
+    bool timerScheduled = false;
 };
 struct Recording {
     std::string title;
@@ -264,8 +265,16 @@ Snapshot readVdrSnapshot(bool prime=false,int liveOverride=0)
     // Copy strings while holding the authoritative VDR read locks.
     // No cChannel/cEvent/cRecording pointers escape this function.
     {
+        // Same lock order as native timer creation: timers, channels, schedules.
+        LOCK_TIMERS_READ;
         LOCK_CHANNELS_READ;
         LOCK_SCHEDULES_READ;
+        auto programme=[&](const cChannel *ch,const cEvent *event){
+            auto p=fromEvent(ch,event);
+            eTimerMatch match=tmNone;
+            p.timerScheduled=event&&Timers&&Timers->GetMatch(event,&match)&&match==tmFull;
+            return p;
+        };
         const int liveNumber = liveOverride?liveOverride:cDevice::CurrentChannel();
         if (Channels) {
             for (const cChannel *ch = Channels->First(); ch; ch = Channels->Next(ch)) {
@@ -275,15 +284,15 @@ Snapshot readVdrSnapshot(bool prime=false,int liveOverride=0)
                 const cSchedule *schedule = Schedules ? Schedules->GetSchedule(ch) : nullptr;
                 const cEvent *now = schedule ? schedule->GetPresentEvent() : nullptr;
                 const cEvent *next = schedule ? schedule->GetFollowingEvent() : nullptr;
-                Programme current = fromEvent(ch, now);
+                Programme current = programme(ch, now);
                 if (liveNumber > 0 && ch->Number() == liveNumber) {
                     snapshot.live = current;
-                    snapshot.liveNext = fromEvent(ch, next);
+                    snapshot.liveNext = programme(ch, next);
                 }
                 // Keep VDR channel order and expose the complete rail;
                 // horizontal navigation pages through every channel.
                 if(!prime||snapshot.now.size()<12||ch->Number()==liveNumber){snapshot.now.push_back(current);
-                snapshot.next.push_back(fromEvent(ch, next));}
+                snapshot.next.push_back(programme(ch, next));}
             }
         }
     }
@@ -631,7 +640,7 @@ class NativeHomeCache {
     }
     std::atomic<bool> nativeChanged{true};
     std::atomic<bool> recordingChanged{true};
-    cStateKey channelState,scheduleState,recordingState;
+    cStateKey channelState,scheduleState,recordingState,timerState;
     struct PreparedGraphics {
         std::array<suiteosd::Artwork,2> backgrounds;
         std::vector<std::pair<std::array<int,7>,suiteosd::CinemaPatch>> frames;
@@ -658,6 +667,7 @@ class NativeHomeCache {
     // VDR exposes revision keys, not an EPG/recording-list change callback.
     // No periodic snapshot or network request: a changed native key triggers work.
     void observeNativeChanges(){
+        if(cTimers::GetTimersRead(timerState,1)){timerState.Remove();++requestedSnapshotRevision;}
         if(cChannels::GetChannelsRead(channelState,1)){channelState.Remove();nativeChanged.store(true);}
         if(cSchedules::GetSchedulesRead(scheduleState,1)){scheduleState.Remove();nativeChanged.store(true);}
         if(cRecordings::GetRecordingsRead(recordingState,1)){recordingState.Remove();recordingChanged.store(true);}
@@ -1238,6 +1248,7 @@ private:
     bool recordingDetails = false;
     bool homeProgrammeDetails = false;
     bool homeTimerConfirm = false;
+    int homeProgrammeAction = 0; // 0 card, 1 Live TV, 2 timer
     std::string homeTimerNotice;
     int width = 1600;
     int height = 900;
@@ -2322,11 +2333,24 @@ private:
             const bool focus=!nav.sideFocused&&nav.section==section&&nav.card[section]==index;
             const auto &poster=programmePoster(item);
             portraitCard(x,top,focus,&poster);
-            if(!cinematicLogo(item.channel).valid())
-                print(x+8,top+8,item.channel,fontSmall,kText,HL::cardWidth-16);
-            portraitTitle(x,top,item.title,item.time);
-            if(section==1)cinemaProgress(x+9,top+HL::cardHeight-9,HL::cardWidth-18,
+            // Keep the poster and its lower-left badge; the text and actions
+            // occupy the lower part of the same card, not another rail.
+            fill(x+7,top+5,x+HL::cardWidth-8,top+25,0xFF132437u);
+            printFit(x+9,top+6,item.channel,fontCinemaMeta,kText,HL::cardWidth-18);
+            printFit(x+8,top+128,item.title,fontCinemaCard,kText,HL::cardWidth-16);
+            printFit(x+8,top+146,item.subtitle,fontCinemaMeta,kText,HL::cardWidth-16);
+            printFit(x+8,top+162,item.time,fontCinemaMeta,kMuted,HL::cardWidth-16);
+            if(section==1)cinemaProgress(x+9,top+178,HL::cardWidth-18,
                 HL::progressPercent(item.start,item.end,time(nullptr)));
+            auto button=[&](int left,int w,int which,const char *label,bool enabled){
+                const bool active=focus&&homeProgrammeAction==which;
+                fill(left,top+185,left+w-1,top+201,active?kFocus:0xFF344A5Fu);
+                fill(left+1,top+186,left+w-2,top+200,active?0xFF185575u:0xFF132437u);
+                printFit(left+3,top+185,label,fontCinemaMeta,enabled?kText:kMuted,w-6);
+            };
+            if(section==1)button(x+7,57,1,"Live TV",true);
+            button(x+(section==1?66:7),section==1?63:122,2,
+                   item.timerScheduled?"Timer ✓":"Timer",item.start>0&&!item.timerScheduled);
         }
         if(items.empty())print(homeLeft(),y+94,"Keine EPG-Daten verfügbar",fontBody,kMuted);
     }
@@ -5517,19 +5541,9 @@ private:
             }
             notice="Senderwechsel nicht verfügbar";break;
         }
-        case suiteosd::Activation::ChannelNow: {
-            if (nav.card[1] >= 0 && nav.card[1] < int(data.now.size()) &&
-                cDevice::PrimaryDevice()) {
-                const int number = data.now[nav.card[1]].channelNumber;
-                LOCK_CHANNELS_READ;
-                if (Channels && Channels->SwitchTo(number))
-                    return osEnd;
-            }
-            notice = "Senderwechsel nicht verfügbar";
-            break;
-        }
+        case suiteosd::Activation::ChannelNow:
         case suiteosd::Activation::ChannelNext:
-            homeProgrammeDetails=true; homeTimerConfirm=false; homeTimerNotice.clear();
+            if(selectedHomeProgramme())homeProgrammeAction=nav.section==1?1:2;
             break;
         case suiteosd::Activation::Recording: {
             auto it=homeRails.find(nav.section);
@@ -5855,6 +5869,7 @@ public:
                 if(base==kOk){
                     const auto *p=selectedHomeProgramme();
                     homeTimerNotice=p?createNativeTimer(p->channelNumber,p->eventId,p->start):"Keine Sendung ausgewählt";
+                    if(homeTimerNotice=="Aufnahme programmiert"||homeTimerNotice=="Timer ist bereits vorhanden")refreshHomeSnapshot();
                     homeTimerConfirm=false;
                 }else if(base==kBack||base==kInfo)homeTimerConfirm=false;
             }else if(base==kRed||base==kRecord){
@@ -5901,6 +5916,31 @@ public:
             return osContinue;
         }
         if(!homeCollections.empty())return homeCollectionKey(base);
+        if(!nav.sideFocused&&(nav.section==1||nav.section==2)&&selectedHomeProgramme()){
+            const auto *p=selectedHomeProgramme();
+            if(base==kRecord||(homeProgrammeAction==2&&base==kOk)){
+                if(p->timerScheduled){notice="Timer ist bereits vorhanden";draw();return osContinue;}
+                if(p->start<=0){notice="Keine Sendung ausgewählt";draw();return osContinue;}
+                homeProgrammeDetails=true;homeTimerConfirm=true;homeTimerNotice.clear();
+                draw();return osContinue;
+            }
+            if(homeProgrammeAction){
+                if(base==kLeft||base==kRight){
+                    if(nav.section==1)homeProgrammeAction=base==kLeft?1:2;
+                    draw();return osContinue;
+                }
+                if(base==kBack){homeProgrammeAction=0;draw();return osContinue;}
+                if(base==kOk&&homeProgrammeAction==1){
+                    const int number=p->channelNumber;
+                    restoreLivePreview();
+                    bool switched=false;
+                    {LOCK_CHANNELS_READ;switched=Channels&&Channels->SwitchTo(number);}
+                    if(switched)return osEnd;
+                    notice="Senderwechsel nicht verfügbar";draw();return osContinue;
+                }
+                homeProgrammeAction=0;
+            }
+        }else homeProgrammeAction=0;
         if ((base == kInfo || base == kYellow) && !nav.sideFocused) {
             if(nav.section>=3) {
                 const auto result=action(nav.section==suiteosd::Navigation::kNew?
