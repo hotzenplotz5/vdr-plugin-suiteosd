@@ -2458,6 +2458,7 @@ private:
                     recordingBrowser.genreFacets.clear();recordingBrowser.genreMembers.clear();
                 }
                 genreNotice="Suite-Genres nicht verfügbar: "+result.status.message;
+                suiteosd::homeTrace("genre_read_failed");
             }
             recordingBrowser.Refresh();
             if(!selected.empty())for(int i=0;i<int(recordingBrowser.entries.size());++i){
@@ -2638,7 +2639,7 @@ private:
             if(result.image.canonical){
                 suiteosd::homeTrace("recording_detail_canonical");
                 if(result.image.poster.valid()&&result.image.fanart.valid())suiteosd::homeTrace("recording_detail_artwork_ready");
-            }
+            }else suiteosd::homeTrace("recording_detail_native");
             recordingDetailImages[result.fileName]=std::move(result.image);
         }catch(const std::exception &){
             recordingDetailImages.clear();

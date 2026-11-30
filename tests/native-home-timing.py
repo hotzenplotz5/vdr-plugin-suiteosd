@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import queue
 import shutil
 import socket
 import statistics
@@ -47,6 +48,31 @@ class Core(http.server.ThreadingHTTPServer):
         self.response_bytes = collections.Counter()
         self.native_file = ""
         self.lock = threading.Lock()
+        self.streams = {}
+        self.recording_stream_ready = threading.Event()
+        self.epoch = "fixture"
+        self.sequence = 0
+        self.offline = False
+        self.metadata_title = "Papillon"
+        self.corrected_details = 0
+    def update_recordings(self):
+        assert self.recording_stream_ready.wait(15), "no recording SSE subscription"
+        with self.lock:
+            self.sequence += 1
+            self.streams["recordings"].put(("update", {"backendId":"default",
+                "daemonEpoch":self.epoch,"subscriptionSequence":self.sequence,
+                "changedDomains":["recordings"]}))
+    def reconnect_recordings(self):
+        assert self.recording_stream_ready.wait(15), "no recording SSE subscription"
+        with self.lock:
+            self.recording_stream_ready.clear()
+            self.epoch = "fixture-restarted"
+            self.sequence = 0
+            self.streams["recordings"].put(None)
+    def close_streams(self):
+        with self.lock:
+            for stream in self.streams.values():
+                stream.put(None)
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *_): pass
@@ -71,25 +97,44 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 pass
             self.close_connection = True
+        if self.headers.get("Authorization") != "VDR-Suite-Device fixture-credential.fixture-secret":
+            return reply({"code":"authentication_required"},401)
         if path == "/api/v1/events":
-            # Keep the existing SSE transport independent of test data.
             domain=q.get("domain",["recordings"])[0]
-            msg=("event: hello\ndata: "+json.dumps({"backendId":"default","daemonEpoch":"fixture",
-                 "subscriptionSequence":0,"authorizedDomains":[domain]})+"\n\n").encode()
+            messages=queue.Queue()
+            with self.server.lock:
+                epoch=self.server.epoch
+                self.server.streams[domain]=messages
+            def send(event,data):
+                self.wfile.write(("event: "+event+"\ndata: "+json.dumps(data)+"\n\n").encode())
+                self.wfile.flush()
             try:
                 self.send_response(200)
                 self.send_header("Content-Type","text/event-stream")
                 self.send_header("Connection","close")
                 self.end_headers()
-                self.wfile.write(msg)
-                self.wfile.flush()
-                self.server.release.wait(25)
+                send("hello",{"backendId":"default","daemonEpoch":epoch,
+                              "subscriptionSequence":0,"authorizedDomains":[domain]})
+                if domain=="recordings": self.server.recording_stream_ready.set()
+                while True:
+                    try: message=messages.get(timeout=10)
+                    except queue.Empty:
+                        self.wfile.write(b": heartbeat\n\n")
+                        self.wfile.flush()
+                        continue
+                    if message is None: break
+                    send(*message)
             except (BrokenPipeError, ConnectionResetError):
                 pass
+            finally:
+                with self.server.lock:
+                    if self.server.streams.get(domain) is messages:
+                        del self.server.streams[domain]
+                        if domain=="recordings": self.server.recording_stream_ready.clear()
             self.close_connection=True
             return
-        if self.headers.get("Authorization") != "VDR-Suite-Device fixture-credential.fixture-secret":
-            return reply({"code":"authentication_required"},401)
+        if self.server.offline:
+            return reply({"code":"backend_unavailable"},503)
         if self.server.hold:
             self.server.blocked.set()
             self.server.release.wait(12)
@@ -103,9 +148,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     # second has identical canonical title but a different proof.
                     name=self.server.native_file if rid==f"rec_{1:032x}" else self.server.native_file+".not-present"
                     proof=hashlib.sha256(f"suiteosd-native-match/1\ndefault\n{rid}\n{name}".encode()).hexdigest()
+                with self.server.lock:
+                    title=self.server.metadata_title
+                    if title!="Papillon" and rid==f"rec_{1:032x}":
+                        self.server.corrected_details+=1
                 return reply({"recordingId":rid,"backendId":"default","title":"Fixture",
                               "nativeMatchProof":proof,
-                              "metadata":{"providerTitle":"Papillon","releaseDate":"1973-12-16","overview":"Native OSD test"}})
+                              "metadata":{"providerTitle":title,"releaseDate":"1973-12-16","overview":"Native OSD test"}})
             if len(fields)==6 and fields[5]=="artwork":
                 return reply({"recordingId":rid,"backendId":"default","items":[
                     {"artworkId":"a"*32,"kind":"poster"},{"artworkId":"b"*32,"kind":"fanart"}]})
@@ -251,8 +300,37 @@ def measure(mode):
             key("Ok")
             stage("recording_detail_canonical",start)
             stage("recording_detail_artwork_ready",start)
-            for _ in range(3): key("Back")
             print("NATIVE_GENRE_DETAIL PASS exact identity, rejected mismatched same title, poster and fanart",flush=True)
+            # A manual metadata correction is represented by a new Core detail
+            # and the existing recording invalidation. No observer key wakes it.
+            with core.lock: core.metadata_title="Papillon (corrected fixture)"
+            start=cursor()
+            core.update_recordings()
+            stage("recording_detail_canonical",start)
+            stage("recording_detail_artwork_ready",start)
+            with core.lock: assert core.corrected_details>0,"no corrected detail read"
+            print("NATIVE_SSE_UPDATE PASS canonical detail and both images reloaded without key",flush=True)
+            # Simulate backend unavailable, not device permission revocation.
+            core.offline=True
+            start=cursor()
+            core.update_recordings()
+            stage("recording_detail_native",start)
+            key("Back")
+            stage("genre_read_failed",start)
+            print("NATIVE_OFFLINE PASS HTTP 503 native fallback and browser navigation",flush=True)
+            # A new daemon hello is the existing one-shot resync trigger.
+            core.offline=False
+            start=cursor()
+            core.reconnect_recordings()
+            assert core.recording_stream_ready.wait(15),"recording stream did not reconnect"
+            stage("genre_members_published",start)
+            stage("genre_unmatched",start)
+            start=cursor()
+            key("Ok")
+            stage("recording_detail_canonical",start)
+            stage("recording_detail_artwork_ready",start)
+            print("NATIVE_SSE_RECONNECT PASS new epoch and canonical membership/detail",flush=True)
+            for _ in range(3): key("Back")
         # A new menu's no-store rail read will be held by the fixture.
         start=cursor()
         key("Back");stage("close_end",start)
@@ -326,6 +404,7 @@ def measure(mode):
         raise
     finally:
         core.release.set()
+        core.close_streams()
         if process.poll() is None:
             process.terminate()
             try: process.wait(timeout=20)
