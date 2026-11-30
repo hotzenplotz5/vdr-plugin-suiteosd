@@ -1,6 +1,8 @@
 vdr-plugin-suiteosd (0.9.29~dev) unstable; urgency=medium
 
   * Correct Home artwork completion and negative EPG artwork invalidation.
+  * Stop canonical and genre pagination when the server repeats identities
+    without progress; avoid repeated native-match requests.
   * Draw lower-left channel badges and native Live TV / timer actions in EPG cards.
   * Remove fclose and deprecated curl protocol warnings without disabling diagnostics.
   * Extend the existing isolated native test with distinct movie poster pixels

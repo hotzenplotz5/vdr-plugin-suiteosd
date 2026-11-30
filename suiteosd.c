@@ -164,22 +164,32 @@ RecordingDetailReadback readCanonicalRecording(const Recording &rec,
     if(cancel->load()||!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved))return result;
     suiteosd::CoreSearchRecording matched;suiteosd::CoreSearchEvent detail;
     const std::vector<std::string> exact{rec.fileName};
-    bool denied=false;
+    bool denied=false,unavailable=false;
+    std::set<std::pair<std::string,std::string>> inspected;
     auto match=[&](const suiteosd::CoreSearchRecording &row){
         if(cancel->load()||row.id.empty()||(!rec.fileName.empty()&&row.backendId!="default"))return false;
+        // A search page can repeat candidates while the backend is changing.
+        // Never request the same exact proof again during this resolution.
+        if(!inspected.emplace(row.backendId,row.id).second)return false;
         suiteosd::CoreSearchEvent read;
         const auto status=client.publicRecordingDetail(row,read,!rec.fileName.empty());
         if(status.http==401||status.http==403)denied=true;
+        if(!status.ok&&(status.http==0||status.http==503))unavailable=true;
         if(!status.ok||(!rec.fileName.empty()&&suiteosd::matchNativeRecording(row,read.nativeMatchProof,exact)!=rec.fileName))return false;
         matched=row;detail=std::move(read);return true;
     };
-    if(!match(known)&&!denied&&!rec.fileName.empty()){
+    if(!match(known)&&!denied&&!unavailable&&!rec.fileName.empty()){
         const auto query=rec.baseName;
-        if(query.size()>=2&&query.size()<=240)for(int offset=0;!cancel->load()&&!denied;){
+        if(query.size()>=2&&query.size()<=240)for(int offset=0;!cancel->load()&&!denied&&!unavailable;){
             suiteosd::CoreGlobalSearch page;
             if(!client.publicSearch("default",query,false,30,offset,page).ok)break;
-            for(const auto &row:page.recordings){if(match(row)||denied)break;}
-            if(!matched.id.empty()||!page.recordingHasMore||page.recordings.empty())break;
+            const auto before=inspected.size();
+            for(const auto &row:page.recordings){if(match(row)||denied||unavailable)break;}
+            if(!matched.id.empty()||!page.recordingHasMore||page.recordings.empty()||unavailable)break;
+            if(inspected.size()==before){
+                suiteosd::homeTrace("canonical_search_no_progress");
+                break;
+            }
             if(offset>1000000-30)break;
             offset+=30;
         }
@@ -2439,6 +2449,7 @@ private:
                 result.status=client.publicHomePage("default",key.empty()?suiteosd::HomeKind::Genres:suiteosd::HomeKind::Genre,
                     key,30,offset,0,page);
                 if(!result.status.ok)return result;
+                const auto before=seen.size();
                 for(const auto &card:page.cards){
                     if(cancel->load())return result;
                     if(!seen.insert(card.key).second)continue;
@@ -2460,7 +2471,7 @@ private:
                     result.entries.push_back(std::move(entry));
                 }
                 if(!page.hasMore)break;
-                if(page.nextOffset<=offset||page.nextOffset>1000000){
+                if(seen.size()==before||page.nextOffset<=offset||page.nextOffset>1000000){
                     result.status={false,0,"Ungültige Genre-Seitenfolge"};return result;
                 }
                 offset=page.nextOffset;

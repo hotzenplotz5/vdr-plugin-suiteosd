@@ -179,6 +179,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return reply({"items":items[offset:offset+limit],"page":{"totalCount":len(items),
                           "offset":offset,"limit":limit,"hasMore":offset+limit<len(items)}})
         else:
+            # For canonical search deliberately repeat the first page at
+            # every offset: the client must detect the lack of new identities.
             ids=range(101,113) if q.get("view")==["movies"] else range(1,13)
             items=[{"kind":"recording","recordingId":f"rec_{i:032x}","backendId":"default",
                     "title":f"Fixture {i}","durationSeconds":600} for i in ids]
@@ -415,6 +417,12 @@ def measure(mode):
             grouped[k].append(((b-a)/1e6,(c-b)/1e6,(d-c)/1e6))
         assert grouped["poster_submit"],"no actual native poster delivery"
         with core.lock:
+            searches=core.requests["/api/v1/search/recordings"]
+            # The fixture contains just 12 repeated candidate identities, not
+            # an unbounded library. Guard the existing diagnostic against the
+            # historical thousands of requests on repeated pages.
+            assert searches<=24, f"repeated canonical search: {searches} requests"
+            print(f"NATIVE_CANONICAL_SEARCH requests={searches}",flush=True)
             print(f"NATIVE_HTTP {mode} {args.size} requests={sum(core.requests.values())} "
                   f"image_body_bytes={core.response_bytes['images']} json_body_bytes={core.response_bytes['json']}",flush=True)
         for k,rows in sorted(grouped.items()):
