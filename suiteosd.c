@@ -671,7 +671,7 @@ class NativeHomeCache {
                 const bool epg=it->first.rfind("epg:",0)==0;
                 if(epg||changed){
                     auto art=artwork.find(it->first);
-                    if(art!=artwork.end()&&!art->second.valid()){
+                    if(art!=artwork.end()&&(it->second||!art->second.valid())){
                         if(menu)evicted.push_back(reinterpret_cast<std::uintptr_t>(&art->second));
                         artwork.erase(it->first);
                     }
@@ -732,6 +732,7 @@ class NativeHomeCache {
     }
     std::string inFlight;
     bool inFlightVisible=false;
+    // True: cached pixels are only the logo/empty placeholder, not a real poster.
     std::map<std::string,bool> missing;
     unsigned long generation=0;
     int width=0,height=0;
@@ -840,7 +841,8 @@ class NativeHomeCache {
         if(old!=artwork.end()){
             // Do not replace good pixels with a transient missing scraper file.
             if(result.missing&&old->second.valid()){
-                missing[key]=true;return;
+                if(missing.find(key)==missing.end())missing[key]=false;
+                return;
             }
             if(changed){discard(key,old->second);artwork.erase(key);}
             else missing.erase(key);
@@ -5005,6 +5007,7 @@ private:
         if(row.backendId=="default")for(const auto &rec:data.recordings)names.push_back(rec.fileName);
         homePosterJobs.emplace(homePosterKey(row),suiteosd::dispatchAsync("poster_submit",[row,origin,profile,generation,revision,w,h,privateArtwork,names=std::move(names)]{
             HomePosterRead result;result.key=homePosterKey(row);result.generation=generation;result.revision=revision;
+            try {
             suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
             if(!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved))return result;
             result.detailStatus=client.publicRecordingDetail(row,result.detail,!names.empty());
@@ -5033,6 +5036,11 @@ private:
                 if(!scope.empty())privateArtwork->put(key,{result.assetId,result.poster,began+std::chrono::seconds(maxAge)});
             }else if(result.artStatus.http==401||result.artStatus.http==403||(result.artStatus.ok&&result.assetId.empty())){
                 privateArtwork->erase(key);
+            }
+            }catch(const std::exception &){
+                // A failed job is a resolved attempt for this revision, not a
+                // reason to abandon the other visible cards or retry in a loop.
+                esyslog("suiteosd: public Home poster preparation failed");
             }
             return result;
         },detailCancel));
@@ -5732,7 +5740,11 @@ public:
             }
         }
         const bool homeChanged=finishHomeRead();
+        const auto posterJobsBefore=homePosterJobs.size();
         const auto posterChanged=finishHomePosters();
+        // Completion and visible pixel change are different facts. A stale,
+        // identical or missing result still frees a slot for another card.
+        if(homePosterJobs.size()<posterJobsBefore)scheduleVisibleHomePoster();
         const bool searchChanged=finishSearchRead();
         const bool detailChanged=finishRecordingDetail();
         const bool cardChanged=finishRecordingCard();
@@ -5804,7 +5816,6 @@ public:
                     if(rail){redrawHomeRail(section,first,true);changed=true;}
                 }
                 if(changed){drawHomeFocusPanel();flushHomeOsd();}
-                if(!posterChanged.empty())scheduleVisibleHomePoster();
             }
         }
         if(searchChanged&&!searchActive&&base==kNone&&osd){draw();return osContinue;}
