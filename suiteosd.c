@@ -1290,6 +1290,7 @@ private:
         if(keyPending){
             const auto us=static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::microseconds>(now-keyAt).count());
             ++keySamples;keyUs+=us;keyMaxUs=std::max(keyMaxUs,us);keyPending=false;
+            suiteosd::homeTrace("dpad_flush");
         }
     }
     int X(int px) const { return px * width / 1600; }
@@ -5668,14 +5669,16 @@ public:
     {
         const eKeys base = static_cast<eKeys>(key & ~k_Repeat);
         const auto keyReceived=PerfClock::now();
+        const bool dpad=base==kUp||base==kDown||base==kLeft||base==kRight;
         if(base!=kNone){
             suiteosd::homeTrace("key_enter");
+            if(dpad)suiteosd::homeTrace("dpad_enter");
             keyPending=false;
             if(homeAnimation.strip)finishHomeAnimation();
         }
         // Include the time spent settling an interrupted animation, not just
         // the work after it. Its old frame does not count as this key's flush.
-        keyPending=base==kUp||base==kDown||base==kLeft||base==kRight;
+        keyPending=dpad;
         if(keyPending)keyAt=keyReceived;
         if(base==kNone&&!homeAnimation.strip&&osd&&gLivePreviewEnabled&&!searchActive&&!photosActive&&!settingsActive&&!timelineActive){
             const bool home=!recordingsActive;

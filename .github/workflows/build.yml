@@ -160,7 +160,8 @@ jobs:
             dpkg-query -W vdr vdr-dev vdr-plugin-suiteosd
             version=$(vdr -L /usr/lib/vdr/plugins -P suiteosd --version)
             printf "%s\\n" "$version"
-            printf "%s\\n" "$version" | grep -E "^suiteosd \\(0\\.9\\.28-dev\\)"
+            expected=$(dpkg-deb -f "$1" Version | sed "s/~dev/-dev/")
+            printf "%s\n" "$version" | grep -F "suiteosd ($expected) - "
             echo "SUITEOSD_PACKAGE_LOAD=PASS api=$api"
           '
 

@@ -284,6 +284,21 @@ def measure(mode):
                 ordered=sorted(times)
                 print(f"NATIVE_STAGE {mode} {args.size} {label} count={len(times)} "
                       f"p50_ms={statistics.median(times):.3f} p95_ms={ordered[(95*len(times)+99)//100-1]:.3f} max_ms={max(times):.3f}",flush=True)
+        # A later key supersedes an earlier key that did not redraw. Pair only
+        # the first actual flush of a D-pad action, including interrupted animation.
+        dpad_start=None
+        dpad_times=[]
+        for _,stage_name,ns in sample:
+            if stage_name=="key_enter": dpad_start=None
+            elif stage_name=="dpad_enter": dpad_start=ns
+            elif stage_name=="dpad_flush" and dpad_start is not None:
+                dpad_times.append((ns-dpad_start)/1e6)
+                dpad_start=None
+        if dpad_times:
+            ordered=sorted(dpad_times)
+            print(f"NATIVE_DPAD {mode} {args.size} count={len(ordered)} "
+                  f"p50_ms={statistics.median(ordered):.3f} p95_ms={ordered[(95*len(ordered)+99)//100-1]:.3f} "
+                  f"max_ms={ordered[-1]:.3f}",flush=True)
         grouped=collections.defaultdict(list)
         for stages in by_id.values():
             kinds=[s for s in stages if s.endswith("_submit")]
