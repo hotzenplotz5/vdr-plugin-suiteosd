@@ -65,7 +65,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.28-dev";
+static const char *VERSION = "0.9.29-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -1693,8 +1693,9 @@ private:
         return createNativeTimer(channelNumber,eventID,eventStart);
     }
 
-    std::string createNativeTimer(int channelNumber,tEventID eventID,time_t eventStart)
+    std::string createNativeTimer(int channelNumber,tEventID eventID,time_t eventStart,bool *scheduled=nullptr)
     {
+        if(scheduled)*scheduled=false;
         // Match the lock order and timer life cycle of VDR's own
         // cMenuSchedule::Record(). Resolve the original event again under
         // its lock, so an outdated EPG snapshot never writes a wrong timer.
@@ -1711,14 +1712,17 @@ private:
             return "Die Sendung wurde geändert. Bitte EPG neu öffnen";
 
         eTimerMatch match = tmNone;
-        if (Timers->GetMatch(event, &match) && match == tmFull)
+        if (Timers->GetMatch(event, &match) && match == tmFull){
+            if(scheduled)*scheduled=true;
             return "Ein Timer für diese Sendung ist bereits vorhanden";
+        }
 
         cTimer *timer = new cTimer(event);
         if (Setup.SVDRPPeering && *Setup.SVDRPDefaultHost)
             timer->SetRemote(Setup.SVDRPDefaultHost);
         if (Timers->GetTimer(timer)) {
             delete timer;
+            if(scheduled)*scheduled=true;
             return "Ein entsprechender Timer ist bereits vorhanden";
         }
 
@@ -1734,8 +1738,9 @@ private:
         if (timer->Remote())
             Timers->SetSyncStateKey(StateKeySVDRPRemoteTimersPoll);
         // The VDR list is authoritative; GetTimer() verifies local readback.
-        return Timers->GetTimer(timer) ? "Aufnahme programmiert" :
-                                       "Timer nicht bestätigt";
+        const bool confirmed=Timers->GetTimer(timer)!=nullptr;
+        if(scheduled)*scheduled=confirmed;
+        return confirmed?"Aufnahme programmiert":"Timer nicht bestätigt";
     }
 
     void drawTimelineDetails()
@@ -5866,10 +5871,22 @@ public:
         if (homeProgrammeDetails) {
             if(base==kNone)return osContinue;
             if(homeTimerConfirm){
-                if(base==kOk){
+                if(base==kOk&&!(key&k_Repeat)){
                     const auto *p=selectedHomeProgramme();
-                    homeTimerNotice=p?createNativeTimer(p->channelNumber,p->eventId,p->start):"Keine Sendung ausgewählt";
-                    if(homeTimerNotice=="Aufnahme programmiert"||homeTimerNotice=="Timer ist bereits vorhanden")refreshHomeSnapshot();
+                    bool scheduled=false;
+                    homeTimerNotice=p?createNativeTimer(p->channelNumber,p->eventId,p->start,&scheduled):"Keine Sendung ausgewählt";
+                    // Immediate authoritative readback without a synchronous full
+                    // recording/EPG scan on the input thread. The native revision
+                    // key will deliver subsequent changes through the snapshot worker.
+                    if(p&&scheduled){
+                        auto mark=[&](Programme &item){
+                            if(item.channelNumber==p->channelNumber&&item.eventId==p->eventId&&item.start==p->start)
+                                item.timerScheduled=true;
+                        };
+                        for(auto &item:data.now)mark(item);
+                        for(auto &item:data.next)mark(item);
+                        mark(data.live);mark(data.liveNext);
+                    }
                     homeTimerConfirm=false;
                 }else if(base==kBack||base==kInfo)homeTimerConfirm=false;
             }else if(base==kRed||base==kRecord){
@@ -5918,19 +5935,20 @@ public:
         if(!homeCollections.empty())return homeCollectionKey(base);
         if(!nav.sideFocused&&(nav.section==1||nav.section==2)&&selectedHomeProgramme()){
             const auto *p=selectedHomeProgramme();
-            if(base==kRecord||(homeProgrammeAction==2&&base==kOk)){
+            if((base==kRecord||(homeProgrammeAction==2&&base==kOk))&&!(key&k_Repeat)){
                 if(p->timerScheduled){notice="Timer ist bereits vorhanden";draw();return osContinue;}
                 if(p->start<=0){notice="Keine Sendung ausgewählt";draw();return osContinue;}
                 homeProgrammeDetails=true;homeTimerConfirm=true;homeTimerNotice.clear();
                 draw();return osContinue;
             }
             if(homeProgrammeAction){
+                if((key&k_Repeat)&&base==kOk)return osContinue;
                 if(base==kLeft||base==kRight){
                     if(nav.section==1)homeProgrammeAction=base==kLeft?1:2;
                     draw();return osContinue;
                 }
                 if(base==kBack){homeProgrammeAction=0;draw();return osContinue;}
-                if(base==kOk&&homeProgrammeAction==1){
+                if(base==kOk&&homeProgrammeAction==1&&!(key&k_Repeat)){
                     const int number=p->channelNumber;
                     restoreLivePreview();
                     bool switched=false;

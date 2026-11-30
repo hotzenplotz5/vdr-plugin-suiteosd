@@ -116,3 +116,7 @@ dpkg-buildpackage -b -us -uc
 ```
 
 Das Paket nutzt den VDR-API-Suffix aus pkg-config und die ABI-Abhängigkeit über das VDR-Debhelper-Addon. Der isolierte Paketbau für SHA 9ef50852b8d6d27c32f65b47ae78c33fc3bdc344 war mit vdr-dev 2.8.3-0yavdr0~resolute erfolgreich: vdr-plugin-suiteosd_0.9.28~dev_amd64.deb, Depends: vdr-abi-2.8.3-0yavdr, API-Suffix 14. [Joblog](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/46314639472/job/141508624024). Das ist ein Paketbau-/Inhaltsnachweis, keine Installation. Der Build installiert nichts auf dem laufenden VDR. Die Paketierung ist für lokale Hardwaretests bestimmt; eine Veröffentlichung (einschließlich Lizenz- und Provenienzprüfung) ist noch nicht freigegeben.
+
+## Fehlerkorrektur 0.9.29-dev (Abnahme offen)
+
+Home-Posteraufträge belegen freigewordene Slots auch bei unverändertem oder verworfenem Ergebnis erneut. EPG-Karten zeigen Senderbadge und lokale Timer-/Live-TV-Aktionen; OK aktiviert die Aktionen, Links/Rechts wählt, OK bestätigt die Aktion und Zurück kehrt zur Karte zurück. Timeranlage bleibt beim VDR und benötigt die separate Bestätigung. Der isolierte native Test prüft mehrere unterschiedliche tatsächlich komponierte Filmposter mit einem absichtlichen HTTP-503-Bildfehler. Der Quellstand ist kein freigegebener Paketkandidat; TV-Stabilität, reale Artwork-Qualität, Timerbedienung und neue Paketnachweise stehen aus.

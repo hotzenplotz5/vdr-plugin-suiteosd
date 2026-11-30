@@ -271,3 +271,10 @@ Weitere Änderungen (Nachmessung noch offen):
 - `d51e137afa267e20e4a23bf017857af5f4eae6f9`: native Fixture für simulierte Metadatenkorrektur mit SSE-Update, HTTP 503 und native Ersatzdaten, Rückkehr zum Genre, Reconnect mit neuer Daemon-Epoche und erneuter kanonischer Readback. [46372285521](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/46372285521). Kein tatsächlicher Netzwerkausfall, keine persönliche Bibliothek, keine physische Pixelabnahme.
 
 Core-PR 563 zum Prüfzeitpunkt offen, Head `5bed999e1bde5449efdc463dc70afea6a843de6c`. Kein Core-Write. Reale Preview-Bytes/Qualität, TVScraper-, Ausgabeplugin- und physische TV-Abnahme bleiben offen.
+
+## 0.9.29-dev – Fehlerkorrekturen nach Hardwaremeldung (30.11.2026)
+
+- BUG.1/2: Poster-Scheduler nach jeder Completion fortsetzen; negative Logo-Ersatzbilder nach nativem Änderungsereignis erneut auflösen. Bestehende native Diagnose um fünf unterschiedliche sichtbare Poster und einen HTTP-503-Bildfehler erweitern. Der Testnachweis muss aus dem tatsächlichen Joblog kommen.
+- BUG.3/4: Senderbadge im Poster, zentriertes Logo ohne Poster, native EPG-Kartenaktionen mit getrenntem OK-Fokus und Timerbestätigung. Vorhandene Timer aus VDR-Lesedaten; unmittelbare Rückmeldung aus nativer Timeranlage, keine Suite-HTTP-Timer.
+- BUG.5: Ursache der sporadischen Hänger weiterhin nicht nachgewiesen. TVScraper-Serviceaufruf unter VDR-Objektlocks, Ausgabepfad und echte SSE-/HTTP-Last sind weiterhin zu untersuchen; keine Aussage über behobene Hardwarehänger.
+- BUG.6: typisierter FILE-Deleter und libcurl-Protokolloption mit Versionsfallback. Neuer Quell-/Debian-Versionsstand 0.9.29-dev / 0.9.29~dev. CI, optionaler Diagnosejob, passende Paket-ABI und Hardwarefreigabe gesondert prüfen.

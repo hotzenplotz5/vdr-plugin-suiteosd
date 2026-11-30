@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <chrono>
+#include <array>
 class TestDevice final : public cDevice {
 public:
     bool HasDecoder() const override {return true;}
@@ -22,6 +23,11 @@ public:
 };
 class TestOsd final : public cOsd {
     const char *fixtureTitle=nullptr;
+    // Sample actual composited dirty rectangles from RenderPixmaps(), not
+    // draw calls or HTTP/worker counters. Keep the last displayed pixels.
+    std::array<tColor,6> moviePixels{};
+    std::array<bool,6> movieKnown{};
+    bool movieReported=false;
 public:
     TestOsd(int x,int y,uint level):cOsd(x,y,level){}
     void DrawText(int x,int y,const char *s,tColor fg,tColor bg,const cFont *font,
@@ -38,7 +44,40 @@ public:
     void Flush() override {
         {
             LOCK_PIXMAPS;
-            while(auto *pixmap=RenderPixmaps())DestroyPixmap(pixmap);
+            while(auto *pixmap=RenderPixmaps()){
+                if(auto *memory=dynamic_cast<cPixmapMemory *>(pixmap)){
+                    const auto &r=memory->ViewPort();
+                    for(int i=0;i<6;++i){
+                        const int x=(150+i*156+68)*Width()/1600;
+                        const int y=(82+2*256+38+45)*Height()/900;
+                        if(x>=r.X()&&x<r.X()+r.Width()&&y>=r.Y()&&y<r.Y()+r.Height()){
+                            const auto offset=(size_t(y-r.Y())*r.Width()+x-r.X())*sizeof(tColor);
+                            std::memcpy(&moviePixels[i],memory->Data()+offset,sizeof(tColor));
+                            movieKnown[i]=true;
+                        }
+                    }
+                }
+                DestroyPixmap(pixmap);
+            }
+        }
+        if(!movieReported){
+            const std::array<tColor,6> expected{{0xFFE01820u,0xFF18E020u,0xFFE0E020u,0xFF1820E0u,0xFFE020E0u,0xFF20E0E0u}};
+            bool matches=true;
+            for(int i=0;i<6;++i){
+                matches=matches&&movieKnown[i];
+                if(i==2){ // failed artwork must not show any other fixture's poster
+                    for(auto color:expected)matches=matches&&moviePixels[i]!=color;
+                }else matches=matches&&moviePixels[i]==expected[i];
+            }
+            if(matches){
+                if(const char *mode=std::getenv("VDR_SUITEOSD_TIMING")){
+                    const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch()).count();
+                    std::fprintf(stderr,"HOME_TRACE mode=%s id=0 stage=fixture_movie_posters_flushed ns=%lld\n",
+                                 mode,static_cast<long long>(ns));
+                }
+                movieReported=true;
+            }
         }
         if(fixtureTitle){
             if(const char *mode=std::getenv("VDR_SUITEOSD_TIMING")){

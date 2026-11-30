@@ -34,9 +34,13 @@ work.mkdir(parents=True, exist_ok=True)
 def chunk(tag, data):
     return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag+data) & 0xffffffff)
 # Real PNG decoder path, compact synthetic 400 x 600 portrait.
-png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB",400,600,8,2,0,0,0))
-       + chunk(b"IDAT", zlib.compress((b"\0"+b"\x20\x80\xb0"*400)*600))
-       + chunk(b"IEND",b""))
+def portrait(rgb):
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB",400,600,8,2,0,0,0))
+            + chunk(b"IDAT", zlib.compress((b"\0"+bytes(rgb)*400)*600))
+            + chunk(b"IEND",b""))
+png=portrait((32,128,176))
+movie_pngs={i+101:portrait(rgb) for i,rgb in enumerate(
+    [(224,24,32),(24,224,32),(224,224,32),(24,32,224),(224,32,224),(32,224,224)])}
 class Core(http.server.ThreadingHTTPServer):
     daemon_threads = True
     def __init__(self):
@@ -161,6 +165,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if len(fields)==7:
                 # Exercise current main's backward-compatible original route.
                 if q.get("variant")==["home"]: return reply({"code":"invalid_request"},400)
+                number=int(rid[4:],16)
+                if number==103: return reply({"code":"artwork_unavailable"},503)
+                if number in movie_pngs:
+                    return reply(movie_pngs[number],cache="no-store" if number==102 else "private, max-age=300")
                 return reply(png,cache="private, max-age=300")
         if path in ("/api/v1/genres","/api/v1/genres/recordings"):
             items=([{"genreId":"drama","label":"Drama","count":2}] if path.endswith("/genres") else
@@ -171,8 +179,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return reply({"items":items[offset:offset+limit],"page":{"totalCount":len(items),
                           "offset":offset,"limit":limit,"hasMore":offset+limit<len(items)}})
         else:
+            ids=range(101,113) if q.get("view")==["movies"] else range(1,13)
             items=[{"kind":"recording","recordingId":f"rec_{i:032x}","backendId":"default",
-                    "title":f"Fixture {i}","durationSeconds":600} for i in range(1,13)]
+                    "title":f"Fixture {i}","durationSeconds":600} for i in ids]
         if "recording-playback-sessions" in path:
             return reply({"backendId":"default","items":items})
         return reply({"items":items,"page":{"totalCount":100002,"offset":int(q.get("offset",["0"])[0]),
@@ -278,6 +287,17 @@ def measure(mode):
         until("six public poster completions",lambda t:len({i for i,s,_ in t if s=="poster_submit"}&
                   {i for i,s,_ in t if s=="take"})>=6,60)
         for k in ("Right","Right","Left"): key(k)
+        if mode=="fast":
+            # Movies are section 8, displayed in the bottom rail after five
+            # further Down presses. One artwork returns 503; verify five
+            # distinct actual pixels in the right card locations in one flush.
+            start=cursor()
+            for _ in range(5): key("Down")
+            until("five movie posters in actual composed frame",
+                  lambda t:any(s=="fixture_movie_posters_flushed" for _,s,_ in t[start:]),60)
+            with core.lock:
+                assert any(f"rec_{103:032x}/artwork/" in path for path in core.requests),"failed artwork was not requested"
+            print("NATIVE_MOVIE_POSTERS PASS five different visible pixels with one failed artwork",flush=True)
         start=cursor()
         key("Back")
         stage("close_end",start)
