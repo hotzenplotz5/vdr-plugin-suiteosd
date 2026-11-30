@@ -4,6 +4,8 @@
 #include <vdr/plugin.h>
 #include <cstdlib>
 #include <cstdio>
+#include <cstring>
+#include <chrono>
 class TestDevice final : public cDevice {
 public:
     bool HasDecoder() const override {return true;}
@@ -19,11 +21,34 @@ public:
     void ScaleVideo(const cRect &) override {}
 };
 class TestOsd final : public cOsd {
+    const char *fixtureTitle=nullptr;
 public:
     TestOsd(int x,int y,uint level):cOsd(x,y,level){}
+    void DrawText(int x,int y,const char *s,tColor fg,tColor bg,const cFont *font,
+                  int w=0,int h=0,int alignment=taDefault) override {
+        cOsd::DrawText(x,y,s,fg,bg,font,w,h,alignment);
+        // Fixed fixture-only title markers, never log arbitrary strings.
+        // Match the detail hero title row, not Home/genre labels.
+        if(s&&y==149*Height()/900){
+            if(std::strcmp(s,"Papillon")==0)fixtureTitle="fixture_original_title_flushed";
+            else if(std::strcmp(s,"Papillon (corrected fixture)")==0)fixtureTitle="fixture_corrected_title_flushed";
+            else if(std::strcmp(s,"Synthetic 000000")==0)fixtureTitle="fixture_native_title_flushed";
+        }
+    }
     void Flush() override {
-        LOCK_PIXMAPS;
-        while(auto *pixmap=RenderPixmaps())DestroyPixmap(pixmap);
+        {
+            LOCK_PIXMAPS;
+            while(auto *pixmap=RenderPixmaps())DestroyPixmap(pixmap);
+        }
+        if(fixtureTitle){
+            if(const char *mode=std::getenv("VDR_SUITEOSD_TIMING")){
+                const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count();
+                std::fprintf(stderr,"HOME_TRACE mode=%s id=0 stage=%s ns=%lld\n",
+                             mode,fixtureTitle,static_cast<long long>(ns));
+            }
+            fixtureTitle=nullptr;
+        }
     }
 };
 class TestProvider final : public cOsdProvider {

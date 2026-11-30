@@ -300,6 +300,7 @@ def measure(mode):
             key("Ok")
             stage("recording_detail_canonical",start)
             stage("recording_detail_artwork_ready",start)
+            stage("fixture_original_title_flushed",start)
             print("NATIVE_GENRE_DETAIL PASS exact identity, rejected mismatched same title, poster and fanart",flush=True)
             # A manual metadata correction is represented by a new Core detail
             # and the existing recording invalidation. No observer key wakes it.
@@ -308,13 +309,18 @@ def measure(mode):
             core.update_recordings()
             stage("recording_detail_canonical",start)
             stage("recording_detail_artwork_ready",start)
+            stage("fixture_corrected_title_flushed",start)
             with core.lock: assert core.corrected_details>0,"no corrected detail read"
-            print("NATIVE_SSE_UPDATE PASS canonical detail and both images reloaded without key",flush=True)
+            print("NATIVE_SSE_UPDATE PASS corrected title flushed and both images reloaded without key",flush=True)
             # Simulate backend unavailable, not device permission revocation.
             core.offline=True
             start=cursor()
             core.update_recordings()
             stage("recording_detail_native",start)
+            until("native fallback title flushed after completed read",lambda t:
+                  any(s=="fixture_native_title_flushed" for _,s,_ in
+                      t[next((i+1 for i,(_,s,_) in enumerate(t[start:],start)
+                              if s=="recording_detail_native"),len(t)):]))
             key("Back")
             stage("genre_read_failed",start)
             print("NATIVE_OFFLINE PASS HTTP 503 native fallback and browser navigation",flush=True)
@@ -329,6 +335,7 @@ def measure(mode):
             key("Ok")
             stage("recording_detail_canonical",start)
             stage("recording_detail_artwork_ready",start)
+            stage("fixture_corrected_title_flushed",start)
             print("NATIVE_SSE_RECONNECT PASS new epoch and canonical membership/detail",flush=True)
             for _ in range(3): key("Back")
         # A new menu's no-store rail read will be held by the fixture.
