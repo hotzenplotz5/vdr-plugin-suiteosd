@@ -2179,13 +2179,31 @@ private:
         }
         return bg;
     }
+    void drawCinemaImage(const cImage &img,int x,int y)
+    {
+        if(railDrawPixmap)
+            railDrawPixmap->DrawImage(cPoint(x+railDrawX,y+railDrawY),img);
+        else osd->DrawImage(cPoint(x,y),img);
+    }
     void drawCinemaImage(const suiteosd::Artwork &art,int x,int y)
     {
         if(!art.valid())return;
         cImage img(cSize(art.width,art.height),art.argb.data());
-        if(railDrawPixmap)
-            railDrawPixmap->DrawImage(cPoint(x+railDrawX,y+railDrawY),img);
-        else osd->DrawImage(cPoint(x,y),img);
+        drawCinemaImage(img,x,y);
+    }
+    // The VDR image constructor without a source allocates uninitialized pixels.
+    // Fill that single native buffer directly, instead of zeroing a temporary
+    // Artwork, copying the crop into it, and copying it again into cImage.
+    std::unique_ptr<cImage> homeBackgroundRegion(int x,int y,int w,int h)
+    {
+        const auto &bg=cinematicBackground();
+        auto image=std::make_unique<cImage>(cSize(w,h));
+        for(int row=0;row<h;++row){
+            const auto *source=bg.argb.data()+size_t(y+row)*width+x;
+            for(int col=0;col<w;++col)
+                image->SetPixel(cPoint(col,row),source[col]);
+        }
+        return image;
     }
     void paintHomeBackground()
     {
@@ -5277,14 +5295,9 @@ private:
         const int row=section-first;
         if(row<0||row>=HL::rows)return;
         if(clearRow){
-            const auto &bg=cinematicBackground();
             const int x0=X(homeLeft()-12),x1=X(HL::right-9);
             const int y0=Y(HL::headingY(row)),y1=Y(HL::headingY(row+1));
-            suiteosd::Artwork strip{x1-x0,y1-y0,std::vector<uint32_t>(size_t(x1-x0)*(y1-y0))};
-            for(int y=y0;y<y1;++y)
-                std::copy_n(bg.argb.begin()+size_t(y)*width+x0,strip.width,
-                            strip.argb.begin()+size_t(y-y0)*strip.width);
-            drawCinemaImage(strip,x0,y0);
+            drawCinemaImage(*homeBackgroundRegion(x0,y0,x1-x0,y1-y0),x0,y0);
         }
         drawHomeRail(section,HL::headingY(row));
     }
@@ -5311,6 +5324,8 @@ private:
         if(!homeAnimation.strip)return;
         const auto state=homeAnimation;
         homeAnimation={};
+        suiteosd::PerfStage settle(state.vertical?"rows_settle_begin":"hero_settle_begin",
+            state.vertical?"rows_settle_end":"hero_settle_end");
         if(state.refreshAll){
             osd->DestroyPixmap(state.strip);
             draw();
@@ -5346,16 +5361,13 @@ private:
         if(w<=0||h<=0)return false;
         auto *strip=osd->CreatePixmap(1,cRect(x0,y0,w,h),cRect(0,0,2*w,h));
         if(!strip)return false;
-        const auto &bg=cinematicBackground();
-        suiteosd::Artwork patch{w,h,std::vector<uint32_t>(size_t(w)*h)};
-        for(int y=0;y<h;++y)
-            std::copy_n(bg.argb.begin()+size_t(y0+y)*width+x0,w,patch.argb.begin()+size_t(y)*w);
+        const auto patch=homeBackgroundRegion(x0,y0,w,h);
         const int selected=nav.card[0],from=forward?0:w,to=forward?w:0;
         railDrawPixmap=strip;railDrawY=-y0;
         for(int i=0;i<2;++i){
             railDrawX=i*w-x0;
             nav.card[0]=i*w==from?previous:selected;
-            drawCinemaImage(patch,x0,y0);
+            drawCinemaImage(*patch,x0,y0);
             drawHomeHero(HL::top);
         }
         nav.card[0]=selected;railDrawPixmap=nullptr;
@@ -5378,7 +5390,8 @@ private:
         if(!strip)return false; // providers without a large pixmap keep normal navigation
         strip->Fill(kBackground);
         const int start=std::min(previousFirst,first);
-        const auto &bg=cinematicBackground();
+        int preparedRow=-1;
+        std::unique_ptr<cImage> patch;
         for(int i=0;i<=HL::rows;++i){
             // Use a real on-screen row for composition, including the entering
             // rail; translate only its finished drawing into the strip.
@@ -5386,14 +5399,16 @@ private:
             const int sourceY=Y(HL::headingY(row));
             const int destY=Y(HL::headingY(i))-y0;
             const int sourceH=Y(HL::headingY(row+1))-sourceY;
-            suiteosd::Artwork patch{w,sourceH,std::vector<uint32_t>(size_t(w)*sourceH)};
-            for(int y=0;y<sourceH;++y)
-                std::copy_n(bg.argb.begin()+size_t(sourceY+y)*width+x0,w,
-                            patch.argb.begin()+size_t(y)*w);
+            // The entering/exiting rail shares an edge row's background.
+            // Reuse those identical pixels without retaining another cache.
+            if(preparedRow!=row){
+                patch=homeBackgroundRegion(x0,sourceY,w,sourceH);
+                preparedRow=row;
+            }
             railDrawPixmap=strip;
             railDrawX=-x0;
             railDrawY=destY-sourceY;
-            drawCinemaImage(patch,x0,sourceY);
+            drawCinemaImage(*patch,x0,sourceY);
             drawHomeRail(start+i,HL::headingY(row));
             railDrawPixmap=nullptr;
         }

@@ -273,7 +273,7 @@ def measure(mode):
             if i: by_id[i][s]=n
         # Existing monotonic traces distinguish frame generation, draw and
         # flush costs without a new runtime profiler or CI threshold.
-        for label in ("frame","draw","flush","hero_prep","rows_prep","scraper_service","scraper_lock_scope","decode","scale"):
+        for label in ("frame","draw","flush","hero_prep","rows_prep","hero_settle","rows_settle","scraper_service","scraper_lock_scope","decode","scale"):
             starts=collections.defaultdict(list)
             times=[]
             for ident,stage_name,ns in sample:
