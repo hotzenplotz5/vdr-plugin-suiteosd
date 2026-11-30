@@ -130,6 +130,7 @@ class Canvas {
 public:
     explicit Canvas(int nominalHeight)
     {
+        suiteosd::SlowScope slow("MENU","skin_canvas_open",50000);
         width = std::max(400, cOsd::OsdWidth());
         const int fullHeight = std::max(300, cOsd::OsdHeight());
         height = std::clamp(fullHeight * nominalHeight / 900, 115, fullHeight);
@@ -150,6 +151,7 @@ public:
 
     ~Canvas()
     {
+        suiteosd::SlowScope slow("MENU","skin_canvas_close",50000);
         delete osd;
         delete large;
         delete medium;
@@ -214,9 +216,9 @@ public:
     {
         if (!osd) return;
         osd->DrawRectangle(0, 0, width - 1, height - 1, clrTransparent);
-        osd->Flush();
+        {suiteosd::SlowScope slow("FLUSH","skin_canvas_clear");osd->Flush();}
     }
-    void flush() { if (osd) osd->Flush(); }
+    void flush() { if (osd) {suiteosd::SlowScope slow("FLUSH","skin_canvas");osd->Flush();} }
 };
 
 class DisplayChannel final : public cSkinDisplayChannel {
@@ -244,6 +246,7 @@ public:
     }
     void SetEvents(const cEvent *now, const cEvent *next) override
     {
+        suiteosd::SlowScope slow("SERVICE","skin_channel_events",50000);
         media = Media{};
         present = now && now->Title() ? now->Title() : "Keine Programminformation";
         following = next && next->Title() ? next->Title() : "Keine Folgesendung";
@@ -266,6 +269,7 @@ public:
     }
     void Flush() override
     {
+        suiteosd::SlowScope slow("RENDER","skin_channel");
         if (!canvas.valid()) return;
         canvas.begin();
         if (!canvas.logo())
@@ -325,6 +329,7 @@ public:
     void SetMessage(eMessageType, const char *value) override { message = value ? value : ""; }
     void Flush() override
     {
+        suiteosd::SlowScope slow("RENDER","skin_replay");
         if (!canvas.valid()) return;
         canvas.begin();
         canvas.label(49, 41, "VDR Suite", 0, accent, 269);
@@ -370,6 +375,7 @@ public:
     }
     void Flush() override
     {
+        suiteosd::SlowScope slow("RENDER","skin_volume");
         if (!canvas.valid()) return;
         canvas.begin();
         canvas.label(53, 34, "VDR Suite", 0, accent, 278);
@@ -414,6 +420,7 @@ public:
     }
     void Flush() override
     {
+        suiteosd::SlowScope slow("RENDER","skin_tracks");
         if (!canvas.valid()) return;
         canvas.begin();
         canvas.label(48, 29, "VDR Suite", 0, accent, 281);
@@ -455,6 +462,7 @@ public:
     }
     void Flush() override
     {
+        suiteosd::SlowScope slow("RENDER","skin_message");
         if (!canvas.valid()) return;
         if (message.empty()) {
             canvas.clear();

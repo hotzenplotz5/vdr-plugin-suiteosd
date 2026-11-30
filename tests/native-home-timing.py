@@ -370,10 +370,21 @@ def measure(mode):
         # Trigger actual navigation; no synthetic wakeup keys.
         for _ in range(3): key("Down")
         assert core.blocked.wait(15), "no held read"
+        # While an HTTP request is still held by the fixture, require a real
+        # key and its actual first flush, then close before releasing the HTTP.
         start=cursor()
+        began=time.monotonic_ns()
+        key("Up")
+        stage("dpad_flush",start)
+        key_ms=(time.monotonic_ns()-began)/1e6
+        start=cursor()
+        began=time.monotonic_ns()
         key("Back")
         stage("close_end",start)
+        close_ms=(time.monotonic_ns()-began)/1e6
         core.release.set()
+        print(f"NATIVE_HELD_HTTP {mode} {args.size} key_to_flush_ms={key_ms:.3f} close_ms={close_ms:.3f}",flush=True)
+        assert key_ms<2000 and close_ms<2000, (key_ms,close_ms)
         with cv: sample=list(traces)
         by_id=collections.defaultdict(dict)
         for i,s,n in sample:

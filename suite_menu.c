@@ -495,6 +495,7 @@ class SuiteMenu final : public cSkinDisplayMenu {
 public:
     SuiteMenu()
     {
+        suiteosd::SlowScope slow("MENU","native_menu_open",50000);
         width = std::max(400, cOsd::OsdWidth());
         height = std::max(300, cOsd::OsdHeight());
         // Keep rows inside the menu panel on small video modes.
@@ -516,6 +517,7 @@ public:
 
     ~SuiteMenu() override
     {
+        suiteosd::SlowScope slow("MENU","native_menu_close",50000);
         delete osd;
         delete heading;
         delete bodyFont;
@@ -687,6 +689,7 @@ public:
 
     void SetEvent(const cEvent *event) override
     {
+        suiteosd::SlowScope slow("SERVICE","native_menu_event",50000);
         mode = Body::Event;
         preview = Preview{};
         fixedText = false;
@@ -745,6 +748,7 @@ public:
     }
     void Flush() override
     {
+        suiteosd::SlowScope slow("RENDER","native_menu",50000);
         if (!osd) return;
         const bool full=mode==Body::Recording;
         const auto &canonical=recordingReader.read(preview.recording,full?X(262):0,full?Y(402):0,
@@ -767,7 +771,7 @@ public:
         else if (mode == Body::Items) drawItems();
         else drawDetails();
         drawMessage();
-        osd->Flush();
+        {suiteosd::SlowScope slow("FLUSH","native_menu");osd->Flush();}
     }
 };
 } // namespace

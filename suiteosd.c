@@ -271,14 +271,17 @@ Programme fromEvent(const cChannel *ch, const cEvent *event)
 
 Snapshot readVdrSnapshot(bool prime=false,int liveOverride=0)
 {
+    suiteosd::SlowScope slow("SNAPSHOT","native_snapshot");
     Snapshot snapshot;
     // Copy strings while holding the authoritative VDR read locks.
     // No cChannel/cEvent/cRecording pointers escape this function.
     {
         // Same lock order as native timer creation: timers, channels, schedules.
+        suiteosd::SlowLockScope timing("snapshot_epg_acquire","snapshot_epg_held");
         LOCK_TIMERS_READ;
         LOCK_CHANNELS_READ;
         LOCK_SCHEDULES_READ;
+        timing.acquired();
         auto programme=[&](const cChannel *ch,const cEvent *event){
             auto p=fromEvent(ch,event);
             eTimerMatch match=tmNone;
@@ -307,7 +310,9 @@ Snapshot readVdrSnapshot(bool prime=false,int liveOverride=0)
         }
     }
     {
+        suiteosd::SlowLockScope timing("snapshot_recordings_acquire","snapshot_recordings_held");
         LOCK_RECORDINGS_READ;
+        timing.acquired();
         if (Recordings) {
             for (const cRecording *rec = Recordings->First(); rec; rec = Recordings->Next(rec)) {
                 Recording r;
@@ -471,6 +476,7 @@ public:
 
     ~cSuiteReplayInfo() override
     {
+        suiteosd::SlowScope slow("MENU","replay_info_close",50000);
         cancel->store(true);retireRecordingDetail(owner,std::move(readJob));
         delete view;
         delete titleFont;
@@ -479,6 +485,7 @@ public:
     }
     void Show() override
     {
+        suiteosd::SlowScope slow("MENU","replay_info_open");
         width = cOsd::OsdWidth();
         height = cOsd::OsdHeight();
         view = cOsdProvider::NewOsd(cOsd::OsdLeft(), cOsd::OsdTop());
@@ -506,6 +513,7 @@ public:
     }
     void Render()
     {
+        suiteosd::SlowScope slow("RENDER","replay_info",50000);
         if (!view) return;
         box(0,0,1599,899,kBackground);
         box(0,0,1599,77,kSurface);
@@ -519,12 +527,13 @@ public:
               "OK / Info / Zurück: Wiedergabe",bodyFont,kFocus,820);
         label(925,837,castNav.active ? "Hoch / Zurück: Details" :
               "Runter / Blau: Personen",bodyFont,kText,610);
-        view->Flush();
+        {suiteosd::SlowScope flush("FLUSH","replay_info");view->Flush();}
     }
     bool NeedsFastResponse() override {return cOsdObject::NeedsFastResponse()||suiteosd::fastDispatch(readJob.valid());}
     eOSState ProcessKey(eKeys key) override
     {
         const eKeys base = static_cast<eKeys>(key & ~k_Repeat);
+        suiteosd::SlowScope slow("KEY",base==kNone?"replay_idle":"replay_key");
         if(readJob.valid()&&readJob.wait_for(std::chrono::seconds(0))==std::future_status::ready){
             try{auto result=readJob.get();sourceStatus=result.image.status;
                 detail=std::move(result.image.metadata);heroPoster=std::move(result.image.poster);heroFanart=std::move(result.image.fanart);
@@ -797,15 +806,17 @@ class NativeHomeCache {
         auto *scraper=cPluginManager::GetPlugin("tvscraper");
         if(!work.logoOnly&&scraper){
             suiteosd::PerfStage locks("scraper_lock_scope_begin","scraper_lock_scope_end");
+            suiteosd::SlowLockScope timing("native_scraper_acquire","native_scraper_held");
             LOCK_CHANNELS_READ;
             LOCK_SCHEDULES_READ;
+            timing.acquired();
             const auto *ch=Channels?Channels->GetByNumber(work.programme.channelNumber):nullptr;
             const auto *schedule=ch&&Schedules?Schedules->GetSchedule(ch):nullptr;
             const auto *event=schedule?schedule->GetEventById(work.programme.eventId):nullptr;
             if(event&&work.programme.start&&event->StartTime()==work.programme.start){
                 cGetScraperVideo req(event,nullptr);
                 ++scraperCalls;
-                if(suiteosd::measureScraperService([&]{return scraper->Service("GetScraperVideo",&req);})&&req.m_scraperVideo){
+                if(suiteosd::measureScraperService([&]{return scraper->Service("GetScraperVideo",&req);},&timing)&&req.m_scraperVideo){
                     if(work.focus)preview.metadata=suiteosd::ReadScraperDetail(req.m_scraperVideo.get());
                     else path=req.m_scraperVideo->getImage(cImageLevels(eImageLevel::episodeMovie,eImageLevel::seasonMovie,eImageLevel::tvShowCollection),
                         cOrientations(eOrientation::portrait,eOrientation::landscape,eOrientation::banner),true).path;
@@ -1294,7 +1305,9 @@ private:
     }
     bool firstHomeDraw=true,initialPreviewPending=true;
     void flushHomeOsd(){
-        const auto began=PerfClock::now();suiteosd::homeTrace("flush_begin");osd->Flush();suiteosd::homeTrace("flush_end");
+        const auto began=PerfClock::now();suiteosd::homeTrace("flush_begin");
+        {suiteosd::SlowScope slow("FLUSH","suite_osd");osd->Flush();}
+        suiteosd::homeTrace("flush_end");
         const auto now=PerfClock::now();
         ++flushes;flushUs+=std::chrono::duration_cast<std::chrono::microseconds>(now-began).count();
         if(suiteosd::homeTimingMode()!=suiteosd::HomeTimingMode::Off)cachePixelPeak=std::max(cachePixelPeak,cachePixelBytes());
@@ -1647,15 +1660,17 @@ private:
             // TVScraper borrows cEvent. Keep VDR schedule/channel locks only
             // while calling its service and copying the returned image path.
             suiteosd::PerfStage locks("scraper_lock_scope_begin","scraper_lock_scope_end");
+            suiteosd::SlowLockScope timing("timeline_scraper_acquire","timeline_scraper_held");
             LOCK_CHANNELS_READ;
             LOCK_SCHEDULES_READ;
+            timing.acquired();
             const cChannel *channel = Channels ? Channels->GetByNumber(number) : nullptr;
             const cSchedule *schedule = channel && Schedules ?
                 Schedules->GetSchedule(channel) : nullptr;
             const cEvent *event = schedule ? schedule->GetEventById(selected->id) : nullptr;
             if (event && event->StartTime() == selected->start) {
                 cGetScraperVideo request(event, nullptr);
-                if (suiteosd::measureScraperService([&]{return scraper->Service("GetScraperVideo",&request);}) && request.m_scraperVideo) {
+                if (suiteosd::measureScraperService([&]{return scraper->Service("GetScraperVideo",&request);},&timing) && request.m_scraperVideo) {
                     cTvMedia picture = request.m_scraperVideo->getImage(
                         cImageLevels(eImageLevel::episodeMovie,
                                      eImageLevel::seasonMovie,
@@ -2575,6 +2590,7 @@ private:
         scaledRect = cRect(available.X() - left, available.Y() - top,
                            available.Width(), available.Height());
         const auto scaleStart=std::chrono::steady_clock::now();
+        suiteosd::SlowScope slow("SERVICE","video_scale");
         suiteosd::homeTrace("video_scale_begin");device->ScaleVideo(available);suiteosd::homeTrace("video_scale_end");
         isyslog("suiteosd: HOME_PERF_VIDEO scale_us=%lld",(long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-scaleStart).count());
     }
@@ -2582,7 +2598,7 @@ private:
     void restoreLivePreview()
     {
         if (!scaledDevice) return;
-        scaledDevice->ScaleVideo(cRect::Null);
+        {suiteosd::SlowScope slow("SERVICE","video_restore");scaledDevice->ScaleVideo(cRect::Null);}
         scaledDevice = nullptr;
         scaledRect = cRect::Null;
     }
@@ -2600,7 +2616,10 @@ private:
         recordingBrowser.tabsFocused = true;
         browserDetails = browserDeleteConfirm = false;
         browserNotice.clear();
-        refreshHomeSnapshot();
+        // Reuse the native snapshot already prepared by the plugin owner.
+        // Its next revision is consumed in ProcessKey; opening the browser
+        // must never synchronously scan the full VDR recording/EPG lists.
+        refreshHomeSnapshot(false,true);
         refreshBrowser();
         recordingsActive = true;
     }
@@ -2945,6 +2964,7 @@ private:
         return count?&data.now[HL::channelIndex(nav.card[0],offset,count)]:nullptr;
     }
     void refreshHomeSnapshot(bool initial=false,bool prepared=false){
+        suiteosd::SlowScope slow("SNAPSHOT","suite_snapshot_copy",50000);
         const auto *selected=heroProgramme(0);
         const int number=!initial&&selected?selected->channelNumber:0;
         if(initial||prepared){
@@ -5484,6 +5504,7 @@ private:
 
     void draw()
     {
+        suiteosd::SlowScope slow("RENDER","suite_osd",50000);
         if (!osd)
             return;
         destroyHomeAnimation(); // mode transitions never retain a temporary strip
@@ -5638,6 +5659,7 @@ public:
     }
     ~cSuiteHome() override
     {
+        suiteosd::SlowScope slow("MENU","suite_close",50000);
         suiteosd::PerfStage closing("close_begin","close_end");
         destroyHomeAnimation();
         isyslog("suiteosd: HOME_PERF warm=%d first_flush_us=%lld initial_epg_resolved_us=%lld initial_epg_cards=%d initial_epg_pixel_cards=%d full_draws=%llu flushes=%llu flush_us=%llu dpad_samples=%llu dpad_total_us=%llu dpad_max_us=%llu native_hits=%llu native_misses=%llu scraper_calls=%llu scraper_us=%llu native_completed=%llu native_pixel_bytes=%zu private_pixel_bytes=%zu",
@@ -5676,6 +5698,7 @@ public:
 
     void Show() override
     {
+        suiteosd::SlowScope slow("MENU","suite_open");
         suiteosd::PerfStage opening("show_begin","show_end");
         const auto started=PerfClock::now();
         suiteosd::homeTrace("snapshot_read_begin");refreshHomeSnapshot(true);suiteosd::homeTrace("snapshot_read_end");
@@ -5731,6 +5754,7 @@ public:
     {
         const eKeys base = static_cast<eKeys>(key & ~k_Repeat);
         const auto keyReceived=PerfClock::now();
+        suiteosd::SlowScope slow("KEY",base==kNone?"suite_idle":"suite_key");
         const bool dpad=base==kUp||base==kDown||base==kLeft||base==kRight;
         if(base!=kNone){
             suiteosd::homeTrace("key_enter");
@@ -6272,6 +6296,7 @@ public:
     }
     eOSState ProcessKey(eKeys Key) override
     {
+        suiteosd::SlowScope slow("KEY","setup_key",50000);
         if(verifyOnOpen){
             verifyOnOpen=false;
             if(pairingClient.origin()==coreUrl)runPairing(PairAction::Test);
@@ -6321,7 +6346,7 @@ public:
 class cPluginSuiteOsd final : public cPlugin {
     NativeHomeCache nativeHome;
 public:
-    void MainThreadHook() override {nativeHome.tick();}
+    void MainThreadHook() override {suiteosd::SlowScope slow("MENU","main_thread_hook");nativeHome.tick();}
     void Stop() override {skinReadOwner=nullptr;nativeHome.stop();}
     bool Start() override { skinReadOwner=&nativeHome;suiteosd::RegisterSuiteSkin(); return true; }
     const char *Version() override { return VERSION; }

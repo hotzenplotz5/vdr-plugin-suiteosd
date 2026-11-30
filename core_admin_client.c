@@ -626,6 +626,7 @@ CoreAdminClient::Reply CoreAdminClient::request(
     homeTrace(image?"image_http_begin":"api_begin");
     const CURLcode code = dispatchCancelled()?CURLE_ABORTED_BY_CALLBACK:curl_easy_perform(curl);
     homeTrace(image?"image_http_end":"api_end");
+    reportSlow("HTTP",image?"artwork":"api",began,1000000);
     ++homePerf.http;homePerf.httpBytes+=receive.body.size();
     homePerf.httpUs+=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-began).count();
     long connections=0;curl_easy_getinfo(curl,CURLINFO_NUM_CONNECTS,&connections);
