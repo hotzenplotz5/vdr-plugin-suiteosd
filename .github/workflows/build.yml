@@ -153,6 +153,15 @@ jobs:
             dpkg-deb -c "$1"
             dpkg-deb -c "$1" | grep -F "usr/lib/vdr/plugins/libvdr-suiteosd.so.$api"
             echo "SUITEOSD_PACKAGE=PASS api=$api"
+            # Install only inside this disposable container; prevent service starts.
+            printf "#!/bin/sh\\nexit 101\\n" > /usr/sbin/policy-rc.d
+            chmod 755 /usr/sbin/policy-rc.d
+            apt-get install -y vdr=2.8.3-0yavdr0~resolute "$1"
+            dpkg-query -W vdr vdr-dev vdr-plugin-suiteosd
+            version=$(vdr -L /usr/lib/vdr/plugins -P suiteosd --version)
+            printf "%s\\n" "$version"
+            printf "%s\\n" "$version" | grep -E "^suiteosd \\(0\\.9\\.28-dev\\)"
+            echo "SUITEOSD_PACKAGE_LOAD=PASS api=$api"
           '
 
       # Diagnostic only: reuse the just-built plugin, no mandatory new check.
