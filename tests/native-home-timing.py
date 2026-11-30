@@ -236,7 +236,9 @@ def measure(mode):
         if args.recordings and mode=="fast" and args.size=="1280x720":
             # Exercise native recording browser -> canonical genre -> exact
             # recording identity -> detail + both decoded images, via VDR keys.
-            key("Recordings")
+            # VDR intercepts kRecordings in its own main loop. Enter the
+            # Suite browser via the real Home sidebar, not the classic menu.
+            for k in ("Up","Down","Down","Down","Ok"): key(k)
             start=cursor()
             key("Right")
             stage("genre_facets_published",start)
@@ -300,7 +302,13 @@ def measure(mode):
                   f"worker_start_p50_ms={statistics.median(r[0] for r in rows):.3f} "
                   f"worker_p50_ms={statistics.median(r[1] for r in rows):.3f} "
                   f"dispatch_p50_ms={statistics.median(r[2] for r in rows):.3f} "
+                  f"dispatch_p95_ms={sorted(r[2] for r in rows)[(95*len(rows)+99)//100-1]:.3f} "
                   f"dispatch_max_ms={max(r[2] for r in rows):.3f}",flush=True)
+    except Exception:
+        # Preserve evidence in CI even if a non-gating scenario fails.
+        with core.lock:
+            print(f"NATIVE_DIAGNOSTIC_FAILED {mode} {args.size} requests={dict(core.requests)}",flush=True)
+        raise
     finally:
         core.release.set()
         if process.poll() is None:
