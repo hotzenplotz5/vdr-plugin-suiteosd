@@ -175,14 +175,28 @@ inline void CinematicArtwork(CinemaPatch &patch,const Artwork &art,int x,int y,
         dst=CinemaMix(dst,src,std::clamp(.5-d-inset,0.0,1.0)*(src>>24)/255.0);
     }
 }
-inline void CinematicLogo(Artwork &poster,const Artwork &logo,int pad) {
-    if(!poster.valid()||!logo.valid()||logo.width+pad*2>poster.width||logo.height+pad*2>poster.height)return;
-    const int left=poster.width-logo.width-pad;
-    for(int y=0;y<logo.height;++y)for(int x=0;x<logo.width;++x) {
+// Match the guide artwork badge: lower left above the card's text area,
+// or centered on a neutral poster when there is no programme artwork.
+inline void CinematicLogo(Artwork &poster,const Artwork &logo,int pad,bool centered=false) {
+    if(!poster.valid()||!logo.valid())return;
+    pad=std::max(2,pad);
+    const int inset=std::max(2,pad/2);
+    const int bw=logo.width+2*inset,bh=logo.height+2*inset;
+    if(bw+2*pad>poster.width||bh+2*pad>poster.height)return;
+    const int left=centered?(poster.width-bw)/2:pad;
+    const int top=centered?(poster.height-bh)/2:
+        std::max(pad,poster.height*2/3-bh-pad);
+    const double radius=std::max(3,inset+1);
+    for(int y=0;y<bh;++y)for(int x=0;x<bw;++x){
+        auto &dst=poster.argb[size_t(top+y)*poster.width+left+x];
+        const double d=CinemaRoundDistance(x+.5,y+.5,bw,bh,radius);
+        dst=CinemaMix(dst,0xFFB8C6D3u,std::clamp(.5-d,0.0,1.0));
+        dst=CinemaMix(dst,0xFFF4F6F8u,std::clamp(-.5-d,0.0,1.0));
+    }
+    for(int y=0;y<logo.height;++y)for(int x=0;x<logo.width;++x){
         const auto src=logo.argb[size_t(y)*logo.width+x];
-        auto &dst=poster.argb[size_t(y+pad)*poster.width+left+x];
-        const double a=(src>>24)/255.0;
-        dst=CinemaMix(CinemaMix(dst,0xFF031120u,a*.28),src,a);
+        auto &dst=poster.argb[size_t(top+inset+y)*poster.width+left+inset+x];
+        dst=CinemaMix(dst,src,(src>>24)/255.0);
     }
 }
 

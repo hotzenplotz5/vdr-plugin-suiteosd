@@ -216,6 +216,20 @@ int main()
     assert(poster.argb[2]==0xFF00FF00u); // center crop, not stretched wide source
     assert(poster.argb[5*4+2]==0xFF091B30u); // opaque text gradient
     assert(!suiteosd::CoverHomePoster({},4,6,1).valid());
+    // Distinct poster and logo pixels, light matte and lower-left placement.
+    suiteosd::Artwork epgPoster{134,202,std::vector<uint32_t>(134*202,0xFF205080u)};
+    suiteosd::Artwork logo{49,30,std::vector<uint32_t>(49*30,0)};
+    logo.argb[15*49+24]=0xFFED3010u;
+    suiteosd::CinematicLogo(epgPoster,logo,8);
+    assert(epgPoster.argb[107*134+36]==0xFFED3010u);
+    assert(epgPoster.argb[107*134+20]==0xFFF4F6F8u);
+    assert(epgPoster.argb[107*134+100]==0xFF205080u);
+    assert(epgPoster.argb[10*134+110]==0xFF205080u); // no duplicate top-right logo
+    suiteosd::Artwork logoOnly{134,202,std::vector<uint32_t>(134*202,0xFF061626u)};
+    suiteosd::Artwork largeLogo{88,50,std::vector<uint32_t>(88*50,0xFFED3010u)};
+    suiteosd::CinematicLogo(logoOnly,largeLogo,8,true);
+    assert(logoOnly.argb[101*134+67]==0xFFED3010u);
+    assert(logoOnly.argb[101*134+10]==0xFF061626u);
     auto smaller = suiteosd::LoadArtwork(pngPath, 1, 1);
     assert(smaller.valid() && smaller.width == 1 && smaller.height == 1);
 

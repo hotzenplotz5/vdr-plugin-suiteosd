@@ -810,10 +810,18 @@ class NativeHomeCache {
             }
             result.poster=suiteosd::CoverHomePoster(suiteosd::LoadArtwork(path,std::min(1024,w.w*2),std::min(1024,w.h*2)),w.w,w.h,0,0xFF061626u);
             result.missing=!result.poster.valid();
-            result.logo=suiteosd::LoadArtwork(suiteosd::FindChannelLogo(w.programme.channel,""),w.logoW,w.logoH);
-            if(!result.poster.valid()&&result.logo.valid())
+            const auto logoPath=suiteosd::FindChannelLogo(w.programme.channel,"");
+            result.logo=suiteosd::LoadArtwork(logoPath,w.logoW,w.logoH);
+            if(result.missing&&result.logo.valid()){
+                const int fallbackW=std::max(1,w.w*2/3),fallbackH=std::max(1,w.h/4);
+                auto largeLogo=suiteosd::LoadArtwork(logoPath,fallbackW,fallbackH);
+                if(!largeLogo.valid())largeLogo=result.logo;
+                suiteosd::ExpandArtwork(largeLogo,fallbackW,fallbackH);
                 result.poster={w.w,w.h,std::vector<uint32_t>(size_t(w.w)*w.h,0xFF061626u)};
-            suiteosd::CinematicLogo(result.poster,result.logo,w.pad);
+                suiteosd::CinematicLogo(result.poster,largeLogo,w.pad,true);
+            }else{
+                suiteosd::CinematicLogo(result.poster,result.logo,w.pad);
+            }
             return result;
         });
     }
