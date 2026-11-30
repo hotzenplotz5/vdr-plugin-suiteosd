@@ -144,7 +144,10 @@ bool LoadPng(const std::string &path, RawImage &result)
 Artwork LoadSvg(const std::string &path, int maxWidth, int maxHeight)
 {
     constexpr size_t kMaxSvgBytes = 2U * 1024U * 1024U;
-    std::unique_ptr<FILE, decltype(&fclose)> file(fopen(path.c_str(), "rb"), fclose);
+    struct FileCloser {
+        void operator()(FILE *p) const noexcept { std::fclose(p); }
+    };
+    std::unique_ptr<FILE, FileCloser> file(fopen(path.c_str(), "rb"));
     if (!file) return {};
     std::vector<unsigned char> bytes(kMaxSvgBytes + 1);
     const size_t size = fread(bytes.data(), 1, bytes.size(), file.get());
