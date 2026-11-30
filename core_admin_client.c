@@ -610,7 +610,11 @@ CoreAdminClient::Reply CoreAdminClient::request(
     curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 5000L);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+#if LIBCURL_VERSION_NUM >= 0x075500 // 7.85.0
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
+#else
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS, long(CURLPROTO_HTTP | CURLPROTO_HTTPS));
+#endif
     const auto began=std::chrono::steady_clock::now();
     if(dispatchCancel){
         curl_easy_setopt(curl,CURLOPT_NOPROGRESS,0L);
@@ -971,7 +975,11 @@ long CoreAdminClient::recordingEvents(const std::string &backend,const std::atom
     curl_easy_setopt(curl,CURLOPT_FAILONERROR,1L);
     curl_easy_setopt(curl,CURLOPT_FOLLOWLOCATION,0L);
     curl_easy_setopt(curl,CURLOPT_NOSIGNAL,1L);
+#if LIBCURL_VERSION_NUM >= 0x075500 // 7.85.0
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
+#else
     curl_easy_setopt(curl,CURLOPT_PROTOCOLS,long(CURLPROTO_HTTP|CURLPROTO_HTTPS));
+#endif
     (void)curl_easy_perform(curl);
     long http=0;curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&http);
     curl_slist_free_all(headers);curl_easy_cleanup(curl);
