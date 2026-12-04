@@ -123,8 +123,7 @@ jobs:
 
       # Package validation uses the real yaVDR development package, not
       # the runner's older distribution headers. No install on a real VDR.
-      - name: Debian package on matching yaVDR Resolute 2.8.3 (non-gating diagnostic)
-        if: matrix.vdr == '2.8.3'
+      - name: Debian package and load against matching yaVDR Resolute ABI (non-gating diagnostic)
         continue-on-error: true
         timeout-minutes: 15
         run: |
@@ -132,14 +131,19 @@ jobs:
           package_src=$(mktemp -d "$RUNNER_TEMP/suiteosd-package.XXXXXX")
           trap 'rm -rf "$package_src"' EXIT
           git archive HEAD | tar -x -C "$package_src"
-          docker run --rm -v "$package_src:/src:ro" ubuntu:26.04 bash -euxc '
+          docker run --rm -e TARGET_VDR="${{ matrix.vdr }}" -v "$package_src:/src:ro" ubuntu:26.04 bash -euxc '
             export DEBIAN_FRONTEND=noninteractive
             apt-get update
             apt-get install -y ca-certificates software-properties-common
-            add-apt-repository -y ppa:seahawk1986-hotmail/vdr-2.8.3
+            add-apt-repository -y "ppa:seahawk1986-hotmail/vdr-$TARGET_VDR"
             apt-get update
             apt-cache policy vdr-dev
-            apt-get install -y vdr-dev=2.8.3-0yavdr0~resolute debhelper g++ make pkg-config libpng-dev libjpeg-dev libwebp-dev librsvg2-dev libcurl4-openssl-dev libssl-dev libjson-c-dev
+            case "$TARGET_VDR" in
+              2.8.3) pkg_vdr="2.8.3-0yavdr0~resolute" ;;
+              2.8.4) pkg_vdr="2.8.4-0yavdr1~resolute" ;;
+              *) exit 2 ;;
+            esac
+            apt-get install -y "vdr-dev=$pkg_vdr" debhelper g++ make pkg-config libpng-dev libjpeg-dev libwebp-dev librsvg2-dev libcurl4-openssl-dev libssl-dev libjson-c-dev
             dpkg-query -W vdr-dev
             useradd -m builder
             cp -a /src /home/builder/suiteosd
@@ -150,13 +154,14 @@ jobs:
             set -- /home/builder/vdr-plugin-suiteosd_*_*.deb
             test "$#" -eq 1
             dpkg-deb -f "$1" Package Version Architecture Depends
+            dpkg-deb -f "$1" Depends | grep -Fw "vdr-abi-$TARGET_VDR-0yavdr"
             dpkg-deb -c "$1"
             dpkg-deb -c "$1" | grep -F "usr/lib/vdr/plugins/libvdr-suiteosd.so.$api"
             echo "SUITEOSD_PACKAGE=PASS api=$api"
             # Install only inside this disposable container; prevent service starts.
             printf "#!/bin/sh\\nexit 101\\n" > /usr/sbin/policy-rc.d
             chmod 755 /usr/sbin/policy-rc.d
-            apt-get install -y vdr=2.8.3-0yavdr0~resolute "$1"
+            apt-get install -y "vdr=$pkg_vdr" "$1"
             dpkg-query -W vdr vdr-dev vdr-plugin-suiteosd
             version=$(vdr -L /usr/lib/vdr/plugins -P suiteosd --version)
             printf "%s\\n" "$version"
