@@ -9,13 +9,15 @@ Die native TV-Bedien- und Darstellungsoberfläche des **lokalen VDR** für VDR-S
 - **Kein Fork von vaapivideo:** Das Ausgabeplugin (z. B. vaapivideo oder softhddevice) bleibt Eigentümer von Video, Audio und OSD-Rendering.
 - **Suite-OSD ist ein VDR-Plugin:** Die VDR-Skin-API und eigene native Menüs sind die Darstellungs- und Bedienebene. Es ist **kein** eingebetteter HTML-Browser.
 - **Lokaler VDR als verbindliche Produktgrenze:** Kanäle, EPG, Timer, Aufnahmewiedergabe, Aufnahmebearbeitung und Schnitt bleiben nativ; `epgsearch` verwaltet Suchtimer. Keine API-Migration dieser Funktionen, kein Remote-Live-TV, keine entfernte Aufnahmewiedergabe oder Remote-Timerverwaltung, kein eigener Player.
-- **Suite-eigene Funktionen:** Zentrale Suche, Metadaten, Artwork, Empfehlungen, Historie und Media Tools verwenden vorhandene Public API v1 und SSE. Der konfigurierbare Core-Daemon darf lokal oder entfernt laufen; Geräte-Pairing und Rechtevergabe im Web bleiben erhalten.
+- **Suite-eigene Funktionen:** Zentrale Suche, Metadaten, Artwork, Empfehlungen und Historie verwenden vorhandene Public API v1 und SSE. Der konfigurierbare Core-Daemon darf lokal oder entfernt laufen; Geräte-Pairing und Rechtevergabe im Web bleiben erhalten.
 - **Parität statt technischer Kopie:** Funktionale und optische Parität zum Webfrontend innerhalb dieses lokalen Umfangs. Musik über mp3 und Bilder über image_next ausschließlich in der Sidebar. Die [aktuelle Roadmap](docs/roadmap.md) und [Paritätsmatrix](docs/webfrontend-parity.md) sind maßgeblich; ältere Versionsabschnitte dokumentieren historische Nachweise.
-- **Addons statt Sonderfälle:** EPG, Timer, Aufnahmen, Suchtimer, Teletext, HbbTV, Image, Media Tools und weitere installierte Suite-Funktionen sollen dieselbe navigierbare TV-Oberfläche erhalten.
+- **Addons statt Sonderfälle:** EPG, Timer, Aufnahmen, Suchtimer, Teletext, HbbTV, Image und weitere freigegebene Suite-Funktionen sollen dieselbe navigierbare TV-Oberfläche erhalten.
 - **Bestehende Komponenten wiederverwenden:** Teletext über vorhandene VDR-Plugins, HbbTV über vdr-plugin-web/cefbrowser/remotetranscode, Medienwiedergabe über nachgewiesene VDR-/Ausgabeplugin-Schnittstellen.
 - **Keine zusätzlichen Aktivierungs- oder Berechtigungsgates:** Vorhandene Suite-Autorisierung beibehalten; eine Addon-Beschreibung erzeugt keine eigenen Rechte.
 
 ## Aktueller Produktstand (07.12.2026)
+
+Media Tools sind bis zu einer späteren ausdrücklichen Freigabe zurückgestellt. Keine Media-Tools-Bedienung in SuiteOSD; Verwaltung weiterhin im Webfrontend.
 
 Produktcode: [4d7de19](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/commit/4d7de19ceb725346fba19f8d795604629362a200), [CI #311](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/47882896240): 14/14 Jobs erfolgreich, einschließlich VDR 2.8.3 und 2.8.4. Public-v1-Home-Reihen, zentrale Suche, Aufnahmedetails, Serien-/Staffelgruppen, manuelle Seriencover und Geräte-Pairing sind im Quellcode vorhanden. Lokale Timeranlage sowie Timer- und Suchtimer-Menüaufruf bleiben nativ. Vollständige Funktions-, Paket- und TV-Abnahme des aktuellen Kandidaten ist damit nicht nachgewiesen. Die Core-Gesamt-CI ist separat noch nicht vollständig erfolgreich.
 

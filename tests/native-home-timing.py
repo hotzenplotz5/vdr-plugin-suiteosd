@@ -526,7 +526,7 @@ def measure(mode):
             assert svdrp("LSTT ID")==550
             open_home()
             key("Up")
-            for _ in range(12): key("Down")
+            for _ in range(11): key("Down")
             key("Ok");key("Ok");key("Red")
             start=cursor()
             key("Green");stage("fixture_timer_search_result",start)

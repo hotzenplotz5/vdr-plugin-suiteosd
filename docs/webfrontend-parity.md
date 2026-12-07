@@ -23,7 +23,7 @@ Quellcode-Stand, keine pauschale Hardwareabnahme. Web-Owner-Dateien der ursprün
 | Serien / Filmreihen | Public-v1-Serien-/Staffelgruppen mit manueller Hierarchie und neuem Seriencover-Vertrag | Reale Cover-Abdeckung, Filmreihen, manuelle Metadaten-/Genre-/Serien-/Cover-Editoren |
 | Aufnahmebearbeitung | Lokaler VDR, Löschdialog, native Replay-Keys | Umbenennen/Verschieben, Ordnerwahl, Schnittmarken/Schnitt, Mehrfachaktionen, Readback; keine Public-v1-Migration |
 | Wiedergabe / Historie | Lokaler VDR-Replay, Public-v1-Continue/Recent lesend, explizite lokale Resume-Übernahme | Tatsächlich beobachteten lokalen Fortschritt an den bestehenden Core-Historienowner zurückmelden, native Replay-Bedienung und Rückkehr prüfen |
-| Media Tools | Core-Settings teilweise vorhanden; Job-Oberfläche offen | Import, Prüfung, Konvertierung, Batch, Fortschritt, Ergebnis und SSE |
+| Media Tools | Zurückgestellt; keine OSD-Bedienung | Kein Bestandteil der aktuellen Paritätsabnahme; Core/Web unverändert |
 | Bilder / Musik | image_next-Galerie und mp3-Handoff über Sidebar | Reale Galerie-/Diashow-/Menüabnahme; ausdrücklich keine Musik-/Bilder-Home-Rails |
 | HbbTV / Teletext | Vorhandene native Plugin-Handoffs | Farbtasten, Fokus, Video, Rückkehr und Stabilität am Gerät |
 | Einstellungen / Pairing | Native VDR-/Plugin-Einstellungen, Geräte-Pairing, Core-Verwaltung teilweise | Benötigte Suite-Settings, gültige Credentials nach Neustart/Reconnect, keine Human-Loginmaske; Rechtevergabe bleibt im Web |

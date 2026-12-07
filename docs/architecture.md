@@ -16,7 +16,7 @@ Funktionale und optische Parität zum Webfrontend ist das Ziel, nicht die techni
 | --- | --- | --- |
 | VDR | Kanal-/Timer-/Aufnahmesteuerung, Plugin-Lebenszyklus, Fernbedienungsereignisse, OSD-API | Suite-spezifisches Addon-Geschäftsmodell |
 | `vdr-plugin-suiteosd` | TV-Navigation, Skin, Menüs, OSD-State, Aufruf bestehender Funktionen/Plugins | Speicherung und Entscheidung über Produktivrechte |
-| VDR-Suite Core / Agent | Gemeinsame Suche, Metadaten, Artwork, Mitwirkende, Serienzuordnung, Empfehlungen, Historie und Media Tools über bestehende Public API v1/SSE | Lokale VDR-Kanäle, EPG, Timer, Aufnahmeaktionen und epgsearch-Suchtimer |
+| VDR-Suite Core / Agent | Gemeinsame Suche, Metadaten, Artwork, Mitwirkende, Serienzuordnung, Empfehlungen und Historie über bestehende Public API v1/SSE | Lokale VDR-Kanäle, EPG, Timer, Aufnahmeaktionen und epgsearch-Suchtimer |
 | Lokale VDR-Plugins | epgsearch: Suchtimer; mp3: Musik; image_next: Galerie, Bilder und Diashow; osdteletext: Teletext | Parallele Suite-Geschäftslogik |
 | VDR-SuiteBridge / vorhandene Plugins | Bestehende VDR-Integration und bereits implementierte Transport-/Session-Verträge | Neues paralleles Suite-Backend |
 | `vaapivideo` oder anderes Ausgabeplugin | Video, Audio, OSD-Ausgabe auf HDMI | Suite-Menü- oder Addon-Logik |
@@ -77,9 +77,9 @@ Eine direkte Übergabe von GPU-Texturen oder DMA-BUF an `vaapivideo` ist **weder
 - **Teletext:** Bestehendes Teletext-Plugin verwenden, keine zweite Teletext-Engine bauen. Exakte Plugin-ID, Menü-/Service-Aufruf und Zurück-Verhalten gegen installierte Version nachweisen.
 - **HbbTV:** Bestehende Kette `vdr-plugin-web` / `cefbrowser` / `remotetranscode` beibehalten. Ein Start aus Suite-OSD benötigt einen belegten Plugin-/Suite-Aufruf und klare Übergabe von Fokus, Farbtasten/Zurück, Browserbild und Medienausgabe. Kein Versprechen paralleler OSD-Renderer oder direkter Einbettung eines CEF-Fensters. Nach Ende Fokus/Live-TV zurückgeben. Falls das Ausgabeplugin für OSD-/Videohandoff spezielle Grenzen setzt, müssen diese gesondert am realen VDR getestet werden.
 - **Bilder und Musik:** Die vorhandene Galerie mit Raster/Karussell verwendet die nativen image_next-Services und dessen Player; Musik startet das native mp3-Menü. Beide ausschließlich über die Sidebar, keine Home-Rails. Reale Plugin-/TV-Abnahme bleibt separat.
-- **Media Tools:** Verwaltung, Konvertierung, Import-Status und Fortschritt über den bestehenden Core/Agent; Hintergrundverarbeitung bleibt serverseitig. Für lokale Wiedergabe eines Films wird erst nach Geräte- und Stream-/Datei-Test die geeignete bestehende Player-Schnittstelle gewählt. Media Tools und Media-Player sind unterschiedliche Verantwortungen.
+- **Media Tools:** Zurückgestellt bis zur ausdrücklichen erneuten Freigabe; keine Sidebar-, Job- oder Einstellungsoberfläche im SuiteOSD. Core/Webfrontend und gespeicherte Einstellungen bleiben unverändert.
 - **Suchtimer:** Gehören zum lokalen VDR-Plugin `epgsearch` (nicht zum VDR-Kern). Das Suite-OSD startet dessen vorhandene native Oberfläche: bevorzugt `epgsearchonly` (direktes Suchmenü, sofern installiert), andernfalls den direkten nativen `Epgsearch-searchmenu-v1.0`-Dienst des lokalen epgsearch, mit dessen normalem Hauptmenü als Fallback. Gelb bei fokussiertem Timer-/Suchtimer-Sidebar-Eintrag öffnet `Epgsearch-conflictmenu-v1.0`. VDRs Hauptschleife schließt Home vor Erstellung des Plugin-Menüs; epgsearch bleibt Owner von Vorschau und Konfliktberechnung. Änderungen erfolgen im Plugin; keine HTTP-/Public-API-v1-Schicht oder zweite Suchtimer-Verwaltung.
-- **Suite-eigene Funktionen:** Bestehende Public API v1 und SSE für zentrale Suche, kanonische Metadaten/Artwork, Empfehlungen, Historie und Media Tools verwenden; native VDR-Aktionen bleiben unabhängig vom Core verfügbar. Keine HTTP-Migration der lokalen Timer-, Suchtimer- oder Aufnahmebearbeitung.
+- **Suite-eigene Funktionen:** Bestehende Public API v1 und SSE für zentrale Suche, kanonische Metadaten/Artwork, Empfehlungen und Historie verwenden; native VDR-Aktionen bleiben unabhängig vom Core verfügbar. Keine HTTP-Migration der lokalen Timer-, Suchtimer- oder Aufnahmebearbeitung.
 
 ## Sitzungen, Rechte und Ereignisse
 
@@ -101,7 +101,7 @@ Für jede Funktion die folgende Matrix gegen den **tatsächlich funktionierenden
 | Teletext | vorhandenes Plugin inkl. Farb-/Zurück-Tasten | Handoff implementiert; reale Abnahme offen |
 | HbbTV | Start, Browser-Bild, Videos, Eingaben, Ende/TV-Rückkehr | Handoff implementiert; reale Abnahme offen |
 | Bilder / Musik | image_next-Galerie, Diashow und mp3-Menü ausschließlich über Sidebar | Implementiert; reale Abnahme offen |
-| Media Tools | Status/Aktionen, Langläufer-Rückmeldung | Teilweise Einstellungen; vollständige Job-Oberfläche offen |
+| Media Tools | Derzeit nicht Teil des lokalen Produktumfangs | Zurückgestellt; keine OSD-Abnahmepflicht |
 | Videoplayer | Lokaler VDR-Replay, Pause/Seek, Audio/Untertitel, TV-Rückkehr | Nativer Player vorhanden; Geräteabnahme offen |
 
 **Vergleich zu Konkurrenz:** Kodi und Plex dienen später als UX-Referenz für 10-Foot-Navigation, Suche und Medienbibliothek. Aktuelle Feature-Parität ist **nicht geprüft**. Kein fremdes Produkt rechtfertigt eine ungefragte Funktionsausweitung.

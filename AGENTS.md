@@ -130,11 +130,15 @@ Integration aller Public-v1-Routen.
   Remote-Live-TV oder Remote-Aufnahmewiedergabe als SuiteOSD-Entwicklungsziel.
 - Suite-eigene Funktionen (z. B. zentrale Suche, Metadaten, Cover/Fanart,
   Mitwirkende, Serienzuordnung, Empfehlungen, Historie einschließlich
-  Rückmeldung des tatsächlich beobachteten lokalen Wiedergabefortschritts,
-  Media Tools) über die vorhandene Public API v1 und SSE bzw. die belegten
+  Rückmeldung des tatsächlich beobachteten lokalen Wiedergabefortschritts) über die vorhandene Public API v1 und SSE bzw. die belegten
   zuständigen nativen Plugin-Services anbinden. Nur tatsächlich für diese
   Funktionen benötigte API-Verträge integrieren; keine pauschale API-Migration,
   keine zweite Geschäftslogik und keine neue API allein zur technischen Parität.
+- Media Tools sind auf ausdrückliche Maintainer-Entscheidung vom 07.12.2026
+  bis zu einer späteren Freigabe aus dem aktiven SuiteOSD-Umfang ausgenommen.
+  Kein Sidebar-Einstieg, keine Media-Tools-Jobs, Addon-Aktivierung oder
+  Encoding-Einstellungen im OSD. Bestehende Core-Funktionen und gespeicherte
+  Einstellungen bleiben unverändert; Verwaltung im Webfrontend. OSD.15 pausiert.
 - Ein konfigurierbarer lokaler oder entfernter Suite-Core-Daemon ist weiterhin
   zulässig als Dienst für Suite-eigene Funktionen. Er macht das Plugin nicht
   zum Remote-VDR-Client. Geräte-Pairing, Autorisierung, Serverprofile und

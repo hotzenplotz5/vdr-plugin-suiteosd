@@ -431,7 +431,7 @@ suiteosd::Timeline ReadNativeTimeline()
 
 const std::array<const char *, suiteosd::Navigation::kSidebarItems> kSidebar = {{
     "Home", "Live-TV", "EPG", "Aufnahmen", "Timer",
-    "Suchtimer", "HbbTV", "Teletext", "Bilder", "Media Tools",
+    "Suchtimer", "HbbTV", "Teletext", "Bilder",
     "Einstellungen", "Musik", "Suche", "VDR-Menü"
 }};
 
@@ -1223,11 +1223,6 @@ private:
     std::vector<suiteosd::CoreItem> coreBackends;
     std::vector<suiteosd::CoreItem> coreAccounts;
     std::vector<suiteosd::CoreItem> coreDevices;
-    suiteosd::CoreAddon coreAddon;
-    suiteosd::CoreEncoding coreEncoding;
-    suiteosd::CoreEncoding coreEncodingEdit;
-    bool coreAddonLoaded = false;
-    bool coreEncodingLoaded = false;
     std::string coreNotice;
     bool timelineActive = false;
     bool timelineDetails = false;
@@ -3420,7 +3415,7 @@ private:
     {
         static const char *const titles[] = {
             "OSD · EPG · DVB · Aufnahmen · Wiedergabe",
-            "Backend · Addons · Media Tools",
+            "Backend · Geräteverbindung",
             "Einstellungen installierter VDR-Plugins",
             "Suite-OSD · Vorschau · Sprache",
             "Konten · Rechte · TV-Kopplung",
@@ -3475,23 +3470,7 @@ private:
         } else if (page == suiteosd::CorePage::Devices) {
             result = coreAdmin.devices(coreDevices);
         } else if (page == suiteosd::CorePage::BackendSettings) {
-            const auto *item = coreSelectedItem();
-            if (!item) return;
-            const std::string id = item->id;
-            const auto addon = coreAdmin.addon(id, coreAddon);
-            coreAddonLoaded = addon.ok;
-            const auto encoding = coreAdmin.encoding(id, coreEncoding);
-            coreEncodingLoaded = encoding.ok;
-            if (coreEncodingLoaded)
-                coreEncodingEdit = coreEncoding;
-            if (!addon.ok && !encoding.ok)
-                result = addon;
-            else if (!addon.ok)
-                result = addon;
-            else if (!encoding.ok)
-                result = encoding;
-            else
-                result = {true, 200, ""};
+            result = coreAdmin.backends(coreBackends);
         } else return;
         coreReport(result, result.ok ? "Core-Daten aktualisiert" : "");
         if (result.http == 401 || result.http == 403) {
@@ -3526,7 +3505,7 @@ private:
     {
         switch (page) {
         case suiteosd::CorePage::Backends: return "Backend auswählen";
-        case suiteosd::CorePage::BackendSettings: return "Backend und Addons";
+        case suiteosd::CorePage::BackendSettings: return "Backend-Informationen";
         case suiteosd::CorePage::Accounts: return "Benutzerkonten";
         case suiteosd::CorePage::AccountDetails: return "Konto bearbeiten";
         case suiteosd::CorePage::Devices: return "Gekoppelte TV-Geräte";
@@ -3600,31 +3579,10 @@ private:
                 print(190, 214, "ID: " + item->id, fontSmall, kMuted, 1200);
             }
             if (coreNav.page == suiteosd::CorePage::BackendSettings) {
-                const std::string addonValue = coreAddonLoaded ?
-                    (coreAddon.enabled ? "Aktiviert" : "Deaktiviert") :
-                    "Aktivierung derzeit nicht lesbar";
-                const std::string encodingValue = coreEncodingLoaded ?
-                    "Import H.264 CRF: " + std::to_string(coreEncodingEdit.importCrf) :
-                    "Import CRF nicht lesbar";
-                const std::string shrinkValue = coreEncodingLoaded ?
-                    "Shrink H.265 CRF: " + std::to_string(coreEncodingEdit.shrinkCrf) :
-                    "Shrink CRF nicht lesbar";
-                const std::array<std::string, 5> actions = {{
-                    "Media Tools: " + addonValue + " (OK: Umschalten)",
-                    encodingValue + " (Links/Rechts)",
-                    shrinkValue + " (Links/Rechts)",
-                    "Encoding für neue Aufträge speichern",
-                    "Status vom Core neu laden"
-                }};
-                print(189, 267, "Originalwerte und Revision vom Core / Agent",
-                      fontBody, kFocus);
-                for (int i = 0; i < int(actions.size()); ++i) {
-                    const int y = 331 + i * 88;
-                    panel(184, y, 1315, 75, coreNav.action == i, kCardAlt);
-                    print(207, y + 20, actions[i], fontBody, kText, 1210);
-                }
-                print(197, 781, "OK: Aktion  ·  Pfeile: CRF ändern  ·  Zurück: Backends",
-                      fontSmall, kMuted);
+                print(189, 267, "Backend-Status", fontBody, kFocus);
+                print(189, 327, item && item->active ? "Aktiv" : "Inaktiv", fontBody, kText);
+                print(189, 385, "Verwaltung und Medienaufträge im Webfrontend", fontBody, kMuted, 1250);
+                print(189, 735, "OK/Gelb: Status aktualisieren · Zurück: Backends", fontSmall, kFocus, 1250);
             } else if (coreNav.page == suiteosd::CorePage::AccountDetails) {
                 print(191, 294, std::string("Kontostatus: ") +
                       (item && item->active ? "Aktiv" : "Inaktiv"), fontBody, kFocus);
@@ -3654,10 +3612,7 @@ private:
         if (coreNav.confirmation != suiteosd::CoreConfirmation::None) {
             panel(333, 289, 928, 303, true, kSurface);
             std::string question;
-            if (coreNav.confirmation == suiteosd::CoreConfirmation::ToggleAddon)
-                question = coreAddon.enabled ? "Media Tools deaktivieren?" :
-                                              "Media Tools aktivieren?";
-            else if (coreNav.confirmation == suiteosd::CoreConfirmation::ToggleAccount)
+            if (coreNav.confirmation == suiteosd::CoreConfirmation::ToggleAccount)
                 question = item && item->active ? "Konto deaktivieren?" :
                                                    "Konto aktivieren?";
             else
@@ -3677,19 +3632,7 @@ private:
         const suiteosd::CoreItem *current = coreSelectedItem();
         suiteosd::CoreStatus result;
 
-        if (confirm == suiteosd::CoreConfirmation::ToggleAddon) {
-            if (!coreAddonLoaded) {
-                coreNotice = "Addon-Revision nicht verfügbar";
-                return;
-            }
-            suiteosd::CoreAddon updated;
-            result = coreAdmin.setAddon(coreAddon, !coreAddon.enabled, updated);
-            if (result.ok) {
-                coreAddon = updated;
-                coreNotice = updated.enabled ? "Media Tools aktiviert" :
-                                            "Media Tools deaktiviert";
-            } else coreReport(result);
-        } else if (confirm == suiteosd::CoreConfirmation::ToggleAccount) {
+        if (confirm == suiteosd::CoreConfirmation::ToggleAccount) {
             if (!current) return;
             const suiteosd::CoreItem target = *current;
             result = coreAdmin.changeAccount(target, "", true, !target.active);
@@ -3828,30 +3771,8 @@ private:
                 }
             } else return osContinue;
         } else if (coreNav.page == CorePage::BackendSettings) {
-            if (base == kUp)
-                coreNav.action = std::max(0, coreNav.action - 1);
-            else if (base == kDown)
-                coreNav.action = std::min(4, coreNav.action + 1);
-            else if (base == kLeft || base == kRight) {
-                if (coreEncodingLoaded && (coreNav.action == 1 || coreNav.action == 2)) {
-                    int &crf = coreNav.action == 1 ?
-                        coreEncodingEdit.importCrf : coreEncodingEdit.shrinkCrf;
-                    crf = std::clamp(crf + (base == kRight ? 1 : -1), 0, 51);
-                }
-            } else if (base == kOk) {
-                if (coreNav.action == 0 && coreAddonLoaded) {
-                    coreNav.confirmation = CoreConfirmation::ToggleAddon;
-                } else if (coreNav.action == 3 && coreEncodingLoaded) {
-                    suiteosd::CoreEncoding updated;
-                    const auto result =
-                        coreAdmin.setEncoding(coreEncoding, coreEncodingEdit, updated);
-                    if (result.ok) {
-                        coreEncoding = coreEncodingEdit = updated;
-                        coreNotice = "Encoding für neue Aufträge gespeichert";
-                    } else coreReport(result);
-                } else if (coreNav.action == 4)
-                    refreshCoreAdmin();
-            } else return osContinue;
+            if (base == kOk || base == kYellow) refreshCoreAdmin();
+            else return osContinue;
         } else if (coreNav.page == CorePage::AccountDetails) {
             if (base == kRed) {
                 if (coreSelectedItem())
@@ -3918,7 +3839,7 @@ private:
                       fontBody, kMuted, 1190);
                 break;
             case suiteosd::SettingsNavigation::Suite:
-                print(194, 327, "Backend, Addons und Media Tools direkt im Core verwalten.",
+                print(194, 327, "Backend-Informationen des verbundenen Core anzeigen.",
                       fontBody, kText, 1160);
                 print(194, 368, "Gerät in VDR-Setup / Plugins / suiteosd koppeln.",
                       fontBody, kMuted, 1200);
@@ -3983,7 +3904,7 @@ private:
                     if (category == suiteosd::SettingsNavigation::Vdr)
                         title = "VDR-Einstellungen öffnen";
                     else if (category == suiteosd::SettingsNavigation::Suite)
-                        title = "Backend und Media Tools im Core verwalten";
+                        title = "Backend-Informationen anzeigen";
                     else if (category == suiteosd::SettingsNavigation::Accounts)
                         title = "Konten- und Geräteinformationen";
                     else if (category == suiteosd::SettingsNavigation::Plugins)
@@ -4088,7 +4009,7 @@ private:
         else if (key == kLeft) {
             if (!settingsNav.detail &&
                 settingsNav.selected % suiteosd::SettingsNavigation::kColumns == 0) {
-                nav.sideIndex = 10;
+                nav.sideIndex = suiteosd::Navigation::kSettingsItem;
                 nav.sideFocused = true;
             } else
                 settingsNav.Move(-1, 0);
@@ -5671,7 +5592,7 @@ private:
             if (selected)
                 panel(31, y, right - 51, 48, true, kHighlight);
             else if (!nav.sideFocused && i ==
-                     (searchActive ? suiteosd::Navigation::kSearchItem : photosActive ? suiteosd::Navigation::kPicturesItem : settingsActive ? 10 : timelineActive ? 2 : recordingsActive ? 3 : 0))
+                     (searchActive ? suiteosd::Navigation::kSearchItem : photosActive ? suiteosd::Navigation::kPicturesItem : settingsActive ? suiteosd::Navigation::kSettingsItem : timelineActive ? 2 : recordingsActive ? 3 : 0))
                 panel(31, y, 52, 48, false, kHighlight);
             suiteosd::DrawSidebarIcon(i,[&](int px,int py){
                 fill(42+px,y+12+py,43+px,y+13+py,kText);
@@ -5944,7 +5865,7 @@ private:
             case 4: nativeKey = kTimers; break;     // Timers
             case suiteosd::Navigation::kSearchItem: openSearch(); return osContinue;
             case suiteosd::Navigation::kClassicMenuItem: nativeKey = kMenu; break; // classic VDR menu remains accessible
-            case 10: openSettings(); return osContinue; // Unified VDR+Suite settings
+            case suiteosd::Navigation::kSettingsItem: openSettings(); return osContinue; // Unified VDR+Suite settings
             default: break;
             }
             if (nativeKey != kNone) {

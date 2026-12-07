@@ -55,6 +55,10 @@ Die Direktmenü-Befehle werden **in der VDR-Hauptschleife** verarbeitet; bloß `
 
 Die VDR-Hauptmenüs, Wiedergabe, Timer und HbbTV bleiben bei ihren bestehenden Eigentümern. Kein Fork von `vaapivideo`, keine zusätzliche Browser-/Playerinstanz und keine neue Autorisierungslogik.
 
+## Maintainer-Entscheidung 07.12.2026: Media Tools zurückgestellt
+
+Media Tools sind aus der aktiven OSD-Roadmap und Sidebar herausgenommen. 13 Einträge bleiben; die vorhandene Geometrie und Icons der übrigen Funktionen bleiben erhalten. Keine OSD-Aktivierung oder Encoding-Einstellungen; Core/Web und gespeicherte Werte bleiben unverändert. Historische Media-Tools-Angaben unten gelten nicht mehr als aktueller Umfang.
+
 ## Entscheidung: lokaler VDR statt Public API v1 für Suchtimer
 
 Das Suite-OSD läuft im selben VDR-Prozess wie die übrigen VDR-Plugins. Daher erfolgt die Suchtimer-Navigation **direkt lokal**, ohne HTTP oder Public API v1. Der Suchtimer-Eigentümer bleibt `epgsearch`; es wird kein eigener Suchalgorithmus und keine zweite Datenhaltung implementiert. `epgsearchonly` bietet, falls installiert, über `Epgsearch-searchmenu-v1.0` den direkten Sucheinstieg. Seit 07.12.2026 wird ohne dieses zusätzliche Plugin derselbe direkte Service über den VDR-Hauptschleifen-Handoff aufgerufen; das reguläre `epgsearch`-Hauptmenü bleibt Fallback, falls der Dienst nicht verfügbar ist. Gelb bei fokussiertem Timer-/Suchtimer-Eintrag öffnet den nativen Epgsearch-conflictmenu-v1.0-Dienst. Ein echter VDR-Test mit Service-Fixture ist ergänzt; die tatsächliche epgsearch-/TV-Abnahme bleibt offen.
