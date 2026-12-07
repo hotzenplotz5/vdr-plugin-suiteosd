@@ -1402,6 +1402,23 @@ private:
     std::string metadataEditOrigin,metadataEditProfile,metadataEditNotice;
     bool metadataEditSeries=false;
     static constexpr int metadataEditVisible=6;
+    struct HierarchyEditResult {
+        unsigned long generation=0;
+        bool write=false,readback=false;
+        suiteosd::CoreSearchRecording row;
+        suiteosd::CoreHomeCard member;
+        suiteosd::CoreStatus status;
+    };
+    suiteosd::DispatchFuture<HierarchyEditResult> hierarchyEditJob;
+    bool hierarchyEditActive=false,hierarchyEditKnown=false,hierarchyEditLabel=false,hierarchyEditPending=false;
+    unsigned long hierarchyEditGeneration=0;
+    Recording hierarchyEditRecording;
+    suiteosd::CoreSearchRecording hierarchyEditRow;
+    suiteosd::CoreHomeCard hierarchyEditMember;
+    suiteosd::CoreSeriesHierarchy hierarchyEditDraft;
+    suiteosd::SearchNavigation hierarchyKeyboard;
+    std::string hierarchyEditOrigin,hierarchyEditProfile,hierarchyEditNotice;
+    int hierarchyEditField=0;
     suiteosd::RecordingBrowser recordingBrowser;
     bool recordingsActive = false;
     bool photosActive = false;
@@ -3051,7 +3068,7 @@ private:
               "OK: Person suchen · Links/Rechts: Auswahl" : "OK / Rot: Wiedergabe · Gelb: Verwalten",
               fontBody,kFocus,810);
         print(900,838,detailCastNav.active ? "Hoch / Zurück: Details" :
-              "Blau: Personen · 0: Genre · 1: Metadaten",fontSmall,kText,640);
+              "Blau: Personen · 0: Genre · 1: Metadaten · 2: Staffel",fontSmall,kText,640);
     }
 
     void startGenreEditRead()
@@ -3456,11 +3473,188 @@ private:
         draw();return osContinue;
     }
 
+    void startHierarchyEdit(bool write,bool clear=false)
+    {
+        if(hierarchyEditJob.valid())return;
+        hierarchyEditPending=false;
+        const auto generation=hierarchyEditGeneration;
+        const auto origin=hierarchyEditOrigin,profile=hierarchyEditProfile;
+        const auto rec=hierarchyEditRecording;
+        auto row=hierarchyEditRow;
+        if(row.id.empty())if(auto it=detailRows.find(rec.fileName);it!=detailRows.end())row=it->second;
+        auto draft=hierarchyEditDraft;
+        draft.available=!clear;
+        const int revision=hierarchyEditMember.hierarchy.revision;
+        const auto cancel=write?std::make_shared<std::atomic<bool>>(false):detailCancel;
+        hierarchyEditNotice=write?"Serienzuordnung wird gespeichert …":"Serienzuordnung wird gelesen …";
+        try{
+            hierarchyEditJob=suiteosd::dispatchAsync("hierarchy_edit",
+                [generation,origin,profile,rec,row,draft,revision,write,cancel]{
+                    HierarchyEditResult result;result.generation=generation;result.write=write;result.row=row;
+                    if(!write){
+                        auto resolved=readCanonicalRecording(rec,row,origin,profile,0,0,0,0,false,generation,cancel);
+                        if(!resolved.image.canonical||resolved.row.id.empty()){
+                            result.status={false,0,"Keine exakte Suite-Aufnahmezuordnung verfügbar"};return result;
+                        }
+                        result.row=resolved.row;
+                    }
+                    suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
+                    if(!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved)){
+                        result.status={false,0,"Suite-Geräteanmeldung nicht verfügbar"};return result;
+                    }
+                    if(!write){
+                        result.status=client.publicSeriesMember(result.row,result.member,*cancel);
+                        result.readback=result.status.ok;
+                    }else{
+                        suiteosd::CoreSeriesHierarchy confirmed;
+                        result.status=client.setPublicSeriesHierarchy(result.row,draft,revision,confirmed);
+                        // Existing collection is the authoritative read after a write.
+                        const auto checked=client.publicSeriesMember(result.row,result.member,*cancel);
+                        result.readback=checked.ok;
+                        if(result.status.ok){
+                            const auto &actual=result.member.hierarchy;
+                            if(!checked.ok||actual.available!=confirmed.available||
+                               (actual.available&&actual.revision!=confirmed.revision))
+                                result.status={false,checked.http,"Änderung noch nicht in der Serienansicht bestätigt"};
+                        }
+                    }
+                    return result;
+                },cancel);
+        }catch(const std::exception &){hierarchyEditNotice="Serienauftrag konnte nicht gestartet werden";}
+    }
+
+    void openHierarchyEditor(const Recording &rec)
+    {
+        ++hierarchyEditGeneration;hierarchyEditActive=true;hierarchyEditKnown=false;
+        hierarchyEditLabel=false;hierarchyEditPending=true;hierarchyEditField=0;
+        hierarchyEditRecording=rec;hierarchyEditRow={};hierarchyEditMember={};hierarchyEditDraft={};
+        hierarchyEditOrigin=gCoreUrl;hierarchyEditProfile=deviceProfilePath();
+        hierarchyEditNotice="Serienzuordnung wird gelesen …";
+        startHierarchyEdit(false);
+    }
+
+    bool finishHierarchyEditor()
+    {
+        if(!hierarchyEditJob.valid()||hierarchyEditJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+        try{
+            auto result=hierarchyEditJob.get();
+            if(result.write){
+                cancelGenreRead();
+                for(auto &rail:homeRails)rail.second.stale=true;
+            }
+            if(hierarchyEditActive&&result.generation==hierarchyEditGeneration){
+                hierarchyEditKnown=result.readback;
+                if(result.readback){
+                    hierarchyEditRow=std::move(result.row);hierarchyEditMember=std::move(result.member);
+                    hierarchyEditDraft=hierarchyEditMember.hierarchy;
+                    if(!hierarchyEditDraft.available){
+                        hierarchyEditDraft.groupType="season";
+                        hierarchyEditDraft.season=std::max(1,hierarchyEditMember.nativeSeason);
+                        hierarchyEditDraft.episodeStart=hierarchyEditMember.nativeEpisode;
+                    }
+                }else if(result.status.http==401||result.status.http==403){
+                    hierarchyEditMember={};hierarchyEditDraft={};
+                }
+                hierarchyEditNotice=result.status.ok?(result.write?"Serienzuordnung bestätigt":"Zuordnung bearbeiten"):
+                    (result.status.http>0?"HTTP "+std::to_string(result.status.http)+" · ":"")+result.status.message;
+            }
+        }catch(const std::exception &){hierarchyEditKnown=false;hierarchyEditNotice="Auftrag nicht bestätigt · Blau: Neu lesen";}
+        if(hierarchyEditActive&&hierarchyEditPending)startHierarchyEdit(false);
+        return true;
+    }
+
+    void drawHierarchyEditor()
+    {
+        fill(0,0,1599,899,kBackground);fill(0,0,1599,78,kSurface);
+        print(35,22,"VDR Suite",fontLarge,kText,226);
+        print(284,24,"AUFNAHMEN / SERIENZUORDNUNG",fontBody,kMuted,1100);
+        print(90,105,hierarchyEditRecording.baseName,fontTitle,kText,1420);
+        if(hierarchyEditLabel){
+            print(90,200,hierarchyKeyboard.query,fontLarge,kFocus,1420);
+            for(int i=0;i<int(suiteosd::SearchNavigation::Keys().size());++i){
+                const int x=90+(i%10)*142,y=303+(i/10)*73;
+                panel(x,y,128,64,i==hierarchyKeyboard.key,kCardAlt);
+                const auto key=hierarchyKeyboard.KeyLabel(i);
+                print(x+43,y+13,key==" "?"␣":key,fontLarge,kText,76);
+            }
+            print(90,843,"OK: Zeichen · Gelb: Löschen · Grün: Groß/Klein · Rot: Übernehmen · Zurück",fontBody,kText,1420);
+            return;
+        }
+        const auto &d=hierarchyEditDraft;
+        print(90,177,hierarchyEditKnown?(hierarchyEditMember.hierarchy.available?"Manuelle Zuordnung · Revision "+
+            std::to_string(hierarchyEditMember.hierarchy.revision):"Automatische Zuordnung"):"Aktueller Stand nicht bestätigt",fontBody,kMuted,1420);
+        const std::string group=d.groupType=="season"?"Staffel":d.groupType=="custom"?"Eigene Gruppe":d.groupLabel;
+        const std::array<std::string,6> values{group,std::to_string(d.season),
+            std::to_string(d.episodeStart),std::to_string(d.episodeEnd),d.groupLabel,std::to_string(d.sortOrder)};
+        const std::array<std::string,6> labels{"Gruppe","Staffelnummer","Folge von","Folge bis (0 = einzeln)","Gruppenname","Sortierung"};
+        for(int i=0;i<6;++i){
+            const int y=245+i*76;
+            panel(90,y,1420,68,i==hierarchyEditField,kCardAlt);
+            print(112,y+17,labels[i],fontBody,kText,550);
+            print(690,y+17,values[i],fontBody,kFocus,790);
+        }
+        print(90,740,"Links/Rechts: Wert · OK: Gruppenname ändern · Rot: Speichern",fontBody,kText,1420);
+        print(90,789,hierarchyEditNotice,fontSmall,kFocus,1420);
+        print(90,843,"Gelb: Automatische Zuordnung · Blau: Neu lesen · Zurück",fontBody,kText,1420);
+    }
+
+    eOSState hierarchyEditorKey(eKeys key)
+    {
+        const auto base=static_cast<eKeys>(key&~k_Repeat);
+        if(hierarchyEditLabel){
+            if(base==kBack)hierarchyEditLabel=false;
+            else if(base==kUp)hierarchyKeyboard.MoveKey(0,-1);
+            else if(base==kDown)hierarchyKeyboard.MoveKey(0,1);
+            else if(base==kLeft)hierarchyKeyboard.MoveKey(-1,0);
+            else if(base==kRight)hierarchyKeyboard.MoveKey(1,0);
+            else if(base==kOk)hierarchyKeyboard.Type();
+            else if(base==kYellow)hierarchyKeyboard.Erase();
+            else if(base==kGreen)hierarchyKeyboard.uppercase=!hierarchyKeyboard.uppercase;
+            else if(base==kRed){hierarchyEditDraft.groupLabel=hierarchyKeyboard.query;hierarchyEditLabel=false;}
+        }else if(base==kBack||base==kInfo){
+            hierarchyEditActive=false;hierarchyEditPending=false;++hierarchyEditGeneration;
+        }else if(!hierarchyEditJob.valid()){
+            auto &d=hierarchyEditDraft;
+            if(base==kBlue&&!(key&k_Repeat))startHierarchyEdit(false);
+            else if(base==kUp||base==kDown)hierarchyEditField=std::clamp(hierarchyEditField+(base==kUp?-1:1),0,5);
+            else if(hierarchyEditKnown){
+                if(base==kLeft||base==kRight){
+                    const int delta=base==kLeft?-1:1;
+                    if(hierarchyEditField==0){
+                        int type=d.groupType=="season"?0:d.groupType=="custom"?3:d.sortOrder<0?1:2;
+                        type=(type+delta+4)%4;
+                        d.groupType=type==0?"season":type==3?"custom":"special";
+                        d.groupLabel=type==1?"Pilot / Miniserie":type==2?"TV-Filme / Specials":"";
+                        d.sortOrder=type==1?-100:type==2?1000:type==3?750:0;
+                        d.season=type==0?std::max(1,hierarchyEditMember.nativeSeason):0;
+                    }else{
+                        int *value=hierarchyEditField==1?&d.season:hierarchyEditField==2?&d.episodeStart:
+                            hierarchyEditField==3?&d.episodeEnd:hierarchyEditField==5?&d.sortOrder:nullptr;
+                        if(value)*value=int(std::clamp<long long>(static_cast<long long>(*value)+delta,
+                            hierarchyEditField==5?std::numeric_limits<int>::min():0,std::numeric_limits<int>::max()));
+                    }
+                }else if(base==kOk&&hierarchyEditField==4){
+                    d.groupType="custom";d.season=0;d.sortOrder=750;
+                    hierarchyKeyboard={};hierarchyKeyboard.query=d.groupLabel;hierarchyEditLabel=true;
+                }else if(base==kRed&&!(key&k_Repeat)){
+                    if(d.groupType=="season"){d.groupLabel.clear();d.sortOrder=0;}
+                    else d.season=0;
+                    startHierarchyEdit(true);
+                }else if(base==kYellow&&!(key&k_Repeat)){
+                    if(hierarchyEditMember.hierarchy.available)startHierarchyEdit(true,true);
+                    else hierarchyEditNotice="Automatische Zuordnung bereits aktiv";
+                }
+            }
+        }
+        draw();return osContinue;
+    }
+
     bool handleDetailCast(eKeys base, const Recording *rec)
     {
         if (!rec) { detailCastNav.Close(); return false; }
         if(base==k0){openGenreEditor(*rec);draw();return true;}
         if(base==k1){openMetadataEditor(*rec);draw();return true;}
+        if(base==k2){openHierarchyEditor(*rec);draw();return true;}
         if (detailCastNav.active) {
             if (base == kOk) {
                 const auto &people = detailImageFor(*rec).metadata.people;
@@ -6493,6 +6687,9 @@ private:
         destroyHomeAnimation(); // mode transitions never retain a temporary strip
         suiteosd::PerfStage render("draw_begin","draw_end");
         ++fullDraws;
+        if(hierarchyEditActive){
+            restoreLivePreview();drawHierarchyEditor();flushHomeOsd();return;
+        }
         if(metadataEditActive){
             restoreLivePreview();drawMetadataEditor();flushHomeOsd();return;
         }
@@ -6651,7 +6848,7 @@ public:
         if(!osd)return false;
         const bool dashboard=!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
         const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
-        const bool pending=metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
+        const bool pending=hierarchyEditJob.valid()||metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
             ((dashboard||searchActive)&&searchJob.valid())||
             (searchActive&&(searchPublicArtJob.valid()||searchPublicPortraitJob.valid()))||
             (recordingDetail&&(detailJob.valid()||detailArtworkJob.valid()||portraitJob.valid()))||
@@ -6685,6 +6882,7 @@ public:
         genreCancel->store(true);nativeHome.retireDetail(std::move(genreJob));
         nativeHome.retireDetail(std::move(genreEditJob));
         nativeHome.retireDetail(std::move(metadataEditJob));
+        nativeHome.retireDetail(std::move(hierarchyEditJob));
         nativeHome.retireDetail(std::move(detailJob));
         nativeHome.retireDetail(std::move(detailArtworkJob));
         nativeHome.retireDetail(std::move(portraitJob));
@@ -6819,8 +7017,14 @@ public:
         // Completion and visible pixel change are different facts. A stale,
         // identical or missing result still frees a slot for another card.
         if(homePosterJobs.size()<posterJobsBefore)scheduleVisibleHomePoster();
+        const bool hierarchyEditorChanged=finishHierarchyEditor();
         const bool metadataEditorChanged=finishMetadataEditor();
         const bool genreEditorChanged=finishGenreEditor();
+        if(hierarchyEditActive){
+            if(base!=kNone)return hierarchyEditorKey(key);
+            if(hierarchyEditorChanged)draw();
+            return osContinue;
+        }
         if(metadataEditActive){
             if(base!=kNone)return metadataEditorKey(key);
             if(metadataEditorChanged)draw();
@@ -6837,7 +7041,7 @@ public:
         const bool canonicalDetailChanged=finishRecordingDetail();
         const bool artworkChanged=finishRecordingArtwork();
         const bool portraitChanged=finishRecordingPortrait();
-        const bool detailChanged=canonicalDetailChanged||artworkChanged||portraitChanged||genreEditorChanged||metadataEditorChanged;
+        const bool detailChanged=canonicalDetailChanged||artworkChanged||portraitChanged||genreEditorChanged||metadataEditorChanged||hierarchyEditorChanged;
         const bool cardChanged=finishRecordingCard();
         if(recordingsActive&&!browserDetails&&!browserDeleteConfirm){
             if(seenNativeRevision!=nativeHome.snapshotRevision()){

@@ -321,7 +321,7 @@ int main() {
     len=sizeof(bindTo);
     assert(getsockname(pairFd,reinterpret_cast<sockaddr*>(&bindTo),&len)==0);
     std::thread pairMock([&]{
-        for(int i=0;i<55;++i){
+        for(int i=0;i<58;++i){
             const int fd=accept(pairFd,nullptr,nullptr);assert(fd>=0);
             const auto req=readRequest(fd);
             assert(!req.headers.count("cookie")&&!req.headers.count("x-csrf-token"));
@@ -341,7 +341,7 @@ int main() {
                     answer(fd,R"({"deviceId":"device-a","credentialId":"cred-a","credentialSecret":"secret-a"})","",201);
                 }
             }else{
-                assert(req.method==((i==44||i==45||i==46||i==48||i==49||i==50||i==51||i==53)?"POST":"GET"));
+                assert(req.method==((i==44||i==45||i==46||i==48||i==49||i==50||i==51||i==53||i==56||i==57)?"POST":"GET"));
                 assert(req.headers.at("authorization")=="VDR-Suite-Device cred-a.secret-a");
                 assert(!req.headers.count("x-vdr-suite-pairing-token"));
                 if(i<7){
@@ -454,6 +454,16 @@ int main() {
                     }else{
                         assert(req.path==base+"withdraw"&&req.body.find("\"expectedRevision\":1")!=std::string::npos);
                         answer(fd,R"({"found":true,"relationshipLocked":false,"revision":2})");
+                    }
+                }else if(i>=55&&i<=57){
+                    if(i==55){
+                        assert(req.path=="/api/v1/genres/recordings?backendId=default&genreId=series&limit=100&offset=0&locale=de");
+                        answer(fd,R"({"items":[{"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","title":"Pilot","cardMetadata":{"mediaType":"series","title":"Serie","seasonNumber":1,"episodeNumber":2},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie"},"seriesHierarchyOverride":{"available":true,"groupType":"special","groupLabel":"Extras","episodeStart":1,"episodeEnd":2,"sortOrder":500,"revision":3}}],"page":{"offset":0,"limit":100,"totalCount":1,"hasMore":false}})");
+                    }else{
+                        assert(req.path=="/api/v1/backends/default/recordings/series-hierarchy");
+                        assert(req.body.find("\"expectedRevision\":"+std::to_string(i==56?3:4))!=std::string::npos);
+                        answer(fd,i==56?R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","available":true,"groupType":"season","groupLabel":"","seasonNumber":2,"episodeStart":3,"episodeEnd":0,"sortOrder":0,"revision":4})":
+                            R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","available":false})");
                     }
                 }else if(i==40||i==41){
                     assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef?backendId=default");
@@ -625,6 +635,14 @@ int main() {
     assert(reopened.publicManualMetadata(imageRow,manual).ok&&manual.found&&manual.revision==1&&manual.candidate.externalId=="42");
     assert(reopened.withdrawPublicMetadata(imageRow,manual.revision).ok);
     assert(reopened.publicManualMetadata(imageRow,manual).ok&&!manual.found);
+    suiteosd::CoreHomeCard hierarchyMember;
+    assert(reopened.publicSeriesMember(imageRow,hierarchyMember,stop).ok&&hierarchyMember.hierarchy.revision==3);
+    assert(hierarchyMember.nativeSeason==1&&hierarchyMember.nativeEpisode==2);
+    suiteosd::CoreSeriesHierarchy desired,confirmed;
+    desired.available=true;desired.groupType="season";desired.season=2;desired.episodeStart=3;
+    assert(reopened.setPublicSeriesHierarchy(imageRow,desired,3,confirmed).ok&&confirmed.revision==4);
+    desired.available=false;
+    assert(reopened.setPublicSeriesHierarchy(imageRow,desired,4,confirmed).ok&&!confirmed.available);
     pairMock.join();
     assert(suiteosd::loadDeviceProfile(vault,issuedCopy.origin,credential)&&credential.secret==issuedCopy.secret);
     pairingClient.setOrigin("https://other.invalid");

@@ -1420,6 +1420,25 @@ CoreStatus CoreAdminClient::publicRecordingArtwork(const CoreSearchRecording &ro
     bytes=std::move(image.body);
     return last_;
 }
+namespace {
+bool readHierarchy(json_object *obj,CoreSeriesHierarchy &out){
+    CoreSeriesHierarchy value;
+    if(!json_object_is_type(field(obj,"available"),json_type_boolean))return false;
+    value.available=boolOf(obj,"available");
+    if(value.available){
+        value.groupType=stringOf(obj,"groupType");value.groupLabel=stringOf(obj,"groupLabel");
+        const auto read=[&](const char *key,int &target,int fallback){
+            const auto v=integerOf(obj,key,fallback);
+            if(v<std::numeric_limits<int>::min()||v>std::numeric_limits<int>::max())return false;
+            target=int(v);return true;
+        };
+        if(!read("seasonNumber",value.season,0)||!read("episodeStart",value.episodeStart,0)||
+           !read("episodeEnd",value.episodeEnd,0)||!read("sortOrder",value.sortOrder,0)||
+           !read("revision",value.revision,0))return false;
+    }
+    out=std::move(value);return true;
+}
+}
 CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind kind,
     const std::string &key,int limit,int offset,int year,CoreHomePage &page) {
     if(!hasDeviceCredential()||!safeId(backend)||limit<1||limit>((kind==HomeKind::Genre||kind==HomeKind::Folders||kind==HomeKind::Root)?100:30)||offset<0)
@@ -1514,6 +1533,9 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
                 // The Web uses the same manual hierarchy fields, including
                 // named special/custom groups and episode ranges.
                 auto *over=field(item,"seriesHierarchyOverride");
+                card.nativeSeason=int(std::min<std::int64_t>(season,std::numeric_limits<int>::max()));
+                card.nativeEpisode=int(std::min<std::int64_t>(card.episodeOrder,std::numeric_limits<int>::max()));
+                if(over&&!readHierarchy(over,card.hierarchy))return invalid();
                 const auto type=stringOf(over,"groupType"),label=stringOf(over,"groupLabel");
                 const auto manualSeason=integerOf(over,"seasonNumber",0);
                 bool applied=false;
@@ -1585,6 +1607,42 @@ CoreStatus CoreAdminClient::publicHomeDirectory(const std::string &backend,HomeK
     page=std::move(result);return last_;
 }
 
+CoreStatus CoreAdminClient::publicSeriesMember(const CoreSearchRecording &row,CoreHomeCard &member,const std::atomic<bool> &cancel){
+    if(!metadataIdentity(row))return (last_={false,0,"Ungültige Aufnahme-ID"});
+    for(int offset=0;!cancel.load();){
+        CoreHomePage page;
+        auto result=publicHomePage(row.backendId,HomeKind::Genre,"series",100,offset,0,page);
+        if(!result.ok)return result;
+        for(auto &card:page.cards)if(card.recording.id==row.id&&card.recording.backendId==row.backendId){
+            if(card.hierarchy.available&&card.hierarchy.revision<=0)
+                return (last_={false,0,"Revision der Serienzuordnung fehlt"});
+            member=std::move(card);return last_;
+        }
+        if(!page.hasMore)return (last_={false,404,"Aufnahme nicht in der Serienansicht"});
+        if(page.nextOffset<=offset)return (last_={false,0,"Ungültige Serienseite"});
+        offset=page.nextOffset;
+    }
+    return (last_={false,0,"Serienabfrage beendet"});
+}
+CoreStatus CoreAdminClient::setPublicSeriesHierarchy(const CoreSearchRecording &row,const CoreSeriesHierarchy &desired,
+        int expectedRevision,CoreSeriesHierarchy &confirmed){
+    if(!metadataIdentity(row)||expectedRevision<0)return (last_={false,0,"Ungültige Serienzuordnung"});
+    const auto body=desired.available?encodeBody({{"recordingId",row.id},{"operation","set"},
+        {"groupType",desired.groupType},{"groupLabel",desired.groupLabel}}, {},
+        {{"seasonNumber",desired.season},{"episodeStart",desired.episodeStart},{"episodeEnd",desired.episodeEnd},
+         {"sortOrder",desired.sortOrder},{"expectedRevision",expectedRevision}}):
+        encodeBody({{"recordingId",row.id},{"operation","clear"}},{},{{"expectedRevision",expectedRevision}});
+    const auto reply=request("POST","/api/v1/backends/"+row.backendId+"/recordings/series-hierarchy",body);
+    if(!status(reply).ok)return last_;
+    const auto root=parse(reply.body);CoreSeriesHierarchy next;
+    if(stringOf(root.get(),"recordingId")!=row.id||stringOf(root.get(),"backendId")!=row.backendId||
+       !readHierarchy(root.get(),next)||next.available!=desired.available||
+       (next.available&&(next.revision<=0||next.groupType!=desired.groupType||
+        next.groupLabel!=desired.groupLabel||next.season!=desired.season||next.episodeStart!=desired.episodeStart||
+        next.episodeEnd!=desired.episodeEnd||next.sortOrder!=desired.sortOrder)))
+        return (last_={false,reply.http,"Serienzuordnung nicht bestätigt"});
+    confirmed=std::move(next);return last_;
+}
 CoreStatus CoreAdminClient::publicSeriesPage(const std::string &backend,CoreHomePage &page,const std::atomic<bool> &cancel) {
     // Same genre membership and opaque grouping contract as the Web. Never
     // enumerate native recording paths, title-match groups or fetch rich detail

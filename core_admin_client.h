@@ -95,6 +95,11 @@ std::string matchNativeRecording(const CoreSearchRecording &recording, const std
                                  const std::vector<std::string> &nativeNames);
 
 enum class HomeKind { Continue, Recent, New, Genres, Genre, Folders, Root, Movies, Series };
+struct CoreSeriesHierarchy {
+    bool available=false;
+    std::string groupType,groupLabel;
+    int season=0,episodeStart=0,episodeEnd=0,sortOrder=0,revision=0;
+};
 struct CoreHomeCard {
     enum class Kind { Recording, Genre, Folder, Root, Series, Season };
     Kind kind = Kind::Recording;
@@ -108,6 +113,8 @@ struct CoreHomeCard {
     std::string seriesCoverArtworkId, seriesCoverGroupKey;
     std::int64_t seasonOrder=1000000, episodeOrder=0, episodeEnd=0;
     bool nativeSeriesMetadata=false;
+    int nativeSeason=0,nativeEpisode=0;
+    CoreSeriesHierarchy hierarchy;
     std::vector<CoreHomeCard> children;
 };
 struct CoreHomePage {
@@ -232,6 +239,9 @@ public:
     CoreStatus publicHomePage(const std::string &backend, HomeKind kind, const std::string &key,
                         int limit, int offset, int year, CoreHomePage &page);
     CoreStatus publicSeriesPage(const std::string &backend,CoreHomePage &page,const std::atomic<bool> &cancel);
+    CoreStatus publicSeriesMember(const CoreSearchRecording &row,CoreHomeCard &member,const std::atomic<bool> &cancel);
+    CoreStatus setPublicSeriesHierarchy(const CoreSearchRecording &row,const CoreSeriesHierarchy &desired,
+                                       int expectedRevision,CoreSeriesHierarchy &confirmed);
     CoreStatus publicHomeDirectory(const std::string &backend,HomeKind kind,CoreHomePage &page,const std::atomic<bool> &cancel);
     CoreStatus homePage(const std::string &backend, HomeKind kind, const std::string &key,
                         int limit, int offset, int year, CoreHomePage &page);
