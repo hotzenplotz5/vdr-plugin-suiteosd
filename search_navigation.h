@@ -36,11 +36,11 @@ struct SearchNavigation {
     int detailTextOffset=0;
     void OpenEvent() { page=SearchPage::Event; timerConfirm=false; detailTextOffset=0; }
     void OpenPublicRecording() { page=SearchPage::PublicRecording; detailTextOffset=0; }
-    int DetailTextFirst(int count) const {
-        return std::clamp(detailTextOffset,0,std::max(0,count-detailVisibleLines));
+    int DetailTextFirst(int count,int visible=detailVisibleLines) const {
+        return std::clamp(detailTextOffset,0,std::max(0,count-visible));
     }
-    void ScrollDetailText(int delta,int count) {
-        detailTextOffset=std::clamp(DetailTextFirst(count)+delta,0,std::max(0,count-detailVisibleLines));
+    void ScrollDetailText(int delta,int count,int visible=detailVisibleLines) {
+        detailTextOffset=std::clamp(DetailTextFirst(count,visible)+delta,0,std::max(0,count-visible));
     }
     bool BeginTimer() {
         if(page!=SearchPage::Event||timerConfirm)return false;

@@ -89,6 +89,10 @@ Referenz: Public-v1 Recording-Metadatenvertrag (`api/public-recording-metadata-d
 
 EPG- und Public-Aufnahmedetails ohne lokale VDR-Zuordnung bleiben lesend erreichbar und sind vollständig scrollbar; Zeilenposition sichtbar, Start am Anfang, Trefferfokus beim Zurück erhalten. Public-Aufnahmen verwenden die erweiterten kanonischen Detailfakten; zusätzliche Artwork-/Cast-Parität bleibt offen. Native Timerbestätigung bleibt unverändert. Navigationstest ergänzt; Ausführung, BUILD, PRODUCTION-INTEGRATION und REAL-VDR/TV NOT_VERIFIED.
 
+## Kanonischer Hero in der Aufnahmesuche (07.12.2026)
+
+Auch lesende Public-Aufnahmesuchdetails verwenden den vorhandenen gemeinsamen Hero mit asynchronem Poster/Fanart und navigierbaren Mitwirkenden. Identität, Backend und Geräteprofil stammen aus dem bestehenden Suchdetail-Readback; keine Wiedergabeaktion für nicht lokal zugeordnete Treffer. Personensuche stellt den Detail-/Cast-Fokus wieder her. Akzeptanz: kanonische Fakten, Bilder, Scrollen, Personensuche, Fokus, Fehl-/Denied-Fälle. Kein neuer API-Vertrag, keine neue Fachlogik. Navigationstest ergänzt, nicht ausgeführt; BUILD, PRODUCTION-INTEGRATION, REAL-VDR/TV NOT_VERIFIED.
+
 ## Akzeptanzmatrix OSD.8–11
 
 | Aspekt | Referenz / Prüfung |

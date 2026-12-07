@@ -96,6 +96,10 @@ int main()
     assert(search.DetailTextFirst(40)==0&&search.selected==9);
     search.ScrollDetailText(1,40);
     assert(search.DetailTextFirst(40)==1);
+    search.ScrollDetailText(100,40,6);
+    assert(search.DetailTextFirst(40,6)==34);
+    search.ScrollDetailText(-1,40,6);
+    assert(search.DetailTextFirst(40,6)==33);
     search.OpenEvent();
     assert(search.DetailTextFirst(40)==0&&search.BeginTimer());
     assert(search.FinishTimer());

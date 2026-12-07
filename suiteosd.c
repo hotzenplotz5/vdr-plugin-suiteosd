@@ -1289,6 +1289,16 @@ private:
     std::string searchNotice;
     Recording searchRecording;
     suiteosd::CoreSearchEvent searchEvent;
+    // Unmatched public recordings have their own read-only detail identity.
+    suiteosd::CoreSearchRecording searchPublicRow;
+    std::string searchPublicOrigin,searchPublicProfile;
+    suiteosd::CreditNavigation searchPublicCast;
+    RecordingDetailImage searchPublicArt;
+    std::map<std::string,suiteosd::Artwork> searchPublicPortraits;
+    std::shared_ptr<std::atomic<bool>> searchPublicCancel=std::make_shared<std::atomic<bool>>(false);
+    suiteosd::DispatchFuture<RecordingDetailImage> searchPublicArtJob;
+    suiteosd::DispatchFuture<PortraitReadback> searchPublicPortraitJob;
+    bool searchPublicDenied=false;
     struct SearchFrame {
         suiteosd::SearchNavigation nav;
         suiteosd::CorePersonSearch person;
@@ -1298,6 +1308,9 @@ private:
         suiteosd::CreditNavigation cast;
         int scroll;
         std::string notice;
+        suiteosd::CoreSearchRecording publicRow;
+        std::string publicOrigin,publicProfile;
+        suiteosd::CreditNavigation publicCast;
     };
     std::vector<SearchFrame> searchHistory;
     suiteosd::CreditNavigation searchOriginCast;
@@ -1418,6 +1431,8 @@ private:
         for(const auto &v:channelLogos)total+=bytes(v.second);
         for(const auto &v:timelineArtwork)total+=bytes(v.second);
         for(const auto &v:detailCastCache)total+=bytes(v.second);
+        total+=bytes(searchPublicArt.poster)+bytes(searchPublicArt.fanart);
+        for(const auto &v:searchPublicPortraits)total+=bytes(v.second);
         total+=bytes(photoBackdrop);
         for(const auto &v:photoThumbnails)total+=bytes(v.second);
         return total;
@@ -4629,6 +4644,99 @@ private:
         return !out.fileName.empty();
     }
 
+    void clearSearchPublic()
+    {
+        searchPublicCancel->store(true);
+        nativeHome.retireDetail(std::move(searchPublicArtJob));
+        nativeHome.retireDetail(std::move(searchPublicPortraitJob));
+        searchPublicCancel=std::make_shared<std::atomic<bool>>(false);
+        searchPublicRow={};searchPublicOrigin.clear();searchPublicProfile.clear();
+        searchPublicCast.Close();searchPublicArt={};searchPublicPortraits.clear();
+        searchPublicDenied=false;
+    }
+
+    void requestSearchPublicArtwork()
+    {
+        if(searchPublicArt.artworkAttempted||searchPublicRow.id.empty()||searchPublicDenied)return;
+        searchPublicArt.artworkAttempted=true;
+        const auto row=searchPublicRow;
+        const auto origin=searchPublicOrigin,profile=searchPublicProfile;
+        const auto poster=searchEvent.posterArtworkId,fanart=searchEvent.fanartArtworkId;
+        const auto cancel=searchPublicCancel;
+        const int pw=std::min(1024,X(262)),ph=std::min(1024,Y(402)),
+            fw=std::min(1024,X(1050)),fh=std::min(1024,Y(500));
+        try{
+            searchPublicArtJob=suiteosd::dispatchAsync("search_public_art_submit",
+                [row,origin,profile,poster,fanart,cancel,pw,ph,fw,fh]{
+                    RecordingDetailImage result;
+                    result.artworkAttempted=result.artworkComplete=true;
+                    suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
+                    if(cancel->load()||!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved))return result;
+                    result.posterArtworkId=poster;result.fanartArtworkId=fanart;
+                    result.canonical=true;
+                    if(readCanonicalImages(client,row,result,pw,ph,fw,fh,false,cancel)){
+                        result={};result.artworkAttempted=result.artworkComplete=true;
+                        result.status="Artwork nicht autorisiert";
+                    }
+                    return result;
+                },cancel);
+        }catch(const std::exception &){searchPublicArt.artworkComplete=true;}
+    }
+
+    void requestSearchPublicPortrait()
+    {
+        if(!searchPublicArt.artworkComplete||searchPublicPortraitJob.valid()||
+           searchPublicRow.id.empty()||searchPublicDenied)return;
+        const auto &people=searchEvent.recordingMetadata.people;
+        const int end=std::min(int(people.size()),searchPublicCast.first+suiteosd::CreditNavigation::visible);
+        std::set<std::string> visible;
+        for(int i=searchPublicCast.first;i<end;++i)
+            if(!people[i].portraitArtworkId.empty())visible.insert("api:"+people[i].portraitArtworkId);
+        for(int i=searchPublicCast.first;i<end;++i){
+            const auto id=people[i].portraitArtworkId,key="api:"+id;
+            if(id.empty()||searchPublicPortraits.count(key))continue;
+            if(searchPublicPortraits.size()>=24)
+                for(auto it=searchPublicPortraits.begin();it!=searchPublicPortraits.end();++it)
+                    if(!visible.count(it->first)){searchPublicPortraits.erase(it);break;}
+            const auto cancel=searchPublicCancel;
+            const int w=std::min(1024,X(88)),h=std::min(1024,Y(126));
+            try{
+                searchPublicPortraitJob=suiteosd::dispatchAsync("search_public_portrait_submit",
+                    [key,id,row=searchPublicRow,origin=searchPublicOrigin,profile=searchPublicProfile,cancel,w,h]{
+                        return readRecordingPortrait(0,key,id,row,origin,profile,cancel,w,h);
+                    },cancel);
+            }catch(const std::exception &){searchPublicPortraits[key]={};}
+            break;
+        }
+    }
+
+    bool finishSearchPublicArtwork()
+    {
+        bool changed=false;
+        if(searchPublicArtJob.valid()&&searchPublicArtJob.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+            try{
+                searchPublicArt=searchPublicArtJob.get();
+                if(!searchPublicArt.status.empty()){
+                    searchPublicDenied=true;searchPublicPortraits.clear();
+                    searchNotice=searchPublicArt.status;
+                    // Same authorization-denial disposition as the native detail reader,
+                    // but there is no verified local recording to fall back to here.
+                    searchEvent={};searchPublicCast.Close();
+                }
+            }catch(const std::exception &){searchPublicArt.artworkComplete=true;}
+            changed=true;
+        }
+        if(searchPublicPortraitJob.valid()&&searchPublicPortraitJob.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+            try{
+                auto result=searchPublicPortraitJob.get();
+                if(result.denied){searchPublicDenied=true;searchPublicPortraits.clear();}
+                else searchPublicPortraits[result.key]=std::move(result.image);
+            }catch(const std::exception &){searchPublicDenied=true;}
+            changed=true;
+        }
+        return changed;
+    }
+
     void invalidateSearchRead()
     {
         ++searchGeneration;
@@ -4708,7 +4816,10 @@ private:
                             detailRows[searchRecording.fileName]=row;
                             detailCastNav.Close();detailScroll=0;searchNav.page=suiteosd::SearchPage::Recording;
                         }else{
+                            clearSearchPublic();
                             searchEvent=std::move(result.detail);
+                            searchPublicRow=row;
+                            searchPublicOrigin=result.request.origin;searchPublicProfile=result.request.profile;
                             searchNav.OpenPublicRecording();
                         }
                     }else{
@@ -4756,8 +4867,10 @@ private:
             searchHistory.clear();
         } else {
             searchHistory.push_back({searchNav, personSearch, globalSearch,
-                 searchRecording, searchEvent, detailCastNav, detailScroll, searchNotice});
+                 searchRecording, searchEvent, detailCastNav, detailScroll, searchNotice,
+                 searchPublicRow,searchPublicOrigin,searchPublicProfile,searchPublicCast});
         }
+        clearSearchPublic();
         invalidateSearchRead();
         searchActive = true;
         detailCastNav.Close();
@@ -4770,6 +4883,7 @@ private:
 
     void closeSearch()
     {
+        clearSearchPublic();
         invalidateSearchRead();
         if (!searchHistory.empty()) {
             auto frame = std::move(searchHistory.back());
@@ -4782,6 +4896,9 @@ private:
             detailCastNav = frame.cast;
             detailScroll = frame.scroll;
             searchNotice = std::move(frame.notice);
+            searchPublicRow=std::move(frame.publicRow);
+            searchPublicOrigin=std::move(frame.publicOrigin);searchPublicProfile=std::move(frame.publicProfile);
+            searchPublicCast=frame.publicCast;
         } else {
             searchActive = false;
             if(nav.section>=3)loadHomeRail(nav.section);
@@ -4821,7 +4938,8 @@ private:
         const auto text=searchNav.page==suiteosd::SearchPage::PublicRecording?
             suiteosd::RecordingDetailText(searchEvent.recordingMetadata,searchEvent.description):
             searchEvent.description;
-        return suiteosd::HeroLines(text,fontBody,X(1390));
+        return suiteosd::HeroLines(text,fontBody,X(searchNav.page==suiteosd::SearchPage::PublicRecording?
+            suiteosd::kHeroTextWidth:1390));
     }
     void drawSearch()
     {
@@ -4849,12 +4967,25 @@ private:
             print(158,744,"Rot: Suchen · Grün: Leeren",fontBody,kFocus,1360);
             print(158,787,"OK: Zeichen · Gelb: Löschen · Blau: Groß/Klein · Zurück: Abbrechen",
                   fontSmall,kText,1360);
-        } else if (searchNav.page == SearchPage::Event||searchNav.page==SearchPage::PublicRecording) {
+        } else if(searchNav.page==SearchPage::PublicRecording){
+            requestSearchPublicArtwork();
+            requestSearchPublicPortrait();
+            const auto &detail=searchEvent.recordingMetadata;
+            searchPublicCast.Reconcile(int(detail.people.size()));
+            suiteosd::DrawRecordingHero(osd,width,height,fontTitle,fontBody,fontSmall,
+                detail,searchEvent.title,searchEvent.startTime,searchEvent.description,
+                searchPublicArt.fanart,searchPublicArt.poster,
+                searchNav.DetailTextFirst(int(searchDetailLines().size()),suiteosd::kHeroTextRows),
+                &searchPublicCast,searchPublicPortraits,true,!searchPublicArt.artworkComplete);
+            fill(18,822,1580,892,kSurface);
+            print(52,838,searchPublicCast.active?"OK: Person suchen · Links/Rechts: Auswahl":
+                  "Pfeile: Text · Blau/Runter: Mitwirkende",fontBody,kFocus,810);
+            print(865,838,searchPublicCast.active?"Hoch / Zurück: Details":
+                  "Zurück: Suchergebnisse · Keine lokale Zuordnung",fontSmall,kText,680);
+        } else if (searchNav.page == SearchPage::Event) {
             print(90, 120, searchEvent.title, fontTitle, kText, 1410);
             print(90, 198, (searchEvent.channelName.empty()?"":searchEvent.channelName+" · ")+searchEvent.subtitle, fontBody, kMuted, 1410);
-            const auto facts=searchNav.page==SearchPage::PublicRecording?
-                suiteosd::HeroFacts(searchEvent.recordingMetadata):std::string{};
-            print(90,230,searchEvent.startTime+(facts.empty()?"":" · "+facts),fontSmall,kMuted,1410);
+            print(90,230,searchEvent.startTime,fontSmall,kMuted,1410);
             const auto lines=searchDetailLines();
             const int first=searchNav.DetailTextFirst(int(lines.size()));
             const int end=std::min(first+suiteosd::SearchNavigation::detailVisibleLines,int(lines.size()));
@@ -4863,9 +4994,7 @@ private:
             if(int(lines.size())>suiteosd::SearchNavigation::detailVisibleLines)
                 print(90,733,"Text "+std::to_string(first+1)+"–"+std::to_string(end)+" / "+
                     std::to_string(lines.size())+" · Pfeile: Scrollen",fontSmall,kMuted,1410);
-            print(90, 768, searchNav.page==SearchPage::PublicRecording?
-                  "Zurück: Suchergebnisse · Native Wiedergabezuordnung noch nicht verfügbar":
-                  searchNav.timerConfirm?"OK: Timer bestätigen · Zurück: Abbrechen":
+            print(90, 768, searchNav.timerConfirm?"OK: Timer bestätigen · Zurück: Abbrechen":
                   "Rot/Record: Lokalen Timer erstellen · Zurück: Suchergebnisse", fontBody, kFocus,1410);
         } else {
             print(157, 108, searchNav.query, fontTitle, kText, 1350);
@@ -4973,10 +5102,22 @@ private:
                 searchNav.BackFromEvent();searchNotice.clear();
             }
         } else if (searchNav.page == SearchPage::PublicRecording) {
-            if (base == kBack || base == kInfo || base == kOk)
-                searchNav.page = SearchPage::Results;
-            else if(base==kUp||base==kDown||base==kLeft||base==kRight)
-                searchNav.ScrollDetailText(base==kUp||base==kLeft?-1:1,int(searchDetailLines().size()));
+            const auto &people=searchEvent.recordingMetadata.people;
+            if(searchPublicCast.active){
+                if(base==kBack||base==kInfo||base==kUp)searchPublicCast.Close();
+                else if(base==kLeft||base==kRight)searchPublicCast.Move(base==kLeft?-1:1,int(people.size()));
+                else if(base==kOk&&searchPublicCast.selected<int(people.size())){
+                    const std::string name=people[searchPublicCast.selected].name;
+                    openSearch(name);
+                }
+            }else if((base==kBlue||base==kDown)&&!people.empty()){
+                searchPublicCast.Open();
+            }else if(base==kBack||base==kInfo||base==kOk){
+                clearSearchPublic();searchNotice.clear();searchNav.page=SearchPage::Results;
+            }else if(base==kUp||base==kDown||base==kLeft||base==kRight){
+                searchNav.ScrollDetailText(base==kUp||base==kLeft?-1:1,int(searchDetailLines().size()),
+                    suiteosd::kHeroTextRows);
+            }
         } else {
             if (base == kBack) closeSearch();
             else if (base == kRed) {
@@ -6053,7 +6194,9 @@ public:
         const bool dashboard=!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
         const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
         const bool pending=(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
-            ((dashboard||searchActive)&&searchJob.valid())||(recordingDetail&&(detailJob.valid()||detailArtworkJob.valid()||portraitJob.valid()))||
+            ((dashboard||searchActive)&&searchJob.valid())||
+            (searchActive&&(searchPublicArtJob.valid()||searchPublicPortraitJob.valid()))||
+            (recordingDetail&&(detailJob.valid()||detailArtworkJob.valid()||portraitJob.valid()))||
             (recordingsActive&&!browserDetails&&!browserDeleteConfirm&&(cardJob.valid()||genreJob.valid()))||
             (timelineActive&&timelineDetails&&timelineArtworkJob.valid());
         return suiteosd::fastDispatch(pending);
@@ -6079,6 +6222,8 @@ public:
         isyslog("suiteosd: HOME_PERF_PROCESS http=%llu http_bytes=%llu http_us=%llu connections=%llu decode_attempts=%llu decode_us=%llu peak_rss_kib=%ld",
             suiteosd::homePerf.http.load()-startHttp,suiteosd::homePerf.httpBytes.load()-startHttpBytes,suiteosd::homePerf.httpUs.load()-startHttpUs,suiteosd::homePerf.connections.load()-startConnections,suiteosd::homePerf.decodes.load()-startDecodes,suiteosd::homePerf.decodeUs.load()-startDecodeUs,usage.ru_maxrss);
         detailCancel->store(true);
+        searchPublicCancel->store(true);
+        nativeHome.retireDetail(std::move(searchPublicArtJob));nativeHome.retireDetail(std::move(searchPublicPortraitJob));
         genreCancel->store(true);nativeHome.retireDetail(std::move(genreJob));
         nativeHome.retireDetail(std::move(detailJob));
         nativeHome.retireDetail(std::move(detailArtworkJob));
@@ -6214,7 +6359,9 @@ public:
         // Completion and visible pixel change are different facts. A stale,
         // identical or missing result still frees a slot for another card.
         if(homePosterJobs.size()<posterJobsBefore)scheduleVisibleHomePoster();
-        const bool searchChanged=finishSearchRead();
+        const bool searchResultChanged=finishSearchRead();
+        const bool searchArtworkChanged=finishSearchPublicArtwork();
+        const bool searchChanged=searchResultChanged||searchArtworkChanged;
         const bool canonicalDetailChanged=finishRecordingDetail();
         const bool artworkChanged=finishRecordingArtwork();
         const bool portraitChanged=finishRecordingPortrait();
