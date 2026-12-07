@@ -20,7 +20,7 @@ Quellcode-Stand, keine pauschale Hardwareabnahme. Web-Owner-Dateien der ursprün
 | Aufnahmenbrowser | Native VDR-Liste/Ordner, Public-v1-Genre-/Card-Projektion, lokale Wiedergabe und Löschdialog | Sortierung, Filter, Counts, Titel, Paging, Ordnerbilder, Mehrfachaktionen und Fokus |
 | Aufnahmedetails | Gemeinsamer kanonischer Hero, erweiterte Fakten, Poster/Fanart, Cast-Porträts auch in Replay und lesender Public-Suche | Galerie, Bildvollständigkeit, EPG-Verknüpfungen, reale Ladezeit und Geräteabnahme |
 | Personen / Suche | Public-v1-Aufnahme-/EPG-Suche, Personenprojektion, Bildschirmtastatur, Paging, scrollbare Suchdetails und kanonischer Aufnahme-Hero | Trefferbilder/Personenbildparität und lokale Wiedergabezuordnung prüfen; native EPG-Timeraktion implementiert, Abnahme offen |
-| Serien / Filmreihen | Public-v1-Serien-/Staffelgruppen mit manueller Hierarchie und Seriencover-Vertrag; Filmreihenname, manueller Genre-Editor | Reale Cover-Abdeckung, Filmreihengruppen, Metadaten-/Serienzuordnungs-/Cover-Editoren und Genre-Abnahme |
+| Serien / Filmreihen | Public-v1-Serien-/Staffelgruppen mit manueller Hierarchie und Seriencover-Vertrag; Filmreihenname, manueller Genre- und Film-/Serien-/Episoden-Metadateneditor | Reale Cover-Abdeckung, Filmreihengruppen, Serienhierarchie-/Cover-Editoren, Kandidatenbilder und Editor-Abnahme |
 | Aufnahmebearbeitung | Lokaler VDR, Löschdialog, native Replay-Keys; Gelb in lokalen Aufnahmedetails öffnet die native VDR-Verwaltung mit positionierter Aufnahme und vorhandenem Editor | Native Bearbeitung/Ordnerwahl/Schnittmarken/Schnitt und Readback am Gerät prüfen, Mehrfachaktionen offen; keine Public-v1-Migration |
 | Wiedergabe / Historie | Lokaler VDR-Replay, Public-v1-Continue/Recent lesend, explizite lokale Resume-Übernahme | Tatsächlich beobachteten lokalen Fortschritt an den bestehenden Core-Historienowner zurückmelden, native Replay-Bedienung und Rückkehr prüfen |
 | Media Tools | Zurückgestellt; keine OSD-Bedienung | Kein Bestandteil der aktuellen Paritätsabnahme; Core/Web unverändert |
@@ -96,6 +96,10 @@ Auch lesende Public-Aufnahmesuchdetails verwenden den vorhandenen gemeinsamen He
 ## Manueller Genre-Editor (07.12.2026)
 
 Web-Owner `recordings2-metadata-genre.js`, Public-v1-Vertrag `api/recording-browse-epg.md`, `ManualRecordingMetadataApiRuntime` und `MetadataController::getManualRecordingGenre/setManualRecordingGenre`. Native Aufnahmedetails öffnen per 0 eine asynchrone kanonische Genre-Auswahl, OK speichert/entfernt die manuelle Zuordnung; keine Änderung nativer Aufnahme-/Automatik-Genres. Liste/Label/ausgewählte ID vom Core, Backend-/rec-ID-Readback, Geräte-Grant/Fehler unverändert; Rückkehr zur vorherigen Detailansicht. HTTP-Fixture für GET, POST, Clear und 403 ergänzt. Ausführung, BUILD, PRODUCTION-INTEGRATION, REAL-VDR/TV NOT_VERIFIED. Kodi/Plex-Vergleich nicht erneut verifiziert.
+
+## Manueller Metadateneditor (07.12.2026)
+
+Web-Owner `recordings2-metadata-assignment.js`, Public-v1-Routen `manual/search/seasons/episodes/assign/withdraw` im bestehenden ManualRecordingMetadataApiRuntime und MetadataController. Aufnahmedetails öffnen per 1 Titel-/Medientypauswahl, kanonische Treffer, Staffeln, Folgen und explizite Bestätigung. Liste, Provideridentität, Revision und Speicherung bleiben beim Core; GET-Readback nach Mutation, Fehler ohne automatische Wiederholung, Back stellt die vorherige Auswahl wieder her. Titel/Datum/Beschreibung vorhanden, Kandidatenposter offen. HTTP-Fixture für Serienpfad und Revision ergänzt; UNIT/CONTRACT-Ausführung, BUILD, PRODUCTION-INTEGRATION, REAL-VDR/TV NOT_VERIFIED. Kodi/Plex-Vergleich nicht erneut verifiziert.
 
 ## Akzeptanzmatrix OSD.8–11
 

@@ -1372,6 +1372,36 @@ private:
     std::string genreEditNotice,genreEditOrigin,genreEditProfile;
     int genreEditSelected=0;
     static constexpr int genreEditVisible=8;
+    enum class MetadataEditPage { Query, Candidates, Seasons, Episodes, Confirm, Withdraw };
+    enum class MetadataEditOp { Read, Search, Seasons, Episodes, Assign, Withdraw };
+    struct MetadataEditResult {
+        unsigned long generation=0;
+        MetadataEditOp operation=MetadataEditOp::Read;
+        suiteosd::CoreSearchRecording row;
+        suiteosd::CoreManualMetadata state;
+        suiteosd::CoreMetadataPage page;
+        suiteosd::CoreStatus status;
+        bool readback=false;
+    };
+    struct MetadataEditFrame {
+        MetadataEditPage page=MetadataEditPage::Query;
+        suiteosd::CoreMetadataPage candidates;
+        int selected=0;
+        suiteosd::CoreMetadataCandidate series,season;
+    };
+    suiteosd::DispatchFuture<MetadataEditResult> metadataEditJob;
+    bool metadataEditActive=false,metadataEditReadPending=false,metadataEditKnown=false;
+    unsigned long metadataEditGeneration=0;
+    Recording metadataEditRecording;
+    suiteosd::CoreSearchRecording metadataEditRow;
+    suiteosd::CoreManualMetadata metadataEditState;
+    MetadataEditFrame metadataEditFrame;
+    std::vector<MetadataEditFrame> metadataEditHistory;
+    suiteosd::CoreMetadataCandidate metadataEditChoice;
+    suiteosd::SearchNavigation metadataEditKeyboard;
+    std::string metadataEditOrigin,metadataEditProfile,metadataEditNotice;
+    bool metadataEditSeries=false;
+    static constexpr int metadataEditVisible=6;
     suiteosd::RecordingBrowser recordingBrowser;
     bool recordingsActive = false;
     bool photosActive = false;
@@ -3021,7 +3051,7 @@ private:
               "OK: Person suchen · Links/Rechts: Auswahl" : "OK / Rot: Wiedergabe · Gelb: Verwalten",
               fontBody,kFocus,810);
         print(900,838,detailCastNav.active ? "Hoch / Zurück: Details" :
-              "Blau: Personen · 0: Genre",fontBody,kText,640);
+              "Blau: Personen · 0: Genre · 1: Metadaten",fontSmall,kText,640);
     }
 
     void startGenreEditRead()
@@ -3175,10 +3205,262 @@ private:
         draw();return osContinue;
     }
 
+    void startMetadataEdit(MetadataEditOp operation)
+    {
+        if(metadataEditJob.valid())return;
+        if(operation==MetadataEditOp::Read)metadataEditReadPending=false;
+        const auto generation=metadataEditGeneration;
+        const auto origin=metadataEditOrigin,profile=metadataEditProfile;
+        const auto rec=metadataEditRecording;
+        auto row=metadataEditRow;
+        if(operation==MetadataEditOp::Read&&row.id.empty())
+            if(auto it=detailRows.find(rec.fileName);it!=detailRows.end())row=it->second;
+        const auto query=metadataEditKeyboard.query;
+        const std::string kind=metadataEditSeries?"series":"movie";
+        const auto series=metadataEditFrame.series,season=metadataEditFrame.season;
+        const auto choice=metadataEditChoice;
+        const int revision=metadataEditState.revision;
+        const bool write=operation==MetadataEditOp::Assign||operation==MetadataEditOp::Withdraw;
+        const auto cancel=write?std::shared_ptr<std::atomic<bool>>{}:detailCancel;
+        metadataEditNotice=write?"Metadaten werden gespeichert …":
+            operation==MetadataEditOp::Read?"Aktuelle Zuordnung wird gelesen …":"Kandidaten werden geladen …";
+        try{
+            metadataEditJob=suiteosd::dispatchAsync("metadata_edit",
+                [operation,generation,origin,profile,rec,row,query,kind,series,season,choice,revision,write,cancel]{
+                    MetadataEditResult result;result.operation=operation;result.generation=generation;
+                    result.row=row;
+                    if(operation==MetadataEditOp::Read){
+                        const auto resolved=readCanonicalRecording(rec,row,origin,profile,0,0,0,0,false,generation,cancel);
+                        if(!resolved.image.canonical||resolved.row.id.empty()){
+                            result.status={false,0,"Keine exakte Suite-Aufnahmezuordnung verfügbar"};return result;
+                        }
+                        result.row=resolved.row;
+                    }
+                    suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
+                    if(!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved)){
+                        result.status={false,0,"Suite-Geräteanmeldung nicht verfügbar"};return result;
+                    }
+                    if(operation==MetadataEditOp::Read){
+                        result.status=client.publicManualMetadata(result.row,result.state);
+                        result.readback=result.status.ok;
+                    }else if(operation==MetadataEditOp::Search){
+                        result.status=client.publicMetadataCandidates(row.backendId,query,kind,result.page);
+                    }else if(operation==MetadataEditOp::Seasons||operation==MetadataEditOp::Episodes){
+                        result.status=client.publicMetadataSeriesLevel(row.backendId,series,
+                            operation==MetadataEditOp::Episodes?&season:nullptr,result.page);
+                    }else if(write){
+                        result.status=operation==MetadataEditOp::Assign?
+                            client.assignPublicMetadata(row,choice,choice.kind=="episode"?series.title:
+                                choice.kind=="series"?choice.title:std::string{},revision):
+                            client.withdrawPublicMetadata(row,revision);
+                        // One authoritative read; never retry the mutation automatically.
+                        const auto checked=client.publicManualMetadata(row,result.state);
+                        result.readback=checked.ok;
+                        if(checked.ok){
+                            const auto &actual=result.state.candidate;
+                            const bool matches=operation==MetadataEditOp::Withdraw?!result.state.found:
+                                result.state.found&&result.state.revision>revision&&
+                                actual.providerId==choice.providerId&&actual.externalNamespace==choice.externalNamespace&&
+                                actual.externalId==choice.externalId&&actual.kind==choice.kind&&
+                                actual.season==choice.season&&actual.episode==choice.episode;
+                            if(matches&&result.status.ok)result.status={true,checked.http,"Zuordnung im Core bestätigt"};
+                            else if(result.status.ok)result.status={false,checked.http,"Gespeicherte Zuordnung stimmt nicht mit der Auswahl überein"};
+                        }else if(result.status.ok)result.status={false,checked.http,"Schreibvorgang erfolgt, aktueller Stand nicht bestätigt"};
+                    }
+                    return result;
+                },cancel);
+        }catch(const std::exception &){
+            metadataEditNotice="Metadatenauftrag konnte nicht gestartet werden";
+        }
+    }
+
+    void openMetadataEditor(const Recording &rec)
+    {
+        ++metadataEditGeneration;metadataEditActive=true;metadataEditReadPending=true;metadataEditKnown=false;
+        metadataEditRecording=rec;metadataEditRow={};metadataEditState={};metadataEditFrame={};
+        metadataEditChoice={};metadataEditHistory.clear();metadataEditKeyboard={};
+        metadataEditKeyboard.query=rec.baseName;metadataEditSeries=false;
+        metadataEditOrigin=gCoreUrl;metadataEditProfile=deviceProfilePath();
+        metadataEditNotice="Aktuelle Zuordnung wird gelesen …";
+        startMetadataEdit(MetadataEditOp::Read);
+    }
+
+    bool finishMetadataEditor()
+    {
+        if(!metadataEditJob.valid()||metadataEditJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+        try{
+            auto result=metadataEditJob.get();
+            const bool write=result.operation==MetadataEditOp::Assign||result.operation==MetadataEditOp::Withdraw;
+            if(write){
+                ++detailGeneration;recordingDetailImages.clear();detailCastCache.clear();
+                ++detailCastSerial;detailPortraitDenied=false;recordingMeta.clear();cancelGenreRead();
+            }
+            if(metadataEditActive&&result.generation==metadataEditGeneration){
+                if(result.readback){
+                    metadataEditRow=std::move(result.row);metadataEditState=std::move(result.state);
+                    metadataEditKnown=true;
+                }else if(write||result.operation==MetadataEditOp::Read){
+                    metadataEditKnown=false;
+                    if(result.status.http==401||result.status.http==403)metadataEditState={};
+                }
+                if(result.status.ok&&!write&&result.operation!=MetadataEditOp::Read){
+                    metadataEditHistory.push_back(metadataEditFrame);
+                    metadataEditFrame.page=result.operation==MetadataEditOp::Search?MetadataEditPage::Candidates:
+                        result.operation==MetadataEditOp::Seasons?MetadataEditPage::Seasons:MetadataEditPage::Episodes;
+                    metadataEditFrame.candidates=std::move(result.page);metadataEditFrame.selected=0;
+                    metadataEditNotice=metadataEditFrame.candidates.candidates.empty()?"Keine passenden Treffer":
+                        std::to_string(metadataEditFrame.candidates.candidates.size())+" Treffer"+
+                        (metadataEditFrame.candidates.truncated?" · weitere Treffer, Suche eingrenzen":"");
+                }else if(result.status.ok){
+                    metadataEditNotice=write?result.status.message:"Aktuelle Zuordnung gelesen";
+                    if(write){metadataEditFrame={};metadataEditHistory.clear();}
+                }else{
+                    metadataEditNotice=(result.status.http>0?"HTTP "+std::to_string(result.status.http)+" · ":"")+result.status.message;
+                    if(write){
+                        // Return to the query; choosing a new candidate is a new explicit action.
+                        metadataEditFrame={};metadataEditHistory.clear();
+                    }
+                }
+            }
+        }catch(const std::exception &){
+            if(metadataEditActive&&!metadataEditReadPending){
+                metadataEditKnown=false;metadataEditNotice="Metadatenauftrag nicht bestätigt · Blau: Stand lesen";
+                metadataEditFrame={};metadataEditHistory.clear();
+            }
+        }
+        if(metadataEditActive&&metadataEditReadPending)startMetadataEdit(MetadataEditOp::Read);
+        return true;
+    }
+
+    void drawMetadataEditor()
+    {
+        fill(0,0,1599,899,kBackground);fill(0,0,1599,78,kSurface);
+        print(35,22,"VDR Suite",fontLarge,kText,226);
+        print(284,24,"AUFNAHMEN / METADATEN",fontBody,kMuted,1100);
+        print(90,105,metadataEditRecording.baseName,fontTitle,kText,1420);
+        const std::string current=metadataEditState.found?
+            "Manuell: "+metadataEditState.candidate.title+" · Revision "+std::to_string(metadataEditState.revision):
+            "Keine manuelle Zuordnung";
+        print(90,168,metadataEditKnown?current:metadataEditState.found?"Letzter Stand: "+current:
+            "Aktuelle Zuordnung noch nicht bestätigt",fontBody,kMuted,1420);
+        const auto page=metadataEditFrame.page;
+        if(page==MetadataEditPage::Query){
+            panel(90,220,1420,63,true,kCard);
+            print(110,237,metadataEditKeyboard.query.empty()?"Titel eingeben":metadataEditKeyboard.query,fontBody,kText,1380);
+            for(int i=0;i<int(suiteosd::SearchNavigation::Keys().size());++i){
+                const int x=90+(i%10)*142,y=303+(i/10)*73;
+                panel(x,y,128,64,i==metadataEditKeyboard.key,kCardAlt);
+                const auto key=metadataEditKeyboard.KeyLabel(i);
+                print(x+43,y+13,key==" "?"␣":key,fontLarge,kText,76);
+            }
+            print(90,688,metadataEditSeries?"Suchtyp: Serie":"Suchtyp: Film",fontBody,kFocus,600);
+            print(720,688,metadataEditKnown&&metadataEditState.found?"1: Zuordnung entfernen":"",fontBody,kMuted,790);
+            print(90,744,"Rot: Suchen · Grün: Film/Serie · Gelb: Löschen · OK: Zeichen",fontSmall,kText,1420);
+            print(90,843,"Blau: Stand lesen · 2: Groß/Klein · 3: Text leeren · Zurück",fontBody,kText,1420);
+        }else if(page==MetadataEditPage::Confirm||page==MetadataEditPage::Withdraw){
+            const bool remove=page==MetadataEditPage::Withdraw;
+            print(90,246,remove?"Manuelle Zuordnung entfernen?":"Diesen Treffer dauerhaft zuordnen?",fontLarge,kFocus,1420);
+            print(90,325,remove?metadataEditState.candidate.title:metadataEditChoice.title,fontTitle,kText,1420);
+            if(!remove)print(90,399,metadataEditChoice.releaseDate+
+                (metadataEditChoice.kind=="episode"?" · "+metadataEditFrame.series.title+" · S"+
+                    std::to_string(metadataEditChoice.season)+" E"+std::to_string(metadataEditChoice.episode):""),
+                fontBody,kMuted,1420);
+            print(90,843,"OK: Bestätigen · Zurück: Abbrechen",fontBody,kText,1420);
+        }else{
+            const auto &items=metadataEditFrame.candidates.candidates;
+            const int count=int(items.size());
+            const int first=std::clamp(metadataEditFrame.selected-metadataEditVisible+1,0,
+                std::max(0,count-metadataEditVisible));
+            print(90,218,page==MetadataEditPage::Seasons?"Staffeln: "+metadataEditFrame.series.title:
+                page==MetadataEditPage::Episodes?"Folgen: "+metadataEditFrame.series.title+" · Staffel "+
+                    std::to_string(metadataEditFrame.season.season):"Suchtreffer",fontBody,kFocus,1420);
+            for(int i=first;i<count&&i<first+metadataEditVisible;++i){
+                const int y=265+(i-first)*75;
+                panel(90,y,800,66,i==metadataEditFrame.selected,kCardAlt);
+                print(108,y+8,items[i].title,fontBody,kText,765);
+                print(108,y+37,items[i].releaseDate+
+                    (items[i].kind=="episode"?" · S"+std::to_string(items[i].season)+" E"+std::to_string(items[i].episode):""),
+                    fontSmall,kMuted,765);
+            }
+            if(count>0){
+                const auto &selected=items[metadataEditFrame.selected];
+                print(930,265,selected.originalTitle,fontBody,kMuted,580);
+                const auto lines=suiteosd::HeroLines(selected.overview,fontBody,X(580));
+                for(int i=0;i<std::min(12,int(lines.size()));++i)
+                    print(930,310+i*32,lines[i],fontBody,kText,580);
+            }
+            const auto hint=page==MetadataEditPage::Candidates&&metadataEditSeries?
+                "OK: Staffeln · Gelb: Serie zuordnen · Zurück":
+                page==MetadataEditPage::Seasons?"OK: Folgen · Zurück":"OK: Treffer zuordnen · Zurück";
+            print(90,843,hint,fontBody,kText,1420);
+        }
+        print(90,789,metadataEditNotice,fontSmall,kFocus,1420);
+    }
+
+    eOSState metadataEditorKey(eKeys key)
+    {
+        const auto base=static_cast<eKeys>(key&~k_Repeat);
+        const auto page=metadataEditFrame.page;
+        if(base==kBack||base==kInfo){
+            if(metadataEditJob.valid()||metadataEditHistory.empty()){
+                metadataEditActive=false;metadataEditReadPending=false;++metadataEditGeneration;
+            }else{
+                metadataEditFrame=std::move(metadataEditHistory.back());metadataEditHistory.pop_back();
+                metadataEditNotice.clear();
+            }
+        }else if(!metadataEditJob.valid()){
+            if(page==MetadataEditPage::Query){
+                if(base==kUp)metadataEditKeyboard.MoveKey(0,-1);
+                else if(base==kDown)metadataEditKeyboard.MoveKey(0,1);
+                else if(base==kLeft)metadataEditKeyboard.MoveKey(-1,0);
+                else if(base==kRight)metadataEditKeyboard.MoveKey(1,0);
+                else if(base==kOk)metadataEditKeyboard.Type();
+                else if(base==kYellow)metadataEditKeyboard.Erase();
+                else if(base==kGreen)metadataEditSeries=!metadataEditSeries;
+                else if(base==k2)metadataEditKeyboard.uppercase=!metadataEditKeyboard.uppercase;
+                else if(base==k3)metadataEditKeyboard.query.clear();
+                else if(base==kBlue&&!(key&k_Repeat))startMetadataEdit(MetadataEditOp::Read);
+                else if(base==kRed&&!(key&k_Repeat)){
+                    if(metadataEditRow.id.empty()){metadataEditNotice="Blau: Aktuelle Aufnahmezuordnung lesen";}
+                    else if(metadataEditKeyboard.query.empty())metadataEditNotice="Bitte Titel eingeben";
+                    else startMetadataEdit(MetadataEditOp::Search);
+                }else if(base==k1&&metadataEditKnown&&metadataEditState.found&&!(key&k_Repeat)){
+                    metadataEditHistory.push_back(metadataEditFrame);metadataEditFrame.page=MetadataEditPage::Withdraw;
+                }
+            }else if(page==MetadataEditPage::Confirm||page==MetadataEditPage::Withdraw){
+                if(base==kOk&&!(key&k_Repeat)){
+                    if(!metadataEditKnown){
+                        metadataEditFrame={};metadataEditHistory.clear();startMetadataEdit(MetadataEditOp::Read);
+                    }else startMetadataEdit(page==MetadataEditPage::Withdraw?MetadataEditOp::Withdraw:MetadataEditOp::Assign);
+                }
+            }else{
+                auto &frame=metadataEditFrame;
+                const int count=int(frame.candidates.candidates.size());
+                if(base==kUp||base==kDown||base==kLeft||base==kRight){
+                    const int delta=base==kUp?-1:base==kDown?1:base==kLeft?-metadataEditVisible:metadataEditVisible;
+                    frame.selected=std::clamp(frame.selected+delta,0,std::max(0,count-1));
+                }else if(count>0&&!(key&k_Repeat)){
+                    const auto candidate=frame.candidates.candidates[frame.selected];
+                    if(page==MetadataEditPage::Candidates&&candidate.kind=="series"&&base==kOk){
+                        frame.series=candidate;startMetadataEdit(MetadataEditOp::Seasons);
+                    }else if(page==MetadataEditPage::Seasons&&base==kOk){
+                        frame.season=candidate;startMetadataEdit(MetadataEditOp::Episodes);
+                    }else if((base==kOk&&(candidate.kind=="movie"||candidate.kind=="episode"))||
+                             (base==kYellow&&candidate.kind=="series")){
+                        metadataEditChoice=candidate;
+                        metadataEditHistory.push_back(frame);frame.page=MetadataEditPage::Confirm;
+                    }
+                }
+            }
+        }
+        draw();return osContinue;
+    }
+
     bool handleDetailCast(eKeys base, const Recording *rec)
     {
         if (!rec) { detailCastNav.Close(); return false; }
         if(base==k0){openGenreEditor(*rec);draw();return true;}
+        if(base==k1){openMetadataEditor(*rec);draw();return true;}
         if (detailCastNav.active) {
             if (base == kOk) {
                 const auto &people = detailImageFor(*rec).metadata.people;
@@ -6211,6 +6493,9 @@ private:
         destroyHomeAnimation(); // mode transitions never retain a temporary strip
         suiteosd::PerfStage render("draw_begin","draw_end");
         ++fullDraws;
+        if(metadataEditActive){
+            restoreLivePreview();drawMetadataEditor();flushHomeOsd();return;
+        }
         if(genreEditActive){
             restoreLivePreview();drawGenreEditor();flushHomeOsd();return;
         }
@@ -6366,7 +6651,7 @@ public:
         if(!osd)return false;
         const bool dashboard=!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
         const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
-        const bool pending=genreEditJob.valid()||(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
+        const bool pending=metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
             ((dashboard||searchActive)&&searchJob.valid())||
             (searchActive&&(searchPublicArtJob.valid()||searchPublicPortraitJob.valid()))||
             (recordingDetail&&(detailJob.valid()||detailArtworkJob.valid()||portraitJob.valid()))||
@@ -6399,6 +6684,7 @@ public:
         nativeHome.retireDetail(std::move(searchPublicArtJob));nativeHome.retireDetail(std::move(searchPublicPortraitJob));
         genreCancel->store(true);nativeHome.retireDetail(std::move(genreJob));
         nativeHome.retireDetail(std::move(genreEditJob));
+        nativeHome.retireDetail(std::move(metadataEditJob));
         nativeHome.retireDetail(std::move(detailJob));
         nativeHome.retireDetail(std::move(detailArtworkJob));
         nativeHome.retireDetail(std::move(portraitJob));
@@ -6533,7 +6819,13 @@ public:
         // Completion and visible pixel change are different facts. A stale,
         // identical or missing result still frees a slot for another card.
         if(homePosterJobs.size()<posterJobsBefore)scheduleVisibleHomePoster();
+        const bool metadataEditorChanged=finishMetadataEditor();
         const bool genreEditorChanged=finishGenreEditor();
+        if(metadataEditActive){
+            if(base!=kNone)return metadataEditorKey(key);
+            if(metadataEditorChanged)draw();
+            return osContinue;
+        }
         if(genreEditActive){
             if(base!=kNone)return genreEditorKey(key);
             if(genreEditorChanged)draw();
@@ -6545,7 +6837,7 @@ public:
         const bool canonicalDetailChanged=finishRecordingDetail();
         const bool artworkChanged=finishRecordingArtwork();
         const bool portraitChanged=finishRecordingPortrait();
-        const bool detailChanged=canonicalDetailChanged||artworkChanged||portraitChanged||genreEditorChanged;
+        const bool detailChanged=canonicalDetailChanged||artworkChanged||portraitChanged||genreEditorChanged||metadataEditorChanged;
         const bool cardChanged=finishRecordingCard();
         if(recordingsActive&&!browserDetails&&!browserDeleteConfirm){
             if(seenNativeRevision!=nativeHome.snapshotRevision()){
