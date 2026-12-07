@@ -173,6 +173,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if number in movie_pngs:
                     return reply(movie_pngs[number],cache="no-store" if number==102 else "private, max-age=300")
                 return reply(png,cache="private, max-age=300")
+        if path=="/api/v1/genres/recordings" and q.get("genreId")==["series"]:
+            items=[{"recordingId":f"rec_{i:032x}","backendId":"default","title":f"Folge {i}",
+                    "preferredArtworkId":"a"*32,
+                    "cardMetadata":{"mediaType":"series","title":"Fixture Series","episodeName":f"Folge {i}",
+                                    "seasonNumber":1,"episodeNumber":i},
+                    "seriesGrouping":{"groupKey":"sg1_"+"a"*32,"folderTitle":"Fixture Series",
+                                      "nativeMetadataAvailable":True}} for i in (1,2)]
+            offset=int(q.get("offset",["0"])[0])
+            limit=int(q.get("limit",["100"])[0])
+            return reply({"items":items[offset:offset+limit],"page":{"totalCount":len(items),
+                         "offset":offset,"limit":limit,"hasMore":offset+limit<len(items)}})
         if path in ("/api/v1/genres","/api/v1/genres/recordings"):
             items=([{"genreId":"drama","label":"Drama","count":2}] if path.endswith("/genres") else
                    [{"kind":"recording","recordingId":f"rec_{i:032x}","backendId":"default",
@@ -293,11 +304,18 @@ def measure(mode):
                   {i for i,s,_ in t if s=="take"})>=6,60)
         for k in ("Right","Right","Left"): key(k)
         if mode=="fast":
-            # Movies are section 8, displayed in the bottom rail after five
-            # further Down presses. One artwork returns 503; verify five
-            # distinct actual pixels in the right card locations in one flush.
+            # Series is section 6. The existing collection navigation must
+            # open the canonical group and its season without another query.
+            for _ in range(3): key("Down")
+            stage("series_rail_ready")
             start=cursor()
-            for _ in range(5): key("Down")
+            key("Ok");stage("series_collection_open",start)
+            key("Ok");stage("series_season_open",start)
+            key("Back");key("Back")
+            print("NATIVE_SERIES_NAV PASS canonical group and season opened by remote keys",flush=True)
+            # Movies are now section 9. One artwork returns 503.
+            start=cursor()
+            for _ in range(3): key("Down")
             until("five movie posters in actual composed frame",
                   lambda t:any(s=="fixture_movie_posters_flushed" for _,s,_ in t[start:]),60)
             with core.lock:

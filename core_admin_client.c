@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <limits>
+#include <iterator>
 
 namespace suiteosd {
 namespace {
@@ -1284,7 +1285,7 @@ CoreStatus CoreAdminClient::publicRecordingArtwork(const CoreSearchRecording &ro
 }
 CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind kind,
     const std::string &key,int limit,int offset,int year,CoreHomePage &page) {
-    if(!hasDeviceCredential()||!safeId(backend)||limit<1||limit>30||offset<0)
+    if(!hasDeviceCredential()||!safeId(backend)||limit<1||limit>(kind==HomeKind::Genre?100:30)||offset<0)
         return (last_={false,0,"Geräteanmeldung oder Home-Abfrage ungültig"});
     const auto scope="?backendId="+queryEncode(backend);
     const auto pagination="&limit="+std::to_string(limit)+"&offset="+std::to_string(offset);
@@ -1299,6 +1300,7 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
         route="/api/v1/recordings"+scope+"&view=folders"+pagination;
         if(!key.empty())route+="&folderId="+queryEncode(key);
         break;
+    case HomeKind::Series: return (last_={false,0,"Serien benötigen die kanonische Gruppenprojektion"});
     case HomeKind::New: route="/api/v1/recordings"+scope+"&view=new"+pagination;break;
     case HomeKind::Movies: route="/api/v1/recordings"+scope+"&view=movies&movieReleaseYearFrom="+
         std::to_string(year-4)+"&movieReleaseYearTo="+std::to_string(year)+pagination;break;
@@ -1354,11 +1356,128 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
             card.completed=boolOf(item,"completed");
             if(card.key.rfind("rec_",0)!=0)return invalid();
             if(card.title.empty())return (last_={false,r.http,"Core-Lesevertrag ohne Aufnahmetitel"});
+            if(kind==HomeKind::Genre&&key=="series"){
+                auto *group=field(item,"seriesGrouping"),*meta=field(item,"cardMetadata");
+                card.seriesKey=stringOf(group,"groupKey");
+                if(card.seriesKey.rfind("sg1_",0)!=0||!validPublicArtworkId(card.seriesKey.substr(4)))return invalid();
+                card.nativeSeriesMetadata=boolOf(group,"nativeMetadataAvailable");
+                card.episodeTitle=stringOf(meta,"episodeName");
+                if(card.episodeTitle.empty())card.episodeTitle=stringOf(item,"title");
+                card.seriesTitle=stringOf(meta,"mediaType")=="series"?stringOf(meta,"title"):std::string{};
+                if(card.seriesTitle.empty()||strcasecmp(card.seriesTitle.c_str(),card.episodeTitle.c_str())==0)
+                    card.seriesTitle=stringOf(group,"folderTitle");
+                if(card.seriesTitle.empty())card.seriesTitle=card.title;
+                auto season=std::max<std::int64_t>(0,integerOf(meta,"seasonNumber",0));
+                card.episodeOrder=std::max<std::int64_t>(0,integerOf(meta,"episodeNumber",0));
+                // The Web uses the same manual hierarchy fields, including
+                // named special/custom groups and episode ranges.
+                auto *over=field(item,"seriesHierarchyOverride");
+                const auto type=stringOf(over,"groupType"),label=stringOf(over,"groupLabel");
+                const auto manualSeason=integerOf(over,"seasonNumber",0);
+                bool applied=false;
+                if(boolOf(over,"available")){
+                    if(type=="season"&&manualSeason>0){season=manualSeason;applied=true;}
+                    else if((type=="special"||type=="custom")&&!label.empty()){
+                        card.seasonKey=type+":"+label;card.seasonTitle=label;
+                        card.seasonOrder=integerOf(over,"sortOrder",0);
+                        if(card.seasonOrder==0)card.seasonOrder=type=="special"?500:750;
+                        applied=true;
+                    }
+                    if(applied){
+                        const auto ep=integerOf(over,"episodeStart",0),end=integerOf(over,"episodeEnd",0);
+                        if(ep>0)card.episodeOrder=ep;
+                        if(end>0&&end>=ep)card.episodeEnd=end;
+                    }
+                }
+                if(card.seasonKey.empty()){
+                    card.seasonKey="season:"+std::to_string(season);
+                    card.seasonTitle=season>0?"Staffel "+std::to_string(season):"Staffel unbekannt";
+                    card.seasonOrder=season>0&&season<=100000?season*10:1000000;
+                }
+            }
         }
         if(!safeId(card.key)||card.title.empty())return invalid();
         next.cards.push_back(std::move(card));
     }
     page=std::move(next);return last_;
+}
+
+CoreStatus CoreAdminClient::publicSeriesPage(const std::string &backend,CoreHomePage &page,const std::atomic<bool> &cancel) {
+    // Same genre membership and opaque grouping contract as the Web. Never
+    // enumerate native recording paths, title-match groups or fetch rich detail
+    // per member. Page until the authoritative total is complete.
+    std::map<std::string,CoreHomeCard> groups;
+    std::set<std::string> seen;
+    std::int64_t expected=-1;
+    auto invalid=[&](){return (last_={false,0,"Inkonsistente öffentliche Serienseite"});};
+    for(int offset=0;!cancel.load();){
+        CoreHomePage members;
+        const auto status=publicHomePage(backend,HomeKind::Genre,"series",100,offset,0,members);
+        if(!status.ok)return status;
+        if(expected<0)expected=members.total;
+        if(expected!=members.total||expected>std::numeric_limits<int>::max()||offset>expected||
+            members.cards.size()!=size_t(std::min<std::int64_t>(100,expected-offset))||
+            members.hasMore!=(members.nextOffset<expected))return invalid();
+        for(auto &member:members.cards){
+            if(!seen.insert(member.recording.id).second||member.seriesKey.empty())return invalid();
+            auto &group=groups[member.seriesKey];
+            if(group.key.empty()){
+                group.kind=CoreHomeCard::Kind::Series;group.key=member.seriesKey;group.title=member.seriesTitle;
+                group.nativeSeriesMetadata=member.nativeSeriesMetadata;
+            }else if(member.nativeSeriesMetadata&&!group.nativeSeriesMetadata){
+                group.title=member.seriesTitle;group.nativeSeriesMetadata=true;
+            }
+            if(group.recording.preferredArtworkId.empty()&&!member.recording.preferredArtworkId.empty())
+                group.recording=member.recording;
+            ++group.count;
+            const auto key=group.key+"/"+member.seasonKey;
+            auto season=std::find_if(group.children.begin(),group.children.end(),[&](const auto &v){return v.key==key;});
+            if(season==group.children.end()){
+                CoreHomeCard card;card.kind=CoreHomeCard::Kind::Season;card.key=key;
+                card.title=member.seasonTitle;card.seasonOrder=member.seasonOrder;
+                group.children.push_back(std::move(card));season=std::prev(group.children.end());
+            }
+            if(season->recording.preferredArtworkId.empty()&&!member.recording.preferredArtworkId.empty())
+                season->recording=member.recording;
+            member.title=member.episodeTitle.empty()?member.title:member.episodeTitle;
+            member.subtitle=member.episodeOrder>0?"Folge "+std::to_string(member.episodeOrder):std::string{};
+            if(member.episodeOrder>0&&member.episodeEnd>member.episodeOrder)
+                member.subtitle+="–"+std::to_string(member.episodeEnd);
+            ++season->count;season->children.push_back(std::move(member));
+        }
+        if(!members.hasMore)break;
+        if(members.nextOffset<=offset)return invalid();
+        offset=members.nextOffset;
+    }
+    if(cancel.load())return (last_={false,0,"Serienabfrage beendet"});
+    auto titleLess=[](const auto &a,const auto &b){
+        const int cmp=std::strcoll(a.title.c_str(),b.title.c_str());
+        return cmp!=0?cmp<0:a.key<b.key;
+    };
+    CoreHomePage result;
+    for(auto &entry:groups){
+        auto &group=entry.second;
+        for(auto &season:group.children){
+            std::sort(season.children.begin(),season.children.end(),[&](const auto &a,const auto &b){
+                if(a.episodeOrder!=b.episodeOrder){
+                    if(!a.episodeOrder)return false;
+                    if(!b.episodeOrder)return true;
+                    return a.episodeOrder<b.episodeOrder;
+                }
+                return titleLess(a,b);
+            });
+            season.subtitle=std::to_string(season.count)+(season.count==1?" Folge":" Folgen");
+        }
+        std::sort(group.children.begin(),group.children.end(),[&](const auto &a,const auto &b){
+            return a.seasonOrder!=b.seasonOrder?a.seasonOrder<b.seasonOrder:titleLess(a,b);
+        });
+        group.subtitle=std::to_string(group.children.size())+(group.children.size()==1?" Staffel":" Staffeln")+
+            " · "+std::to_string(group.count)+(group.count==1?" Folge":" Folgen");
+        result.cards.push_back(std::move(group));
+    }
+    std::sort(result.cards.begin(),result.cards.end(),titleLess);
+    result.total=result.nextOffset=int(result.cards.size());
+    page=std::move(result);return last_;
 }
 
 CoreStatus CoreAdminClient::homePage(const std::string &backend,HomeKind kind,
@@ -1375,6 +1494,7 @@ CoreStatus CoreAdminClient::homePage(const std::string &backend,HomeKind kind,
     case HomeKind::Genre:route="/api/metadata/genres/recordings?backend="+b+"&genre="+queryEncode(key)+pagination;break;
     case HomeKind::Folders: case HomeKind::Root:
         route="/api/vdr/recordings/folder?backend="+b+"&path="+queryEncode(key)+pagination;break;
+    case HomeKind::Series:return (last_={false,0,"Serien verwenden ausschließlich Public API v1"});
     case HomeKind::New:route="/api/vdr/recordings/query?backend="+b+"&sort=startTime&order=desc"+pagination;break;
     case HomeKind::Movies:route="/api/vdr/recordings/query?backend="+b+"&sort=movieReleaseDate&order=desc&movieReleaseYearFrom="+
         std::to_string(year-4)+"&movieReleaseYearTo="+std::to_string(year)+pagination;break;

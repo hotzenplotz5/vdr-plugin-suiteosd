@@ -169,3 +169,7 @@ Aufnahmeposter zeigen Titel bzw. Episodentitel ohne Aufnahmedatum oder generisch
 ## Durchlaufendes Live-TV-Senderkarussell (27.11.2026)
 
 Links/Rechts blättert über die vollständige vorhandene VDR-Kanalliste mit Wrap, die Auswahl steht stets mittig, Nachbarn und Jetzt/Danach folgen ihr. Die Auswahl startet analog zum Webfrontend keine Wiedergabe. OK öffnet den ausgewählten Sender im Vollbild; bei einem nicht eingeschalteten Sender zeigt der Vorschauplatz Logo und OK-Hinweis statt eines falschen Live-Bilds. Hoch im ersten Rail öffnet die Sidebar (Links ist für das Karussell reserviert); Rechts zurück, Runter zu den Rails. Einzelne Schritte erhalten eine kurze horizontale native Pixmap-Animation, Tastenwiederholung und fehlende Pixmap-Unterstützung nutzen den direkten Wechsel. Das restliche Layout und die Cache-/API-Architektur bleiben unverändert. Reale TV-Abnahme offen.
+
+## Maintainer-Bestätigung 07.12.2026
+
+Die vorhandene linke einklappbare Icon-Sidebar einschließlich Fokus, Beschriftungen und Bedienpfaden bleibt verbindlich erhalten. Webfrontend-Parität betrifft die Inhalte, Reihenfolge, Daten und mediengerechte Darstellung der Rails; keine Ablösung der nativen Sidebar durch Web-Navigation. Das bestehende 16:9-Layout und die native Live-TV-Vorschau bleiben Grundlage.

@@ -321,7 +321,7 @@ int main() {
     len=sizeof(bindTo);
     assert(getsockname(pairFd,reinterpret_cast<sockaddr*>(&bindTo),&len)==0);
     std::thread pairMock([&]{
-        for(int i=0;i<35;++i){
+        for(int i=0;i<36;++i){
             const int fd=accept(pairFd,nullptr,nullptr);assert(fd>=0);
             const auto req=readRequest(fd);
             assert(!req.headers.count("cookie")&&!req.headers.count("x-csrf-token"));
@@ -400,6 +400,10 @@ int main() {
                 }else if(i==34){
                     assert(req.path=="/api/v1/recordings?backendId=default&view=folders&limit=6&offset=0");
                     answer(fd,R"({"items":[{"kind":"folder","folderId":"folder-a","name":"Action","recordingCount":5,"representativeRecording":{"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},{"kind":"folder","folderId":"folder-b","name":"Other","recordingCount":2,"representativeRecording":{"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"other","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}],"page":{"offset":0,"limit":6,"totalCount":2,"hasMore":false}})");
+
+                }else if(i==35){
+                    assert(req.path=="/api/v1/genres/recordings?backendId=default&genreId=series&limit=100&offset=0&locale=de");
+                    answer(fd,R"({"items":[{"recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"B","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Zwei","seasonNumber":1,"episodeNumber":2},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true}},{"recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"A","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Eins","seasonNumber":1,"episodeNumber":1},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true}},{"recordingId":"rec_33333333333333333333333333333333","backendId":"default","title":"Special","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Special","seasonNumber":1,"episodeNumber":3},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true},"seriesHierarchyOverride":{"available":true,"groupType":"special","groupLabel":"Extras","episodeStart":1,"episodeEnd":2,"sortOrder":500}},{"recordingId":"rec_44444444444444444444444444444444","backendId":"default","title":"C","seriesGrouping":{"groupKey":"sg1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","folderTitle":"Serie B"}}],"page":{"offset":0,"limit":100,"totalCount":4,"hasMore":false}})");
                 }else{
                     const std::string base="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef/artwork";
                     const std::string backend=i>=25&&i<=28?"backend-b":"default";
@@ -502,6 +506,18 @@ int main() {
     auto updatedFolders=folders;
     updatedFolders.cards[0].recording.preferredArtworkId=std::string(32,'c');
     assert(!suiteosd::SameHomePage(folders,updatedFolders));
+    suiteosd::CoreHomePage series;
+    assert(reopened.publicSeriesPage("default",series,stop).ok);
+    assert(series.cards.size()==2&&series.cards[0].title=="Serie A");
+    const auto &group=series.cards.front();
+    assert(group.kind==suiteosd::CoreHomeCard::Kind::Series&&group.count==3&&group.children.size()==2);
+    assert(group.recording.preferredArtworkId==std::string(32,'b'));
+    assert(group.children[0].title=="Staffel 1"&&group.children[0].children[0].title=="Eins");
+    assert(group.children[0].children[1].title=="Zwei");
+    assert(group.children[1].title=="Extras"&&group.children[1].children[0].subtitle=="Folge 1–2");
+    assert(series.cards[1].children[0].title=="Staffel unbekannt");
+    auto changedSeries=series;changedSeries.cards[0].children[0].children[0].title="Korrektur";
+    assert(!suiteosd::SameHomePage(series,changedSeries));
     pairMock.join();
     assert(suiteosd::loadDeviceProfile(vault,issuedCopy.origin,credential)&&credential.secret==issuedCopy.secret);
     pairingClient.setOrigin("https://other.invalid");

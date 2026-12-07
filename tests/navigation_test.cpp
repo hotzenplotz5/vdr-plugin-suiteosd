@@ -62,6 +62,7 @@ int main()
     n.Move(Direction::Down,6,4);
     assert(n.section==Navigation::kNew && n.firstVisibleSection==2 && n.Move(Direction::Select,6,4)==Activation::Recording);
     static_assert(Navigation::kRecommendation==Navigation::kNew+1);
+    static_assert(Navigation::kSeries==Navigation::kRecommendation+1&&Navigation::kGenres==Navigation::kSeries+1);
     n.Move(Direction::Left, 6, 4);
     assert(n.sideFocused);
     n.Move(Direction::Up, 6, 4);
@@ -141,8 +142,8 @@ int main()
         assert(all.section==section);
         assert(section>=all.firstVisibleSection&&section<all.firstVisibleSection+HomeLayout::rows);
     }
-    assert(all.firstVisibleSection==7);
-    for(int section=8;section>=1;--section){
+    assert(all.firstVisibleSection==Navigation::kSections-HomeLayout::rows);
+    for(int section=Navigation::kSections-2;section>=1;--section){
         all.Move(Direction::Up,12,5);
         assert(all.section==section);
         assert(section>=all.firstVisibleSection&&section<all.firstVisibleSection+HomeLayout::rows);

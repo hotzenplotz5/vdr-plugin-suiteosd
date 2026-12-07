@@ -14,8 +14,8 @@ enum class Activation { None, Close, Hero, ChannelNow, ChannelNext, Recording, M
 
 struct Navigation {
     static constexpr int kHomeVisibleCards = HomeLayout::columns;
-    static constexpr int kSections = 10; // hero, now, next, continue, new, recommendation, genres, folders, movies, recent
-    static constexpr int kContinue = 3, kNew = 4, kRecommendation=5, kGenres = 6, kFolders = 7, kMovies = 8, kRecent = 9;
+    static constexpr int kSections = 11; // hero, now, next, continue, new, recommendation, series, genres, folders, movies, recent
+    static constexpr int kContinue = 3, kNew = 4, kRecommendation=5, kSeries=6, kGenres = 7, kFolders = 8, kMovies = 9, kRecent = 10;
     static constexpr int kSidebarItems = 13;
     static constexpr int kClassicMenuItem = 12;
     static constexpr int kSearchItem = 11;

@@ -75,14 +75,20 @@ struct CoreGlobalSearch {
 std::string matchNativeRecording(const CoreSearchRecording &recording, const std::string &proof,
                                  const std::vector<std::string> &nativeNames);
 
-enum class HomeKind { Continue, Recent, New, Genres, Genre, Folders, Root, Movies };
+enum class HomeKind { Continue, Recent, New, Genres, Genre, Folders, Root, Movies, Series };
 struct CoreHomeCard {
-    enum class Kind { Recording, Genre, Folder, Root };
+    enum class Kind { Recording, Genre, Folder, Root, Series, Season };
     Kind kind = Kind::Recording;
     CoreSearchRecording recording;
     std::string key, title, subtitle, posterUrl;
     std::int64_t count = 0, position = -1, duration = -1;
     bool completed = false;
+    // Read-only public-v1 series presentation. Group/season keys are for UI
+    // navigation only; recording IDs remain the sole recording action identity.
+    std::string seriesKey, seriesTitle, episodeTitle, seasonKey, seasonTitle;
+    std::int64_t seasonOrder=1000000, episodeOrder=0, episodeEnd=0;
+    bool nativeSeriesMetadata=false;
+    std::vector<CoreHomeCard> children;
 };
 struct CoreHomePage {
     std::vector<CoreHomeCard> cards;
@@ -92,18 +98,21 @@ struct CoreHomePage {
 };
 // Compare the actual displayed Home projection, not the arrival of a new
 // HTTP response. Unchanged readbacks need no rail replacement or redraw.
-inline bool SameHomePage(const CoreHomePage &a,const CoreHomePage &b){
-    if(a.total!=b.total||a.nextOffset!=b.nextOffset||a.hasMore!=b.hasMore||a.cards.size()!=b.cards.size())return false;
-    for(size_t i=0;i<a.cards.size();++i){
-        const auto &x=a.cards[i],&y=b.cards[i];
+inline bool SameHomeCards(const std::vector<CoreHomeCard> &a,const std::vector<CoreHomeCard> &b){
+    if(a.size()!=b.size())return false;
+    for(size_t i=0;i<a.size();++i){
+        const auto &x=a[i],&y=b[i];
         auto projection=[](const CoreHomeCard &c){
             return std::tie(c.kind,c.key,c.title,c.subtitle,c.posterUrl,c.count,c.position,c.duration,c.completed,
                 c.recording.id,c.recording.backendId,c.recording.nativeId,c.recording.title,c.recording.subtitle,
                 c.recording.startTime,c.recording.artworkUrl,c.recording.preferredArtworkId,c.recording.description);
         };
-        if(projection(x)!=projection(y))return false;
+        if(projection(x)!=projection(y)||!SameHomeCards(x.children,y.children))return false;
     }
     return true;
+}
+inline bool SameHomePage(const CoreHomePage &a,const CoreHomePage &b){
+    return a.total==b.total&&a.nextOffset==b.nextOffset&&a.hasMore==b.hasMore&&SameHomeCards(a.cards,b.cards);
 }
 struct DevicePairing {
     std::string origin, requestId, userCode, token, state;
@@ -191,6 +200,7 @@ public:
         const std::string &kind={},bool homePreview=false,const std::string &exactArtworkId={});
     CoreStatus publicHomePage(const std::string &backend, HomeKind kind, const std::string &key,
                         int limit, int offset, int year, CoreHomePage &page);
+    CoreStatus publicSeriesPage(const std::string &backend,CoreHomePage &page,const std::atomic<bool> &cancel);
     CoreStatus homePage(const std::string &backend, HomeKind kind, const std::string &key,
                         int limit, int offset, int year, CoreHomePage &page);
     CoreStatus backends(std::vector<CoreItem> &items);

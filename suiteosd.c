@@ -1139,7 +1139,7 @@ private:
         std::string origin,profile,key;
     };
     struct HomeReadback { HomeRead request; suiteosd::CoreStatus status; suiteosd::CoreHomePage page; };
-    suiteosd::DispatchFuture<HomeReadback> homeReadJob;
+    suiteosd::DispatchFuture<HomeReadback> homeReadJob,homeSeriesJob;
     std::deque<HomeRead> homeReadQueue;
     struct HomePosterRead {
         std::string key,nativeId,assetId;
@@ -4878,6 +4878,7 @@ private:
         switch(section){
         case suiteosd::Navigation::kContinue:return "Weiterschauen";
         case suiteosd::Navigation::kNew:return "Neu aufgenommen";
+        case suiteosd::Navigation::kSeries:return "Serien";
         case suiteosd::Navigation::kGenres:return "Genres";
         case suiteosd::Navigation::kFolders:return "Aufnahmeordner";
         case suiteosd::Navigation::kRecommendation:return recommendedGenreTitle.empty()?"Genre-Empfehlungen":recommendedGenreTitle;
@@ -4890,6 +4891,7 @@ private:
         using suiteosd::HomeKind;
         switch(section){
         case suiteosd::Navigation::kContinue:return HomeKind::Continue;
+        case suiteosd::Navigation::kSeries:return HomeKind::Series;
         case suiteosd::Navigation::kGenres:return HomeKind::Genres;
         case suiteosd::Navigation::kFolders:return HomeKind::Folders;
         case suiteosd::Navigation::kRecommendation:return HomeKind::Genre;
@@ -4962,10 +4964,19 @@ private:
         for(int i=first;i<end;++i)page.cards.push_back(std::move(cards[i]));
         page.nextOffset=end;page.hasMore=end<int(cards.size());return true;
     }
+
     void launchHomeRead(){
-        if(homeReadJob.valid()||homeReadQueue.empty())return;
-        auto request=std::move(homeReadQueue.front());homeReadQueue.pop_front();
-        homeReadJob=suiteosd::dispatchAsync("rail_submit",[request]{
+        // Series inventory can require multiple pages. Keep the existing rail
+        // queue independent of its single cancellable worker.
+        auto launch=[&](auto &job,bool series){
+        if(job.valid())return;
+        auto it=std::find_if(homeReadQueue.begin(),homeReadQueue.end(),[&](const auto &req){
+            return (req.kind==suiteosd::HomeKind::Series)==series;
+        });
+        if(it==homeReadQueue.end())return;
+        auto request=std::move(*it);homeReadQueue.erase(it);
+        const auto cancel=detailCancel;
+        job=suiteosd::dispatchAsync("rail_submit",[request,cancel]{
             HomeReadback result;result.request=request;
             suiteosd::CoreAdminClient client(request.origin);
             suiteosd::DeviceCredential saved;
@@ -4973,10 +4984,15 @@ private:
                 result.status={false,0,"Keine Geräteanmeldung"};
                 return result;
             }
-            result.status=client.publicHomePage("default",request.kind,request.key,12,
+
+            if(request.kind==suiteosd::HomeKind::Series)
+                result.status=client.publicSeriesPage("default",result.page,*cancel);
+            else result.status=client.publicHomePage("default",request.kind,request.key,12,
                 request.offset,request.year,result.page);
             return result;
-        },detailCancel);
+        },cancel);
+        };
+        launch(homeReadJob,false);launch(homeSeriesJob,true);
     }
     void queueHomeRead(HomeRail &rail,int section,suiteosd::HomeKind kind,const std::string &key,int offset){
         rail.attempted=true;rail.loading=true; // keep the existing projection visible during normal readback
@@ -5031,9 +5047,10 @@ private:
         collection.selected=collection.first=0;
         queueHomeRead(collection.rail,-1,collection.kind,collection.key,collection.offset);
     }
-    bool finishHomeRead(){
-        if(!homeReadJob.valid()||homeReadJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
-        auto result=homeReadJob.get();
+
+    bool finishHomeRead(suiteosd::DispatchFuture<HomeReadback> &job){
+        if(!job.valid()||job.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+        auto result=job.get();
         HomeRail *rail=nullptr;int *selected=nullptr,*first=nullptr;
         if(result.request.section>=0){
             auto it=homeRails.find(result.request.section);
@@ -5074,9 +5091,16 @@ private:
                 if(it!=homeRails.end()&&!it->second.loading)it->second.attempted=false;
             }
         }
+
+        const bool seriesChanged=changed&&rail&&result.request.section==suiteosd::Navigation::kSeries;
+        if(seriesChanged){
+            if(rail->status.ok&&!rail->stale)suiteosd::homeTrace("series_rail_ready");
+            refreshSeriesCollections(*rail);
+        }
         launchHomeRead();
         if(!changed||!rail)return false;
-        if(!homeCollections.empty())return rail==&homeCollections.back().rail;
+        if(!homeCollections.empty())return rail==&homeCollections.back().rail||
+            (seriesChanged&&homeCollections.back().kind==suiteosd::HomeKind::Series);
         return result.request.section>=nav.firstVisibleSection&&
                result.request.section<nav.firstVisibleSection+HL::rows;
     }
@@ -5106,7 +5130,7 @@ private:
             for(int i=first;i<first+HL::visibleColumns(nav.sideFocused)&&i<int(rail.page.cards.size());++i){
                 const auto &card=rail.page.cards[i];
                 if((card.kind!=suiteosd::CoreHomeCard::Kind::Recording&&
-                    (card.kind!=suiteosd::CoreHomeCard::Kind::Folder||card.recording.preferredArtworkId.empty()))||
+                    card.recording.preferredArtworkId.empty())||
                    card.recording.id.rfind("rec_",0)!=0||
                    homePosterJobs.count(homePosterKey(card.recording)))continue;
                 const auto *cached=publicHomePoster(card.recording);
@@ -5276,17 +5300,17 @@ private:
                 const auto *poster=loaded&&loaded->poster.valid()?&loaded->poster:
                     native&&card.recording.id.empty()?&recordingPoster(*local,HL::posterW,HL::posterH):nullptr;
                 portraitCard(x,top,focus&&index==selected,poster);
-                const std::string subtitle=card.completed?"Angesehen":card.position>=0?playbackClock(card.position):std::string{};
-                const bool compact=!card.recording.preferredArtworkId.empty();
+                const std::string subtitle=!card.seriesKey.empty()?card.subtitle:card.completed?"Angesehen":card.position>=0?playbackClock(card.position):std::string{};
+                const bool compact=!card.recording.preferredArtworkId.empty()||!card.seriesKey.empty();
                 const std::string title=!compact&&loaded&&!loaded->detail.title.empty()?loaded->detail.title:
                     native&&card.recording.id.empty()?homeRecordingTitle(*local,card.title):card.title;
                 portraitTitle(x,top,title,subtitle,!compact&&loaded&&!loaded->detail.subtitle.empty()?loaded->detail.subtitle:
-                              native&&card.recording.id.empty()?homeRecordingEpisode(*local):card.subtitle);
+                              native&&card.recording.id.empty()?homeRecordingEpisode(*local):card.seriesKey.empty()?card.subtitle:std::string{});
                 if(card.duration>0&&card.position>=0){
                     cinemaProgress(x+9,top+HL::cardHeight-9,HL::cardWidth-18,int(100*std::clamp(double(card.position)/card.duration,0.0,1.0)));
                 }
             }else{
-                const auto *loaded=card.kind==suiteosd::CoreHomeCard::Kind::Folder?publicHomePoster(card.recording):nullptr;
+                const auto *loaded=!card.recording.preferredArtworkId.empty()?publicHomePoster(card.recording):nullptr;
                 if(loaded&&loaded->poster.valid()){
                     portraitCard(x,top,focus&&index==selected,&loaded->poster);
                     portraitTitle(x,top,card.title,card.subtitle);
@@ -5352,10 +5376,49 @@ private:
         cControl::Launch(new cSuiteReplayControl(nativeHome));
         return osEnd;
     }
+
+    // Project the already loaded canonical series tree into the existing
+    // collection stack. Opening a season needs no additional HTTP query.
+    static const suiteosd::CoreHomeCard *seriesNode(const std::vector<suiteosd::CoreHomeCard> &cards,const std::string &key){
+        for(const auto &card:cards){
+            if(card.key==key)return &card;
+            if(const auto *found=seriesNode(card.children,key))return found;
+        }
+        return nullptr;
+    }
+    void refreshSeriesCollections(const HomeRail &root){
+        for(auto &collection:homeCollections){
+            if(collection.kind!=suiteosd::HomeKind::Series)continue;
+            auto &rail=collection.rail;
+            rail.status=root.status;rail.stale=root.stale;rail.loading=false;
+            if(root.stale)continue;
+            const auto selection=collection.selected<int(rail.page.cards.size())?
+                rail.page.cards[collection.selected].key:std::string{};
+            const auto *node=root.status.ok?seriesNode(root.page.cards,collection.key):nullptr;
+            rail.page={};
+            if(node){
+                collection.title=node->title;rail.page.cards=node->children;
+                rail.page.total=rail.page.nextOffset=int(rail.page.cards.size());
+            }
+            int index=0;
+            for(int i=0;i<int(rail.page.cards.size());++i)if(rail.page.cards[i].key==selection){index=i;break;}
+            collection.selected=index;
+            collection.first=std::clamp(collection.first,std::max(0,index-HL::columns+1),index);
+        }
+    }
     void openHomeCard(const suiteosd::CoreHomeCard &card,bool resume=false){
         using Kind=suiteosd::CoreHomeCard::Kind;using suiteosd::HomeKind;
         if(card.kind==Kind::Recording){openHomeRecording(card,resume);return;}
+
         HomeCollection collection;
+        if(card.kind==Kind::Series||card.kind==Kind::Season){
+            collection.kind=HomeKind::Series;collection.key=card.key;collection.title=card.title;
+            collection.rail.attempted=true;collection.rail.status={true,200,""};
+            collection.rail.page.cards=card.children;
+            collection.rail.page.total=collection.rail.page.nextOffset=int(card.children.size());
+            suiteosd::homeTrace(card.kind==Kind::Series?"series_collection_open":"series_season_open");
+            homeCollections.push_back(std::move(collection));return;
+        }
         collection.kind=card.kind==Kind::Genre?HomeKind::Genre:
              card.kind==Kind::Root?HomeKind::Root:HomeKind::Folders;
         collection.key=card.kind==Kind::Root?"":card.key;collection.title=card.title;
@@ -5384,7 +5447,7 @@ private:
         print(homeLeft(),96,c.title,fontTitle,kText,985);
         drawCoreCards(c.rail,c.first,c.selected,190,true);
         print(155,600,"Links/Rechts: Auswahl · OK: Öffnen · Zurück",fontBody,kFocus,985);
-        print(155,650,"Gelb: Vorherige Seite · Blau: Nächste Seite",fontBody,kText,985);
+        if(c.kind!=suiteosd::HomeKind::Series)print(155,650,"Gelb: Vorherige Seite · Blau: Nächste Seite",fontBody,kText,985);
         if(!notice.empty())print(155,725,notice,fontSmall,kFocus,1390);
         drawCinematicSidebar();
     }
@@ -5735,7 +5798,7 @@ public:
         if(!osd)return false;
         const bool dashboard=!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
         const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
-        const bool pending=(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
+        const bool pending=(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
             ((dashboard||searchActive)&&searchJob.valid())||(recordingDetail&&(detailJob.valid()||portraitJob.valid()))||
             (recordingsActive&&!browserDetails&&!browserDeleteConfirm&&(cardJob.valid()||genreJob.valid()))||
             (timelineActive&&timelineDetails&&timelineArtworkJob.valid());
@@ -5769,7 +5832,7 @@ public:
         nativeHome.retireDetail(std::move(cardJob));nativeHome.retireDetail(std::move(publicFocusJob));
         nativeHome.closed();
         for(auto &entry:homePosterJobs)nativeHome.retireDetail(std::move(entry.second));
-        nativeHome.retireDetail(std::move(homeReadJob));nativeHome.retireDetail(std::move(searchJob));
+        nativeHome.retireDetail(std::move(homeReadJob));nativeHome.retireDetail(std::move(homeSeriesJob));nativeHome.retireDetail(std::move(searchJob));
         restoreLivePreview();
         delete osd;
         delete fontTitle;
@@ -5876,7 +5939,8 @@ public:
             ++homePosterRevision;
             if(!homeCollections.empty()){
                 auto &collection=homeCollections.back();
-                queueHomeRead(collection.rail,-1,collection.kind,collection.key,collection.offset);
+                if(collection.kind==suiteosd::HomeKind::Series)loadHomeRail(suiteosd::Navigation::kSeries);
+                else queueHomeRead(collection.rail,-1,collection.kind,collection.key,collection.offset);
             }
         }
         if(seenProgressRevision!=nativeHome.progressRevision()){
@@ -5886,7 +5950,9 @@ public:
                 if(it!=homeRails.end()){it->second.attempted=false;it->second.loading=false;it->second.requestId=0;}
             }
         }
-        const bool homeChanged=finishHomeRead();
+        const bool normalHomeChanged=finishHomeRead(homeReadJob);
+        const bool seriesHomeChanged=finishHomeRead(homeSeriesJob);
+        const bool homeChanged=normalHomeChanged||seriesHomeChanged;
         const auto posterJobsBefore=homePosterJobs.size();
         const auto posterChanged=finishHomePosters();
         // Completion and visible pixel change are different facts. A stale,
@@ -6041,7 +6107,7 @@ public:
                     const int first=nav.firstVisibleSection;
                     for(int section:{first+HL::rows,first-1})
                         if(section>=3&&section<suiteosd::Navigation::kSections){
-                            loadHomeRail(section);if(homeReadJob.valid())break;
+                            loadHomeRail(section);if(homeReadJob.valid()||homeSeriesJob.valid())break;
                         }
                 }
                 scheduleVisibleHomePoster();
