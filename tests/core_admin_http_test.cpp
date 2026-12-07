@@ -321,7 +321,7 @@ int main() {
     len=sizeof(bindTo);
     assert(getsockname(pairFd,reinterpret_cast<sockaddr*>(&bindTo),&len)==0);
     std::thread pairMock([&]{
-        for(int i=0;i<38;++i){
+        for(int i=0;i<40;++i){
             const int fd=accept(pairFd,nullptr,nullptr);assert(fd>=0);
             const auto req=readRequest(fd);
             assert(!req.headers.count("cookie")&&!req.headers.count("x-csrf-token"));
@@ -411,6 +411,11 @@ int main() {
                 }else if(i==37){
                     assert(req.path=="/api/v1/recordings?backendId=default&view=folders&limit=100&offset=0");
                     answer(fd,R"({"items":[{"kind":"folder","folderId":"folder-a","name":"Action","recordingCount":5},{"kind":"recording","recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"A"},{"kind":"recording","recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"B"}],"page":{"offset":0,"limit":100,"totalCount":3,"hasMore":false}})");
+
+                }else if(i==38||i==39){
+                    const int offset=i==38?0:1;
+                    assert(req.path=="/api/v1/recordings?backendId=default&view=folders&limit=100&offset="+std::to_string(offset));
+                    answer(fd,"{\"items\":[{\"kind\":\"recording\",\"recordingId\":\"rec_11111111111111111111111111111111\",\"backendId\":\"default\",\"title\":\"A\"}],\"page\":{\"offset\":"+std::to_string(offset)+",\"limit\":100,\"totalCount\":1000,\"hasMore\":true}}");
                 }else{
                     const std::string base="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef/artwork";
                     const std::string backend=i>=25&&i<=28?"backend-b":"default";
@@ -534,6 +539,9 @@ int main() {
     assert(rootFolders.cards.size()==2&&rootFolders.cards.front().kind==suiteosd::CoreHomeCard::Kind::Root);
     assert(rootFolders.cards.front().count==2&&rootFolders.cards.front().children[1].title=="B");
     assert(rootFolders.cards[1].key=="folder-a"&&!rootFolders.hasMore);
+    const auto previousRoot=rootFolders;
+    assert(!reopened.publicHomeDirectory("default",suiteosd::HomeKind::Folders,rootFolders,stop).ok);
+    assert(suiteosd::SameHomePage(previousRoot,rootFolders));
     pairMock.join();
     assert(suiteosd::loadDeviceProfile(vault,issuedCopy.origin,credential)&&credential.secret==issuedCopy.secret);
     pairingClient.setOrigin("https://other.invalid");

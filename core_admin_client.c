@@ -1382,6 +1382,7 @@ CoreStatus CoreAdminClient::publicHomeDirectory(const std::string &backend,HomeK
         CoreHomePage chunk;
         const auto status=publicHomePage(backend,kind,"",limit,offset,0,chunk);
         if(!status.ok)return status;
+        const auto before=seen.size();
         for(auto &card:chunk.cards){
             if(!seen.insert(card.key).second)continue;
             if(genres){
@@ -1390,7 +1391,7 @@ CoreStatus CoreAdminClient::publicHomeDirectory(const std::string &backend,HomeK
             else result.cards.push_back(std::move(card));
         }
         if(!chunk.hasMore)break;
-        if(chunk.nextOffset<=offset||chunk.nextOffset>1000000||chunk.cards.empty())
+        if(chunk.nextOffset<=offset||chunk.nextOffset>1000000||seen.size()==before)
             return (last_={false,0,"Home-Verzeichnisseiten ohne Fortschritt"});
         offset=chunk.nextOffset;
     }

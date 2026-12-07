@@ -1143,6 +1143,7 @@ private:
     std::deque<HomeRead> homeReadQueue;
     struct HomePosterRead {
         std::string key,nativeId,assetId,requestedArtworkId;
+        std::set<std::string> attemptedArtworkIds;
         suiteosd::Artwork poster;
         suiteosd::CoreSearchEvent detail;
         suiteosd::CoreStatus detailStatus,artStatus;
@@ -5168,7 +5169,16 @@ private:
                    homePosterJobs.count(homePosterKey(card.recording)))continue;
                 const auto *cached=publicHomePoster(card.recording);
                 if(!cached){candidate=&card.recording;return;}
-                if(!stale&&(cached->revision!=homePosterRevision||cached->requestedArtworkId!=card.recording.preferredArtworkId))stale=&card.recording;
+                // An older compact projection is still drawn while its
+                // authoritative SSE readback is pending. Do not fetch it again
+                // in the new revision. History rows without an explicit ID
+                // can reuse a known exact image and must not bounce against
+                // a neighboring recording rail with an explicit ID.
+                const auto &wanted=card.recording.preferredArtworkId;
+                const bool currentProjection=rail.attempted&&!rail.loading&&!rail.stale;
+                const bool unseenExact=!wanted.empty()&&wanted!=cached->assetId&&
+                    !cached->attemptedArtworkIds.count(wanted);
+                if(!stale&&currentProjection&&(cached->revision!=homePosterRevision||unseenExact))stale=&card.recording;
             }
         };
         if(!homeCollections.empty())scan(homeCollections.back().rail,homeCollections.back().first);
@@ -5199,6 +5209,7 @@ private:
         homePosterJobs.emplace(homePosterKey(row),suiteosd::dispatchAsync("poster_submit",[row,origin,profile,generation,revision,w,h,privateArtwork,names=std::move(names)]{
             HomePosterRead result;result.key=homePosterKey(row);result.generation=generation;result.revision=revision;
             result.requestedArtworkId=row.preferredArtworkId;
+            if(!row.preferredArtworkId.empty())result.attemptedArtworkIds.insert(row.preferredArtworkId);
             try {
             suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
             if(!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved))return result;
@@ -5278,7 +5289,9 @@ private:
             publicHomePosters.emplace(key,std::move(result));return key;
         }
         auto &cached=old->second;
+        if(cached.revision!=result.revision)cached.attemptedArtworkIds.clear();
         cached.revision=result.revision;cached.requestedArtworkId=std::move(result.requestedArtworkId);
+        cached.attemptedArtworkIds.insert(result.attemptedArtworkIds.begin(),result.attemptedArtworkIds.end());
         bool changed=false;
         if(denied){
             forgetComposite(cached.poster);cached.poster={};cached.detail={};
