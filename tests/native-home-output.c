@@ -57,6 +57,12 @@ public:
                 fixtureTimerMenu="fixture_native_timer_editor";
             if(std::strcmp(s,"Konfliktprüfung nicht verfügbar")==0)
                 fixtureConflictUnavailable=true;
+            if(std::strcmp(s,"Fixture native search timers")==0)
+                fixtureTimerMenu="fixture_epgsearch_direct";
+            else if(std::strcmp(s,"Fixture native search child")==0)
+                fixtureTimerMenu="fixture_epgsearch_child";
+            else if(std::strcmp(s,"Fixture native conflicts")==0)
+                fixtureTimerMenu="fixture_epgsearch_conflicts";
         }
         // Fixed fixture-only title markers, never log arbitrary strings.
         // Match the detail hero title row, not Home/genre labels.

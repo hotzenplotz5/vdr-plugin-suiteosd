@@ -247,7 +247,8 @@ def measure(mode):
     origin=f"http://127.0.0.1:{core.server_port}"
     # The actual native timer skin is exercised only in the fast 720p
     # fixture. Do not select or change the skin on a real system.
-    skin="OSDSkin = suiteosd\n" if mode=="fast" and args.recordings and args.size=="1280x720" else ""
+    search_owner_fixture=mode=="fast" and args.recordings and args.size=="1920x1080"
+    skin="OSDSkin = suiteosd\n" if mode=="fast" and args.recordings and args.size in ("1280x720","1920x1080") else ""
     (config/"setup.conf").write_text(f"PrimaryDVB = 1\n{skin}suiteosd.CoreURL = {origin}\nsuiteosd.LivePreview = 1\n")
     profile=config/"plugins/suiteosd/device-profiles.json"
     profile.write_text(json.dumps({origin:{"deviceId":"fixture-device","credentialId":"fixture-credential","secret":"fixture-secret"}}))
@@ -258,6 +259,7 @@ def measure(mode):
     command=[str(vdr/"vdr"),"-D-","--no-kbd","-c",str(config),"-v",str(folder/"video"),
              "--cachedir="+str(folder/"cache"),"--resdir="+str(folder/"resource"),"-E-",
              "-L",str(plugins),"-p",str(port),"-P","suiteosdtestoutput","-P","suiteosd"]
+    if search_owner_fixture: command.extend(["-P","epgsearch"])
     process=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                              text=True,errors="replace",bufsize=1,env={**os.environ,"LC_ALL":"C.UTF-8","VDR_SUITEOSD_TIMING":mode,"SUITEOSD_TEST_SIZE":args.size})
     cv=threading.Condition()
@@ -569,6 +571,30 @@ def measure(mode):
             stage("fixture_native_timer_active",start)
             assert svdrp_reply("LSTT ID")== (code,rows)
             print("NATIVE_TIMER_MENU PASS Suite columns, missing optional epgsearch, native toggle, editor and readback",flush=True)
+        if search_owner_fixture:
+            # No epgsearchonly wrapper is loaded. A real VDR menu from the
+            # named owner must open, not its general MainMenuAction.
+            core.hold=False
+            open_home()
+            key("Up")
+            for _ in range(5): key("Down")
+            start=cursor()
+            key("Ok");stage("fixture_epgsearch_direct",start)
+            start=cursor()
+            assert svdrp("HITK Ok")==250
+            stage("fixture_epgsearch_child",start)
+            start=cursor()
+            assert svdrp("HITK Back")==250
+            stage("fixture_epgsearch_direct",start)
+            assert svdrp("HITK Back")==250
+            open_home()
+            key("Up")
+            for _ in range(4): key("Down")
+            start=cursor()
+            key("Yellow");stage("fixture_epgsearch_conflicts",start)
+            assert svdrp("HITK Back")==250
+            open_home() # consumed handoff must not reopen the owner menu
+            print("NATIVE_EPGSEARCH_HANDOFF PASS direct service, child menu, conflict menu, one-shot return",flush=True)
     except Exception:
         # Preserve evidence in CI even if a non-gating scenario fails.
         with core.lock:
