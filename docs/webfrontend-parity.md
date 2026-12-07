@@ -77,6 +77,10 @@ Quellenbasis: [VDR-Suite main 52c67da](https://github.com/hotzenplotz5/vdr-suite
 - OSD-Session und erlaubter Backend-Kontext müssen mit den bestehenden Ownern zusammenpassen. Keine neue Authentisierung, kein pauschaler Root-/Device-Bypass, keine neuen Grants. Normale native VDR-Aktionen bleiben unabhängig. Native Such-/Detailprojektionen müssen dieselben Treffer, Titel, Reihenfolge und Paging-Semantik wie der vorhandene Dienst erhalten.
 - Der `cSkinDisplayMenu` ist ein passiver Renderer. Native Standardmenü-Tasten dürfen nicht durch einen erfundenen Skin-Key-Handler umgeleitet werden; klickbare Personen gehören in ein echtes VDR-Menü/OSD-Objekt.
 
+## Replay-Info: Cast-Artwork (07.12.2026)
+
+Die interaktive native Replay-Info lädt die sichtbaren kanonischen Porträts asynchron über denselben vorhandenen Artwork-Owner wie die Aufnahmeinfo (Web-Vorlage: `recordings2-hero-detail.js`, Cast-Leiste). Namen, Rollen, Auswahl und Personensuche bleiben unverändert. Erwartete Abnahme: erste sechs und nach Scrollen weitere Porträts, fehlende Bilder, 401/403, Schließen während Abruf und native Replay-Rückkehr. Implementiert; BUILD, PRODUCTION-INTEGRATION und REAL-VDR/TV NOT_VERIFIED. Kodi/Plex-Vergleich nicht erneut verifiziert.
+
 ## Akzeptanzmatrix OSD.8–11
 
 | Aspekt | Referenz / Prüfung |

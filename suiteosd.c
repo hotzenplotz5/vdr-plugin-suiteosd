@@ -453,11 +453,39 @@ const std::array<const char *, suiteosd::Navigation::kSidebarItems> kSidebar = {
 // pressed during replay. It displays canonical Suite data but leaves the
 // playback engine and transport keys entirely with cReplayControl.
 class NativeHomeCache;
-void retireRecordingDetail(NativeHomeCache *,suiteosd::DispatchFuture<RecordingDetailReadback>);
+struct PortraitReadback {
+    unsigned long serial=0;
+    std::string key;
+    suiteosd::Artwork image;
+    bool denied=false;
+};
+
+PortraitReadback readRecordingPortrait(unsigned long serial,const std::string &key,
+        const std::string &id,const suiteosd::CoreSearchRecording &recording,
+        const std::string &origin,const std::string &profile,
+        const std::shared_ptr<std::atomic<bool>> &cancel,int w,int h)
+{
+    PortraitReadback result;result.serial=serial;result.key=key;
+    try{
+        suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
+        if(cancel->load()||!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved))return result;
+        std::string bytes;
+        const auto status=client.publicRecordingArtwork(recording,bytes,nullptr,{},nullptr,{},false,id);
+        result.denied=status.http==401||status.http==403;
+        if(status.ok&&!cancel->load())result.image=suiteosd::LoadArtworkBytes(bytes,w,h);
+    }catch(const std::exception &){}
+    return result;
+}
+
+template<class T> void retireRecordingDetail(NativeHomeCache *,suiteosd::DispatchFuture<T>);
 class cSuiteReplayInfo final : public cOsdObject {
     NativeHomeCache *owner;
     Recording recordingIdentity;
     suiteosd::DispatchFuture<RecordingDetailReadback> readJob;
+    suiteosd::DispatchFuture<PortraitReadback> portraitJob;
+    suiteosd::CoreSearchRecording canonicalRow;
+    std::string portraitOrigin,portraitProfile;
+    bool portraitDenied=false;
     std::shared_ptr<std::atomic<bool>> cancel=std::make_shared<std::atomic<bool>>(false);
     std::string sourceStatus;
     cOsd *view = nullptr;
@@ -500,6 +528,32 @@ class cSuiteReplayInfo final : public cOsdObject {
                                Y(y) + (Y(h) - image.height) / 2), osdImage);
     }
 
+    void requestPortrait()
+    {
+        if(portraitDenied||portraitJob.valid()||canonicalRow.id.empty()||cancel->load())return;
+        std::set<std::string> visible;
+        const int end=std::min(int(detail.people.size()),castNav.first+suiteosd::CreditNavigation::visible);
+        for(int i=castNav.first;i<end;++i)
+            if(!detail.people[i].portraitArtworkId.empty())visible.insert("api:"+detail.people[i].portraitArtworkId);
+        for(int i=castNav.first;i<end;++i){
+            const auto id=detail.people[i].portraitArtworkId,key="api:"+id;
+            if(id.empty()||castCache.count(key))continue;
+            if(castCache.size()>=24){
+                for(auto it=castCache.begin();it!=castCache.end();++it)
+                    if(!visible.count(it->first)){castCache.erase(it);break;}
+            }
+            const auto stopped=cancel;
+            const int w=std::min(1024,X(88)),h=std::min(1024,Y(126));
+            try{
+                portraitJob=suiteosd::dispatchAsync("replay_portrait_submit",
+                    [key,id,row=canonicalRow,origin=portraitOrigin,profile=portraitProfile,stopped,w,h]{
+                        return readRecordingPortrait(0,key,id,row,origin,profile,stopped,w,h);
+                    },stopped);
+            }catch(const std::exception &){castCache[key]={};}
+            break;
+        }
+    }
+
 public:
     explicit cSuiteReplayInfo(const cRecording *recording,NativeHomeCache *cache):owner(cache)
     {
@@ -526,6 +580,7 @@ public:
     {
         suiteosd::SlowScope slow("MENU","replay_info_close",50000);
         cancel->store(true);retireRecordingDetail(owner,std::move(readJob));
+        retireRecordingDetail(owner,std::move(portraitJob));
         delete view;
         delete titleFont;
         delete bodyFont;
@@ -549,6 +604,7 @@ public:
         bodyFont = cFont::CreateFont("Sans", std::max(14, Y(24)));
         smallFont = cFont::CreateFont("Sans", std::max(12, Y(19)));
         const std::string origin=gCoreUrl,profile=deviceProfilePath();
+        portraitOrigin=origin;portraitProfile=profile;
         const auto rec=recordingIdentity;auto stopped=cancel;
         const int pw=std::min(1024,X(262)),ph=std::min(1024,Y(402)),fw=std::min(1024,X(1050)),fh=std::min(1024,Y(500));
         sourceStatus="Suite-Metadaten werden geladen …";detail.loading=true;
@@ -563,13 +619,15 @@ public:
     {
         suiteosd::SlowScope slow("RENDER","replay_info",50000);
         if (!view) return;
+        requestPortrait();
         box(0,0,1599,899,kBackground);
         box(0,0,1599,77,kSurface);
         label(36,25,"VDR Suite",bodyFont,kText,225);
         label(286,25,sourceStatus.empty()?"WIEDERGABE / AUFNAHMEINFO":sourceStatus,bodyFont,kMuted,1100);
         label(1430,25,formatTime(time(nullptr)),bodyFont);
         suiteosd::DrawRecordingHero(view,width,height,titleFont,bodyFont,smallFont,
-            detail,title,recorded,overview,heroFanart,heroPoster,descriptionScroll,&castNav,castCache);
+            detail,title,recorded,overview,heroFanart,heroPoster,descriptionScroll,&castNav,castCache,
+            true,detail.loading);
         box(17,817,1580,889,kSurface);
         label(56,837,castNav.active ? "OK: Person suchen · Links/Rechts: Auswahl" :
               "OK / Info / Zurück: Wiedergabe",bodyFont,kFocus,820);
@@ -577,17 +635,26 @@ public:
               "Runter / Blau: Personen",bodyFont,kText,610);
         {suiteosd::SlowScope flush("FLUSH","replay_info");view->Flush();}
     }
-    bool NeedsFastResponse() override {return cOsdObject::NeedsFastResponse()||suiteosd::fastDispatch(readJob.valid());}
+    bool NeedsFastResponse() override {return cOsdObject::NeedsFastResponse()||suiteosd::fastDispatch(readJob.valid()||portraitJob.valid());}
     eOSState ProcessKey(eKeys key) override
     {
         const eKeys base = static_cast<eKeys>(key & ~k_Repeat);
         suiteosd::SlowScope slow("KEY",base==kNone?"replay_idle":"replay_key");
         if(readJob.valid()&&readJob.wait_for(std::chrono::seconds(0))==std::future_status::ready){
             try{auto result=readJob.get();sourceStatus=result.image.status;
+                if(result.image.canonical)canonicalRow=std::move(result.row);
                 detail=std::move(result.image.metadata);heroPoster=std::move(result.image.poster);heroFanart=std::move(result.image.fanart);
                 if(!detail.overview.empty())overview=detail.overview;
                 castNav.Reconcile(int(detail.people.size()));
             }catch(const std::exception &){detail.loading=false;sourceStatus="Suite-Metadaten nicht verfügbar";}
+            Render();
+        }
+        if(portraitJob.valid()&&portraitJob.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+            try{
+                auto result=portraitJob.get();
+                if(result.denied){portraitDenied=true;castCache.clear();}
+                else castCache[result.key]=std::move(result.image);
+            }catch(const std::exception &){portraitDenied=true;}
             Render();
         }
         if (castNav.active) {
@@ -1127,7 +1194,7 @@ public:
 
 NativeHomeCache *skinReadOwner=nullptr;
 
-void retireRecordingDetail(NativeHomeCache *cache,suiteosd::DispatchFuture<RecordingDetailReadback> job){
+template<class T> void retireRecordingDetail(NativeHomeCache *cache,suiteosd::DispatchFuture<T> job){
     if(cache)cache->retireDetail(std::move(job));
 }
 
@@ -1259,12 +1326,6 @@ private:
     unsigned long detailGeneration=0;
     suiteosd::CreditNavigation detailCastNav;
     std::map<std::string, suiteosd::Artwork> detailCastCache;
-    struct PortraitReadback {
-        unsigned long serial=0;
-        std::string key;
-        suiteosd::Artwork image;
-        bool denied=false;
-    };
     suiteosd::DispatchFuture<PortraitReadback> portraitJob;
     std::string detailCastFile;
     unsigned long detailCastSerial=0;
@@ -2898,16 +2959,7 @@ private:
             const auto cancel=detailCancel;
             const int w=std::min(1024,X(88)),h=std::min(1024,Y(126));
             portraitJob=suiteosd::dispatchAsync("portrait_submit",[serial,key,id,recording=row->second,origin,profile,cancel,w,h]{
-                PortraitReadback result;result.serial=serial;result.key=key;
-                try{
-                    suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
-                    if(cancel->load()||!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved))return result;
-                    std::string bytes;
-                    const auto status=client.publicRecordingArtwork(recording,bytes,nullptr,{},nullptr,{},false,id);
-                    result.denied=status.http==401||status.http==403;
-                    if(status.ok&&!cancel->load())result.image=suiteosd::LoadArtworkBytes(bytes,w,h);
-                }catch(const std::exception &){}
-                return result;
+                return readRecordingPortrait(serial,key,id,recording,origin,profile,cancel,w,h);
             },cancel);
             break;
         }
