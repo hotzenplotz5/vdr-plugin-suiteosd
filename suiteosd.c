@@ -26,6 +26,7 @@
 #include "canonical_recording_skin.h"
 #include "search_navigation.h"
 #include "vendor/tvscraper/services.h"
+#include "vendor/epgsearch/conflict-info.h"
 
 #include <vdr/channels.h>
 #include <vdr/device.h>
@@ -89,6 +90,25 @@ int gPhotoViewMode = 1;
 char gCoreUrl[256] = "http://127.0.0.1:18080";
 char gDeviceName[129] = "VDR Suite OSD";
 std::atomic<unsigned long> gProfileRevision{1};
+
+// VDR must close the Home OSD before epgsearch constructs its own cOsdMenu.
+// The main-loop plugin handoff consumes this one-shot selection.
+enum class NativeEpgsearchMenu { None, Search, Conflicts };
+NativeEpgsearchMenu pendingEpgsearchMenu=NativeEpgsearchMenu::None;
+const char *epgsearchMenuService(NativeEpgsearchMenu menu)
+{
+    return menu==NativeEpgsearchMenu::Search?"Epgsearch-searchmenu-v1.0":
+        menu==NativeEpgsearchMenu::Conflicts?"Epgsearch-conflictmenu-v1.0":nullptr;
+}
+bool queueEpgsearchMenu(NativeEpgsearchMenu menu)
+{
+    auto *owner=cPluginManager::GetPlugin("epgsearch");
+    const char *service=epgsearchMenuService(menu);
+    if(!service||!owner||!owner->Service(service,nullptr))return false;
+    if(!cRemote::CallPlugin("suiteosd"))return false;
+    pendingEpgsearchMenu=menu;
+    return true;
+}
 
 std::string deviceProfilePath()
 {
@@ -5810,10 +5830,12 @@ private:
     }
     void drawHomeNotice()
     {
-        // No permanent instructional footer: keys and actions are unchanged.
-        if(!notice.empty()){
+        // A contextual shortcut is shown only while focusing the timer entries.
+        const bool timerFocus=nav.sideFocused&&(nav.sideIndex==4||nav.sideIndex==5);
+        if(!notice.empty()||timerFocus){
             fill(305,850,1550,888,0xFF061626u);
-            print(323,856,notice,fontSmall,kFocus,1200);
+            print(323,856,notice.empty()?"OK: Öffnen · Gelb: Timerkonflikte (epgsearch)":notice,
+                  fontSmall,kFocus,1200);
         }
     }
 
@@ -5934,13 +5956,15 @@ private:
                 // NOT the VDR core or VDR-Suite Public API v1.
                 // Prefer epgsearchonly's direct native search menu when
                 // installed; epgsearch itself is a usable local fallback.
-                const char *plugin = cPluginManager::GetPlugin("epgsearchonly")
-                    ? "epgsearchonly"
-                    : (cPluginManager::GetPlugin("epgsearch") ? "epgsearch" : nullptr);
-                if (plugin && cRemote::CallPlugin(plugin))
+                const bool directPlugin=cPluginManager::GetPlugin("epgsearchonly")!=nullptr;
+                if(directPlugin&&cRemote::CallPlugin("epgsearchonly"))return osEnd;
+                // The same native search list is provided by epgsearch itself,
+                // even if the optional epgsearchonly wrapper is not installed.
+                if(queueEpgsearchMenu(NativeEpgsearchMenu::Search))return osEnd;
+                if(cPluginManager::GetPlugin("epgsearch")&&cRemote::CallPlugin("epgsearch"))
                     return osEnd;
-                notice = plugin ? "Epgsearch-Menü konnte nicht geöffnet werden"
-                                : "Epgsearch-Plugin nicht installiert";
+                notice = directPlugin||cPluginManager::GetPlugin("epgsearch")?
+                    "Epgsearch-Menü konnte nicht geöffnet werden":"Epgsearch-Plugin nicht installiert";
             } else if (nav.sideIndex == suiteosd::Navigation::kMusicItem) {
                 // Native MP3 owns browsing, queue, replay and its own menu.
                 // VDR processes the queued plugin action after Home closes.
@@ -6327,6 +6351,10 @@ public:
             }else if(selectedHomeProgramme())homeProgrammeDetails=true;
             draw();return osContinue;
         }
+        if(base==kYellow&&nav.sideFocused&&(nav.sideIndex==4||nav.sideIndex==5)){
+            if(queueEpgsearchMenu(NativeEpgsearchMenu::Conflicts))return osEnd;
+            notice="Epgsearch-Konfliktmenü nicht verfügbar";draw();return osContinue;
+        }
         if (base == kRed) {
             openRecordingBrowser();
             draw();
@@ -6677,7 +6705,19 @@ public:
     const char *Version() override { return VERSION; }
     const char *Description() override { return tr(DESCRIPTION); }
     const char *MainMenuEntry() override { return tr("VDR Suite"); }
-    cOsdObject *MainMenuAction() override { suiteosd::homeTrace("main_menu_action");return new cSuiteHome(nativeHome); }
+    cOsdObject *MainMenuAction() override {
+        const auto requested=std::exchange(pendingEpgsearchMenu,NativeEpgsearchMenu::None);
+        if(requested!=NativeEpgsearchMenu::None){
+            auto *owner=cPluginManager::GetPlugin("epgsearch");
+            EpgSearchMenu_v1_0 menu{};
+            if(owner&&owner->Service(epgsearchMenuService(requested),&menu)&&menu.Menu)
+                return menu.Menu; // native VDR main loop owns Show, keys and destruction
+            if(owner&&requested==NativeEpgsearchMenu::Search)
+                if(auto *fallback=owner->MainMenuAction())return fallback;
+            Skins.QueueMessage(mtInfo,"Epgsearch-Menü nicht verfügbar");
+        }
+        suiteosd::homeTrace("main_menu_action");return new cSuiteHome(nativeHome);
+    }
     cMenuSetupPage *SetupMenu() override { return new cMenuSuiteOsdSetup(); }
     bool SetupParse(const char *Name, const char *Value) override
     {
