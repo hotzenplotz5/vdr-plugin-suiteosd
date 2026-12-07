@@ -1213,6 +1213,16 @@ private:
     unsigned long detailGeneration=0;
     suiteosd::CreditNavigation detailCastNav;
     std::map<std::string, suiteosd::Artwork> detailCastCache;
+    struct PortraitReadback {
+        unsigned long serial=0;
+        std::string key;
+        suiteosd::Artwork image;
+        bool denied=false;
+    };
+    suiteosd::DispatchFuture<PortraitReadback> portraitJob;
+    std::string detailCastFile;
+    unsigned long detailCastSerial=0;
+    bool detailPortraitDenied=false;
     struct GenreReadback {
         std::string key;
         suiteosd::CoreStatus status;
@@ -2705,7 +2715,7 @@ private:
         try{
             auto result=detailJob.get();
             if(result.generation!=detailGeneration)return true;
-            detailCastCache.clear();
+            detailCastCache.clear();++detailCastSerial;detailPortraitDenied=false;
             if(!result.row.id.empty())detailRows[result.fileName]=result.row;
             if(result.image.canonical){
                 suiteosd::homeTrace("recording_detail_canonical");
@@ -2719,9 +2729,60 @@ private:
         return true;
     }
 
+    bool finishRecordingPortrait(){
+        if(!portraitJob.valid()||portraitJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+        try{
+            auto result=portraitJob.get();
+            if(result.serial==detailCastSerial){
+                if(result.denied){detailPortraitDenied=true;detailCastCache.clear();}
+                else detailCastCache[result.key]=std::move(result.image);
+                if(!result.denied&&detailCastCache[result.key].valid())suiteosd::homeTrace("recording_portrait_ready");
+            }
+        }catch(const std::exception &){detailPortraitDenied=true;}
+        return true;
+    }
+    void requestRecordingPortrait(const Recording &rec,const RecordingDetailImage &image){
+        if(detailCastFile!=rec.fileName){
+            detailCastFile=rec.fileName;detailCastCache.clear();++detailCastSerial;detailPortraitDenied=false;
+        }
+        if(!image.canonical||portraitJob.valid()||detailPortraitDenied)return;
+        const auto row=detailRows.find(rec.fileName);
+        if(row==detailRows.end()||row->second.id.empty())return;
+        const auto &people=image.metadata.people;
+        std::set<std::string> visible;
+        for(int i=detailCastNav.first;i<int(people.size())&&i<detailCastNav.first+suiteosd::CreditNavigation::visible;++i)
+            if(!people[i].portraitArtworkId.empty())visible.insert("api:"+people[i].portraitArtworkId);
+        for(int i=detailCastNav.first;i<int(people.size())&&i<detailCastNav.first+suiteosd::CreditNavigation::visible;++i){
+            const auto id=people[i].portraitArtworkId,key="api:"+id;
+            if(id.empty()||detailCastCache.count(key))continue;
+            if(detailCastCache.size()>=24){
+                for(auto it=detailCastCache.begin();it!=detailCastCache.end();++it)
+                    if(!visible.count(it->first)){detailCastCache.erase(it);break;}
+            }
+            const auto serial=detailCastSerial;
+            const auto origin=gCoreUrl,profile=deviceProfilePath();
+            const auto cancel=detailCancel;
+            const int w=std::min(1024,X(88)),h=std::min(1024,Y(126));
+            portraitJob=suiteosd::dispatchAsync("portrait_submit",[serial,key,id,recording=row->second,origin,profile,cancel,w,h]{
+                PortraitReadback result;result.serial=serial;result.key=key;
+                try{
+                    suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
+                    if(cancel->load()||!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved))return result;
+                    std::string bytes;
+                    const auto status=client.publicRecordingArtwork(recording,bytes,nullptr,{},nullptr,{},false,id);
+                    result.denied=status.http==401||status.http==403;
+                    if(status.ok&&!cancel->load())result.image=suiteosd::LoadArtworkBytes(bytes,w,h);
+                }catch(const std::exception &){}
+                return result;
+            },cancel);
+            break;
+        }
+    }
+
     void drawRecordingDetailPage(const Recording &rec)
     {
         const auto &image = detailImageFor(rec);
+        requestRecordingPortrait(rec,image);
         const auto &detail = image.metadata;
         fill(0,0,1599,899,kBackground);
         fill(0,0,1599,78,kSurface);
@@ -5675,7 +5736,7 @@ public:
         const bool dashboard=!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
         const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
         const bool pending=(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
-            ((dashboard||searchActive)&&searchJob.valid())||(recordingDetail&&detailJob.valid())||
+            ((dashboard||searchActive)&&searchJob.valid())||(recordingDetail&&(detailJob.valid()||portraitJob.valid()))||
             (recordingsActive&&!browserDetails&&!browserDeleteConfirm&&(cardJob.valid()||genreJob.valid()))||
             (timelineActive&&timelineDetails&&timelineArtworkJob.valid());
         return suiteosd::fastDispatch(pending);
@@ -5703,6 +5764,7 @@ public:
         detailCancel->store(true);
         genreCancel->store(true);nativeHome.retireDetail(std::move(genreJob));
         nativeHome.retireDetail(std::move(detailJob));
+        nativeHome.retireDetail(std::move(portraitJob));
         nativeHome.retireDetail(std::move(timelineArtworkJob));
         nativeHome.retireDetail(std::move(cardJob));nativeHome.retireDetail(std::move(publicFocusJob));
         nativeHome.closed();
@@ -5808,7 +5870,7 @@ public:
         bool metadataChanged=false;
         if(seenRecordingRevision!=nativeHome.recordingRevision()){
             seenRecordingRevision=nativeHome.recordingRevision();metadataChanged=true;
-            ++detailGeneration;recordingDetailImages.clear();detailCastCache.clear();cinematicComposites.clear();recordingMeta.clear();cancelGenreRead();
+            ++detailGeneration;recordingDetailImages.clear();detailCastCache.clear();++detailCastSerial;detailPortraitDenied=false;cinematicComposites.clear();recordingMeta.clear();cancelGenreRead();
             publicFocusPreviews.clear();focusPending=true;
             for(auto &entry:homeRails){entry.second.attempted=false;entry.second.loading=false;entry.second.requestId=0;}
             ++homePosterRevision;
@@ -5831,7 +5893,9 @@ public:
         // identical or missing result still frees a slot for another card.
         if(homePosterJobs.size()<posterJobsBefore)scheduleVisibleHomePoster();
         const bool searchChanged=finishSearchRead();
-        const bool detailChanged=finishRecordingDetail();
+        const bool canonicalDetailChanged=finishRecordingDetail();
+        const bool portraitChanged=finishRecordingPortrait();
+        const bool detailChanged=canonicalDetailChanged||portraitChanged;
         const bool cardChanged=finishRecordingCard();
         if(recordingsActive&&!browserDetails&&!browserDeleteConfirm){
             if(seenNativeRevision!=nativeHome.snapshotRevision()){

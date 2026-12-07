@@ -159,6 +159,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return reply({"recordingId":rid,"backendId":"default","title":"Fixture",
                               "nativeMatchProof":proof,
                               "metadata":{"providerTitle":title,"releaseDate":"1973-12-16","overview":"Native OSD test",
+                                  "people":[{"name":"Fixture Actor","role":"actor","characterName":"Fixture Role","image":{"available":True,"artworkId":"d"*32,"width":400,"height":600}}],
                                   "preferredArtwork":{"available":True,"artworkId":"b"*32,"width":1920,"height":1080},
                                   "images":[{"orientation":"portrait","image":{"available":True,"artworkId":"a"*32,"width":400,"height":600}}]}})
             if len(fields)==6 and fields[5]=="artwork":
@@ -326,7 +327,8 @@ def measure(mode):
             stage("recording_detail_canonical",start)
             stage("recording_detail_artwork_ready",start)
             stage("fixture_original_title_flushed",start)
-            print("NATIVE_GENRE_DETAIL PASS exact identity, rejected mismatched same title, poster and fanart",flush=True)
+            stage("recording_portrait_ready",start)
+            print("NATIVE_GENRE_DETAIL PASS exact identity, rejected mismatched same title, poster, fanart and decoded person portrait",flush=True)
             # A manual metadata correction is represented by a new Core detail
             # and the existing recording invalidation. No observer key wakes it.
             with core.lock: core.metadata_title="Papillon (corrected fixture)"

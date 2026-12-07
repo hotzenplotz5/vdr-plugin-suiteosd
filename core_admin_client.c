@@ -1162,17 +1162,17 @@ CoreStatus CoreAdminClient::publicRecordingDetail(const CoreSearchRecording &row
             if(json_object_is_type(g,json_type_string))d.genres.emplace_back(json_object_get_string(g));
         }
     if(d.genres.empty()){auto genre=stringOf(meta,"genreText");if(!genre.empty())d.genres.push_back(std::move(genre));}
-    if(auto *people=field(meta,"people");json_object_is_type(people,json_type_array))
-        for(size_t i=0;i<json_object_array_length(people);++i){
-            auto *p=json_object_array_get_idx(people,i);
-            AddCredit(d,{stringOf(p,"name"),stringOf(p,"role"),stringOf(p,"characterName"),{}});
-        }
     // The final detail contract carries authenticated opaque image IDs. URLs
     // are presentation-only: never follow arbitrary URLs or local paths.
     const auto imageId=[](json_object *image){
         const auto id=stringOf(image,"artworkId");
         return boolOf(image,"available")&&validPublicArtworkId(id)?id:std::string{};
     };
+    if(auto *people=field(meta,"people");json_object_is_type(people,json_type_array))
+        for(size_t i=0;i<json_object_array_length(people);++i){
+            auto *p=json_object_array_get_idx(people,i);
+            AddCredit(d,{stringOf(p,"name"),stringOf(p,"role"),stringOf(p,"characterName"),{},imageId(field(p,"image"))});
+        }
     if(auto *images=field(meta,"images");json_object_is_type(images,json_type_array))
         for(size_t i=0;i<json_object_array_length(images);++i){
             auto *item=json_object_array_get_idx(images,i);

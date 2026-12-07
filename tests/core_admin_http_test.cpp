@@ -352,7 +352,7 @@ int main() {
                     answer(fd,R"({"items":[{"kind":"recording","backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","title":"I, Robot"}],"page":{"offset":0,"limit":20,"totalCount":11,"hasMore":false}})");
                 }else if(i==8){
                     assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef?backendId=default");
-                    answer(fd,R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","description":"Film","metadata":{"source":"manual","providerTitle":"Papillon","releaseDate":"1973-12-16","providerRuntimeMinutes":151,"genres":["Drama"],"people":[{"name":"Steve McQueen","role":"actor","characterName":"Henri Charrière"}],"preferredArtwork":{"available":true,"artworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","width":720,"height":1080,"url":"https://ignored.invalid/poster"},"images":[{"orientation":"landscape","image":{"available":true,"artworkId":"cccccccccccccccccccccccccccccccc","width":1920,"height":1080}},{"orientation":"portrait","image":{"available":true,"artworkId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]}})");
+                    answer(fd,R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","description":"Film","metadata":{"source":"manual","providerTitle":"Papillon","releaseDate":"1973-12-16","providerRuntimeMinutes":151,"genres":["Drama"],"people":[{"name":"Steve McQueen","role":"actor","characterName":"Henri Charrière","image":{"available":true,"artworkId":"dddddddddddddddddddddddddddddddd","url":"https://ignored.invalid/person"}}],"preferredArtwork":{"available":true,"artworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","width":720,"height":1080,"url":"https://ignored.invalid/poster"},"images":[{"orientation":"landscape","image":{"available":true,"artworkId":"cccccccccccccccccccccccccccccccc","width":1920,"height":1080}},{"orientation":"portrait","image":{"available":true,"artworkId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]}})");
                 }else if(i==9){
                     assert(req.path=="/api/v1/search/epg?backendId=default&query=Hobbit&limit=20&offset=20");
                     answer(fd,R"({"items":[{"kind":"epg","backendId":"default","eventId":"evt-a","channelId":"channel-a","title":"Young Sheldon","subtitle":"Hobbit","startTime":"2026-11-26T20:00:00Z","endTime":"2026-11-26T20:30:00Z"}],"page":{"offset":20,"limit":20,"totalCount":21,"hasMore":false}})");
@@ -455,6 +455,8 @@ int main() {
     assert(detail.recordingMetadata.runtime==151&&detail.recordingMetadata.genres.size()==1);
     assert(detail.recordingMetadata.people.size()==1&&detail.recordingMetadata.people.front().name=="Steve McQueen");
     assert(detail.posterArtworkId==std::string(32,'b')&&detail.fanartArtworkId==std::string(32,'c'));
+    assert(detail.recordingMetadata.people.front().portraitArtworkId==std::string(32,'d'));
+    assert(detail.recordingMetadata.people.front().portraitPath.empty());
     assert(reopened.publicSearch("default","Hobbit",true,20,20,publicResults).ok);
     assert(publicResults.epgTotal==21&&publicResults.epg[0].subtitle=="Hobbit");
     const auto denied=reopened.publicSearch("default","Ewan McGregor",false,20,0,publicResults);

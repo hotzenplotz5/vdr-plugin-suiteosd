@@ -123,7 +123,11 @@ inline void DrawRecordingHero(cOsd *osd, int width, int height,
         const bool focused = nav && nav->active && nav->selected==index;
         if (focused) rect(x-3,632,242,168,accent);
         rect(x,635,236,162,card);
-        if (!credit.portraitPath.empty()) {
+        if (!credit.portraitArtworkId.empty()) {
+            // API assets are pixels supplied by the detail owner, never local filenames.
+            const auto it=portraits.find("api:"+credit.portraitArtworkId);
+            if(it!=portraits.end())picture(it->second,x+8,648,88,126);
+        } else if (!credit.portraitPath.empty()) {
             auto it = portraits.find(credit.portraitPath);
             if(it==portraits.end()) {
                 if(portraits.size()>=24) portraits.clear();

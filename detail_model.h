@@ -12,6 +12,7 @@ namespace suiteosd {
 
 struct PersonCredit {
     std::string name, role, character, portraitPath;
+    std::string portraitArtworkId{};
 };
 
 // Own values only. No borrowed VDR or TVScraper pointers survive a service call.
@@ -79,6 +80,7 @@ inline void AddCredit(DetailMetadata &data, PersonCredit credit)
         if (std::tie(existing.name, existing.role, existing.character) !=
             std::tie(credit.name, credit.role, credit.character)) continue;
         if (existing.portraitPath.empty()) existing.portraitPath = credit.portraitPath;
+        if (existing.portraitArtworkId.empty()) existing.portraitArtworkId = credit.portraitArtworkId;
         return;
     }
     data.people.push_back(std::move(credit));
