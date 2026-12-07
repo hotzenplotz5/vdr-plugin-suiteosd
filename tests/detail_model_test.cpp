@@ -86,4 +86,17 @@ int main()
     assert(search.query.empty());
     search.Move(9, 12);
     assert(search.First() == 6);
+    search.OpenEvent();
+    search.ScrollDetailText(30,40);
+    assert(search.DetailTextFirst(40)==27&&search.selected==9);
+    search.ScrollDetailText(-1,40);
+    assert(search.DetailTextFirst(40)==26);
+    assert(search.DetailTextFirst(4)==0);
+    search.OpenPublicRecording();
+    assert(search.DetailTextFirst(40)==0&&search.selected==9);
+    search.ScrollDetailText(1,40);
+    assert(search.DetailTextFirst(40)==1);
+    search.OpenEvent();
+    assert(search.DetailTextFirst(40)==0&&search.BeginTimer());
+    assert(search.FinishTimer());
 }

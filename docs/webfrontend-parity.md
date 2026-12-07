@@ -85,6 +85,10 @@ Die interaktive native Replay-Info lädt die sichtbaren kanonischen Porträts as
 
 Referenz: Public-v1 Recording-Metadatenvertrag (`api/public-recording-metadata-detail.md`), Web `recordings2-hero-detail.js` (Dauer, Größe, Bewertung, Veröffentlichung) und `platform/helpers.js` (kanonische Metadatenprojektion). Gemeinsames OSD-Textmodell zeigt zusätzliche bekannte Fakten einschließlich Filmreihennamen; keine neue Zuordnungslogik. Lesende Akzeptanz: bekannte/fehlende Werte, gemessene Dauer getrennt von Providerlaufzeit, vollständige Scrollbarkeit im interaktiven Detail, Replay und passiven VDR-Renderer. IDs, Grants, Sortierung und Aktionen unverändert. Modell-/HTTP-Fixtures ergänzt, nicht ausgeführt; BUILD, PRODUCTION-INTEGRATION und REAL-VDR/TV NOT_VERIFIED. Filmreihenbrowser und Editoren bleiben offen. Kodi/Plex-Vergleich nicht erneut verifiziert.
 
+## Suchdetail-Textnavigation (07.12.2026)
+
+EPG- und Public-Aufnahmedetails ohne lokale VDR-Zuordnung bleiben lesend erreichbar und sind vollständig scrollbar; Zeilenposition sichtbar, Start am Anfang, Trefferfokus beim Zurück erhalten. Public-Aufnahmen verwenden die erweiterten kanonischen Detailfakten; zusätzliche Artwork-/Cast-Parität bleibt offen. Native Timerbestätigung bleibt unverändert. Navigationstest ergänzt; Ausführung, BUILD, PRODUCTION-INTEGRATION und REAL-VDR/TV NOT_VERIFIED.
+
 ## Akzeptanzmatrix OSD.8–11
 
 | Aspekt | Referenz / Prüfung |

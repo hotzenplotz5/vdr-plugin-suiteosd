@@ -4709,7 +4709,7 @@ private:
                             detailCastNav.Close();detailScroll=0;searchNav.page=suiteosd::SearchPage::Recording;
                         }else{
                             searchEvent=std::move(result.detail);
-                            searchNav.page=suiteosd::SearchPage::PublicRecording;
+                            searchNav.OpenPublicRecording();
                         }
                     }else{
                         globalSearch=std::move(result.results);
@@ -4816,6 +4816,13 @@ private:
         return false;
     }
 
+    std::vector<std::string> searchDetailLines() const
+    {
+        const auto text=searchNav.page==suiteosd::SearchPage::PublicRecording?
+            suiteosd::RecordingDetailText(searchEvent.recordingMetadata,searchEvent.description):
+            searchEvent.description;
+        return suiteosd::HeroLines(text,fontBody,X(1390));
+    }
     void drawSearch()
     {
         using suiteosd::SearchPage;
@@ -4845,18 +4852,17 @@ private:
         } else if (searchNav.page == SearchPage::Event||searchNav.page==SearchPage::PublicRecording) {
             print(90, 120, searchEvent.title, fontTitle, kText, 1410);
             print(90, 198, (searchEvent.channelName.empty()?"":searchEvent.channelName+" · ")+searchEvent.subtitle, fontBody, kMuted, 1410);
-            print(90,230,searchEvent.startTime,fontSmall,kMuted,1410);
-            std::istringstream words(searchEvent.description);
-            std::string word, line;
-            int y = 267;
-            while (words >> word && y < 730) {
-                const auto candidate = line.empty() ? word : line + " " + word;
-                if (!line.empty() && fontBody && fontBody->Width(candidate.c_str()) > X(1390)) {
-                    print(90, y, line, fontBody, kText, 1390);
-                    y += 36; line = word;
-                } else line = candidate;
-            }
-            if (y < 730) print(90, y, line, fontBody, kText, 1390);
+            const auto facts=searchNav.page==SearchPage::PublicRecording?
+                suiteosd::HeroFacts(searchEvent.recordingMetadata):std::string{};
+            print(90,230,searchEvent.startTime+(facts.empty()?"":" · "+facts),fontSmall,kMuted,1410);
+            const auto lines=searchDetailLines();
+            const int first=searchNav.DetailTextFirst(int(lines.size()));
+            const int end=std::min(first+suiteosd::SearchNavigation::detailVisibleLines,int(lines.size()));
+            for(int i=first;i<end;++i)
+                print(90,267+(i-first)*36,lines[i],fontBody,kText,1390);
+            if(int(lines.size())>suiteosd::SearchNavigation::detailVisibleLines)
+                print(90,733,"Text "+std::to_string(first+1)+"–"+std::to_string(end)+" / "+
+                    std::to_string(lines.size())+" · Pfeile: Scrollen",fontSmall,kMuted,1410);
             print(90, 768, searchNav.page==SearchPage::PublicRecording?
                   "Zurück: Suchergebnisse · Native Wiedergabezuordnung noch nicht verfügbar":
                   searchNav.timerConfirm?"OK: Timer bestätigen · Zurück: Abbrechen":
@@ -4959,6 +4965,8 @@ private:
                 }else if(base==kBack||base==kInfo){
                     searchNav.BackFromEvent();searchNotice.clear();
                 }
+            }else if(base==kUp||base==kDown||base==kLeft||base==kRight){
+                searchNav.ScrollDetailText(base==kUp||base==kLeft?-1:1,int(searchDetailLines().size()));
             }else if(base==kRed||base==kRecord){
                 if(searchNav.BeginTimer())searchNotice.clear();
             }else if(base==kBack||base==kInfo||base==kOk){
@@ -4967,6 +4975,8 @@ private:
         } else if (searchNav.page == SearchPage::PublicRecording) {
             if (base == kBack || base == kInfo || base == kOk)
                 searchNav.page = SearchPage::Results;
+            else if(base==kUp||base==kDown||base==kLeft||base==kRight)
+                searchNav.ScrollDetailText(base==kUp||base==kLeft?-1:1,int(searchDetailLines().size()));
         } else {
             if (base == kBack) closeSearch();
             else if (base == kRed) {
