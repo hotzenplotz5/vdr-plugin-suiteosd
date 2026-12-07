@@ -245,7 +245,10 @@ def measure(mode):
     server=threading.Thread(target=core.serve_forever,daemon=True)
     server.start()
     origin=f"http://127.0.0.1:{core.server_port}"
-    (config/"setup.conf").write_text(f"PrimaryDVB = 1\nsuiteosd.CoreURL = {origin}\nsuiteosd.LivePreview = 1\n")
+    # The actual native timer skin is exercised only in the fast 720p
+    # fixture. Do not select or change the skin on a real system.
+    skin="OSDSkin = suiteosd\n" if mode=="fast" and args.recordings and args.size=="1280x720" else ""
+    (config/"setup.conf").write_text(f"PrimaryDVB = 1\n{skin}suiteosd.CoreURL = {origin}\nsuiteosd.LivePreview = 1\n")
     profile=config/"plugins/suiteosd/device-profiles.json"
     profile.write_text(json.dumps({origin:{"deviceId":"fixture-device","credentialId":"fixture-credential","secret":"fixture-secret"}}))
     profile.chmod(0o600)
@@ -541,6 +544,31 @@ def measure(mode):
             key("Ok");stage("fixture_timer_stale",start)
             assert svdrp_reply("LSTT ID")== (code,rows)
             print("NATIVE_SEARCH_TIMER PASS cancel, create, duplicate, stale event, native LSTT readback",flush=True)
+            # VDR, not SuiteHome, owns the following menu keys.
+            # Verify the Suite skin output and actual VDR timer state.
+            key("Back");key("Back")
+            start=cursor()
+            assert svdrp("HITK Timers")==250
+            stage("fixture_native_timer_active",start)
+            stage("fixture_native_timer_conflict_unavailable",start)
+            start=cursor()
+            assert svdrp("HITK Red")==250
+            stage("fixture_native_timer_inactive",start)
+            off_code,off_rows=svdrp_reply("LSTT ID")
+            assert off_code==250 and len(off_rows)==1 and off_rows!=rows
+            assert not (int(off_rows[0].split(" ",1)[1].split(":",1)[0])&1),off_rows
+            start=cursor()
+            assert svdrp("HITK Red")==250
+            stage("fixture_native_timer_active",start)
+            assert svdrp_reply("LSTT ID")== (code,rows)
+            start=cursor()
+            assert svdrp("HITK Ok")==250
+            stage("fixture_native_timer_editor",start)
+            start=cursor()
+            assert svdrp("HITK Back")==250
+            stage("fixture_native_timer_active",start)
+            assert svdrp_reply("LSTT ID")== (code,rows)
+            print("NATIVE_TIMER_MENU PASS Suite columns, missing optional epgsearch, native toggle, editor and readback",flush=True)
     except Exception:
         # Preserve evidence in CI even if a non-gating scenario fails.
         with core.lock:

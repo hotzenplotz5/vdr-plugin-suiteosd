@@ -24,6 +24,8 @@ public:
 class TestOsd final : public cOsd {
     const char *fixtureTitle=nullptr;
     const char *fixtureSearch=nullptr;
+    const char *fixtureTimerMenu=nullptr;
+    bool fixtureConflictUnavailable=false;
     // Sample actual composited dirty rectangles from RenderPixmaps(), not
     // draw calls or HTTP/worker counters. Keep the last displayed pixels.
     std::array<tColor,6> moviePixels{};
@@ -45,6 +47,16 @@ public:
                 fixtureSearch="fixture_timer_duplicate";
             else if(std::strcmp(s,"Sendung nicht mehr im lokalen EPG vorhanden")==0)
                 fixtureSearch="fixture_timer_stale";
+        }
+        if(s){
+            // Distinguish the typed native timer row from a generic label.
+            if(x==73*Width()/1600&&y==232*Height()/900){
+                if(std::strcmp(s,"Aktiv")==0)fixtureTimerMenu="fixture_native_timer_active";
+                else if(std::strcmp(s,"Aus")==0)fixtureTimerMenu="fixture_native_timer_inactive";
+            }else if(std::strcmp(s,"Edit timer")==0)
+                fixtureTimerMenu="fixture_native_timer_editor";
+            if(std::strcmp(s,"Konfliktprüfung nicht verfügbar")==0)
+                fixtureConflictUnavailable=true;
         }
         // Fixed fixture-only title markers, never log arbitrary strings.
         // Match the detail hero title row, not Home/genre labels.
@@ -92,7 +104,8 @@ public:
                 movieReported=true;
             }
         }
-        for(const auto *marker:{fixtureTitle,fixtureSearch})if(marker){
+        for(const auto *marker:{fixtureTitle,fixtureSearch,fixtureTimerMenu,
+            fixtureConflictUnavailable?"fixture_native_timer_conflict_unavailable":nullptr})if(marker){
             if(const char *mode=std::getenv("VDR_SUITEOSD_TIMING")){
                 const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
                     std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -100,7 +113,8 @@ public:
                              mode,marker,static_cast<long long>(ns));
             }
         }
-        fixtureTitle=nullptr;fixtureSearch=nullptr;
+        fixtureTitle=nullptr;fixtureSearch=nullptr;fixtureTimerMenu=nullptr;
+        fixtureConflictUnavailable=false;
     }
 };
 class TestProvider final : public cOsdProvider {
