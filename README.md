@@ -1,6 +1,6 @@
 # VDR Suite OSD
 
-Ein eigenständiges natives VDR-Frontend für **VDR-Suite**. Das Plugin soll die Funktionen und installierten Addons der Suite am Fernseher per Fernbedienung verfügbar machen, ohne ein Ausgabeplugin zu forken.
+Die native TV-Bedien- und Darstellungsoberfläche des **lokalen VDR** für VDR-Suite. Das Plugin macht die Funktionen des lokalen VDR und installierte Suite-Addons am Fernseher per Fernbedienung verfügbar, ohne ein Ausgabeplugin zu forken. Kein Remote-TV-Client wie Samsung oder VIDAA.
 
 **Projektstatus:** erster Hardwaretest auf yaVDR mit VDR 2.8.3 und VAAPIVideo 1.10.1. Die vollständige visuelle und Stabilitätsabnahme steht aus.
 
@@ -8,12 +8,22 @@ Ein eigenständiges natives VDR-Frontend für **VDR-Suite**. Das Plugin soll die
 
 - **Kein Fork von vaapivideo:** Das Ausgabeplugin (z. B. vaapivideo oder softhddevice) bleibt Eigentümer von Video, Audio und OSD-Rendering.
 - **Suite-OSD ist ein VDR-Plugin:** Die VDR-Skin-API und eigene native Menüs sind die Darstellungs- und Bedienebene. Es ist **kein** eingebetteter HTML-Browser.
-- **Lokal zuerst:** VDR ist Eigentümer von Kanälen, EPG, Timern und Aufnahmen; `epgsearch` verwaltet die Suchtimer. Das Suite-OSD ruft diese Funktionen direkt lokal auf. Nur Suite-eigene Addons nutzen die dafür bereits vorhandenen Suite-/Agent-Dienste; Public API v1 bleibt für externe Clients.
+- **Lokaler VDR als verbindliche Produktgrenze:** Kanäle, EPG, Timer, Aufnahmewiedergabe, Aufnahmebearbeitung und Schnitt bleiben nativ; `epgsearch` verwaltet Suchtimer. Keine API-Migration dieser Funktionen, kein Remote-Live-TV, keine entfernte Aufnahmewiedergabe oder Remote-Timerverwaltung, kein eigener Player.
+- **Suite-eigene Funktionen:** Zentrale Suche, Metadaten, Artwork, Empfehlungen, Historie und Media Tools verwenden vorhandene Public API v1 und SSE. Der konfigurierbare Core-Daemon darf lokal oder entfernt laufen; Geräte-Pairing und Rechtevergabe im Web bleiben erhalten.
+- **Parität statt technischer Kopie:** Funktionale und optische Parität zum Webfrontend innerhalb dieses lokalen Umfangs. Musik über mp3 und Bilder über image_next ausschließlich in der Sidebar. Die [aktuelle Roadmap](docs/roadmap.md) und [Paritätsmatrix](docs/webfrontend-parity.md) sind maßgeblich; ältere Versionsabschnitte dokumentieren historische Nachweise.
 - **Addons statt Sonderfälle:** EPG, Timer, Aufnahmen, Suchtimer, Teletext, HbbTV, Image, Media Tools und weitere installierte Suite-Funktionen sollen dieselbe navigierbare TV-Oberfläche erhalten.
 - **Bestehende Komponenten wiederverwenden:** Teletext über vorhandene VDR-Plugins, HbbTV über vdr-plugin-web/cefbrowser/remotetranscode, Medienwiedergabe über nachgewiesene VDR-/Ausgabeplugin-Schnittstellen.
 - **Keine zusätzlichen Aktivierungs- oder Berechtigungsgates:** Vorhandene Suite-Autorisierung beibehalten; eine Addon-Beschreibung erzeugt keine eigenen Rechte.
 
-## Home-Performance (0.9.26-dev)
+## Aktueller Produktstand (07.12.2026)
+
+Produktcode: [4d7de19](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/commit/4d7de19ceb725346fba19f8d795604629362a200), [CI #311](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/47882896240): 14/14 Jobs erfolgreich, einschließlich VDR 2.8.3 und 2.8.4. Public-v1-Home-Reihen, zentrale Suche, Aufnahmedetails, Serien-/Staffelgruppen, manuelle Seriencover und Geräte-Pairing sind im Quellcode vorhanden. Lokale Timeranlage sowie Timer- und Suchtimer-Menüaufruf bleiben nativ. Vollständige Funktions-, Paket- und TV-Abnahme des aktuellen Kandidaten ist damit nicht nachgewiesen. Die Core-Gesamt-CI ist separat noch nicht vollständig erfolgreich.
+
+## Historische Implementierungsnachweise
+
+Die nachfolgenden versionsbezogenen Abschnitte beschreiben ihre jeweiligen damaligen Stände; frühere Human-Login-, Socket-, Artwork- oder fehlende Home-Implementierungsbeschreibungen sind keine aktuellen Architekturvorgaben.
+
+### Home-Performance (0.9.26-dev)
 
 Die native VDR-Eingabewartezeit wird bei ausstehenden sichtbaren Home-/Detailaufträgen über `NeedsFastResponse()` bedarfsgerecht verkürzt (2.8.3/2.8.4: 1000 ms → 10 ms). Kein zusätzlicher Datenpolling-Thread, keine künstlichen Fernbedienungsereignisse. Ohne sichtbare Aufträge bleibt die normale VDR-Wartezeit erhalten. Der kalte Home-Aufruf rendert eine vorläufige dunkle Grundfläche, bis Snapshot und freigegebene Hintergrundgrafik bereitstehen. Beim Schließen werden noch laufende Lese-Futures an den Plugin-Lebenszyklus übergeben; laufende HTTP-Reads erhalten ein Abbruchsignal.
 

@@ -1,5 +1,48 @@
 # Suite-OSD – Roadmap
 
+Stand: 2026-12-07 · Verbindliche Konsolidierung des Maintainers · Repository `hotzenplotz5/vdr-plugin-suiteosd`, `main`.
+
+## Aktuelle Produktgrenze
+
+SuiteOSD bleibt die native TV-Bedien- und Darstellungsoberfläche des lokalen VDR. Ziel ist funktionale und optische Parität zum Webfrontend im lokalen Produktumfang, keine technische Kopie und kein weiterer Remote-TV-Client. Die [AGENTS.md](../AGENTS.md#5-native-architektur-public-api-v1-und-geräte-pairing) und [Architektur](architecture.md) sind verbindlich.
+
+- Native VDR-Owner: Kanäle, Live-TV, EPG, Timer, Aufnahmewiedergabe, Aufnahmebearbeitung, Schnitt und lokale Einstellungen. Suchtimer bleiben bei epgsearch. Vorhandene native VDR-/Plugin-Menüs und deren Aktionslogik verwenden und optisch integrieren; keine HTTP-Migration.
+- Suite-Core-Owner: zentrale Suche, Metadaten, Cover/Fanart, Mitwirkende, Serienzuordnung, Empfehlungen, Historie und Media Tools. Nur die hierfür erforderlichen bestehenden Public-v1-/SSE-Verträge integrieren; tatsächliche Vertragslücken beim jeweiligen Owner schließen. Ein entfernter Core-Daemon ist als Suite-Dienst zulässig, nicht als Remote-Wiedergabe-/Timer-Backend.
+- HbbTV/Teletext bleiben bei vorhandenen Plugins, Musik bei mp3, Bilder bei image_next. Musik und Bilder ausschließlich in der Sidebar; bestehende Galerie und einklappbare linke Sidebar erhalten. Kein eigener Player, Remote-Streaming, Remote-Live-TV, Remote-Aufnahmewiedergabe, Remote-Timer-/Suchtimer-Verwaltung oder Fork des Ausgabeplugins.
+- Bestehendes Geräte-Pairing, Rechtevergabe im Webfrontend, automatische Anmeldung und SSE vor Polling bleiben unverändert. Native Bedienung ist nicht von einer Core-Verbindung abhängig.
+
+## Aktueller Nachweisstand
+
+Produktcode: [SuiteOSD 4d7de19](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/commit/4d7de19ceb725346fba19f8d795604629362a200), [CI #311](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/47882896240): 14/14 erfolgreich, einschließlich VDR 2.8.3 und 2.8.4. Seriencover-Core: [2939263](https://github.com/hotzenplotz5/vdr-suite/commit/293926355b62a32f568255af1eac3a06e644df52), [API-Vertragstests #3515](https://github.com/hotzenplotz5/vdr-suite/actions/runs/47883257829) erfolgreich. [Core-Gesamt-CI #13954](https://github.com/hotzenplotz5/vdr-suite/actions/runs/47883257867) ist nicht vollständig erfolgreich (Build-Artefaktpfadprüfung); keine Core-Gesamtabnahme ableiten. Kein neuer Paket-/Installations- oder REAL-VDR/TV-Nachweis für diesen Produktcode. Detaillierte aktuelle Funktionsmatrix: [Webfrontend-Parität](webfrontend-parity.md).
+
+## Verbindlicher Restplan
+
+Die bestehenden Phasen-IDs bleiben erhalten; kein Neustart und keine neue API-Finalisierungsphase. Prioritäten beziehen sich auf die verbleibende Arbeit, nicht auf eine Wiederholung implementierter Features.
+
+| Phase | Priorität | Stand und verbleibende Umsetzung | Beobachtbarer Abschluss |
+| --- | --- | --- | --- |
+| OSD.0–7 | Basis / Restabnahme | Native Home-/Skin-/Menü-/Plugin-Basis, Galerie und Paketweg vorhanden. Native Kanal-/EPG-Bedienung, Plugin-Handoff, Settings und Ausgabeprovider vollständig prüfen. | Native Bedienbarkeit und Rückkehr zum TV, kompatible ABI, keine unnötigen API-Abhängigkeiten. |
+| OSD.8 | Hoch | Kanonische Aufnahmedetails vorhanden; fehlende Fakten, Galerie/Artwork, EPG-Detailverknüpfungen und konsistente Detail-/Replay-Ansicht vervollständigen. | Gleiche verfügbare Metadaten wie Web, native Aktionen, stabile Layouts und Fokus. |
+| OSD.9 | Hoch | Cast-Navigation und Portraits im interaktiven Detail vorhanden; Bildvollständigkeit und weitere Detail-/Replay-Einstiege prüfen. | Mitwirkende vollständig, navigierbar und korrekt verknüpft; keine blockierenden Bildabrufe. |
+| OSD.10 | Hoch | Personensuche vorhanden; Trefferumfang, Reihenfolge, Paging, Portraits und Ergebnisaktionen mit Web vergleichen. | Lokale Aufnahme exakt auflösen und abspielen, lokale EPG-Aktion ausführen, Fokus wiederherstellen. |
+| OSD.11 | Hoch | Globale Suche mit Aufnahmen/EPG/Personen vorhanden; vollständige Ergebnis-/Detailparität, insbesondere native Timeraktion aus EPG-Suchtreffern. | Gleiche fachliche Treffer, lesbare Detailansicht und erreichbare native Aktionen. |
+| OSD.12 | Hoch | Serien-/Staffel-/Episodenstruktur und manuelle Seriencover implementiert; reale Cover-/Titelparität, Filmreihen, Metadaten-/Genre-/Serienzuordnung und Cover-Editor ergänzen, soweit für TV-Parität benötigt. | Kanonische Auswahl und sichtbarer Readback wie Web; bestehende Suite-Owner statt zweiter Metadatenlogik. |
+| OSD.13 | Mittel | Lokale Aufnahme-Wiedergabe und Löschdialog vorhanden; Umbenennen, Verschieben, Ordnerwahl, Schnittmarken, Schnitt und Auswahlaktionen über native VDR-Owner im Suite-Design vervollständigen. | Tatsächliche native Aktion und Readback, keine Public-v1-Aufnahmebearbeitungs-Migration. |
+| OSD.14 | Hoch | Timer-Handoff, native Anlage aus EPG/Home, Duplikaterkennung und epgsearch-Handoff vorhanden. Timerliste, Editieren, Aktivieren/Deaktivieren, Löschen, Verzeichnisse, Konflikte, Suchtimer-Editor, Vorschau und Ergebnisaktionen in der vorhandenen nativen Bedienung vervollständigen/prüfen. | Alle vorgesehenen Timer-/Suchtimer-Aufgaben per Fernbedienung im Suite-Design nutzbar; vorhandene VDR-/epgsearch-Owner führen Aktionen aus, kein API-v1-Timer-/Suchtimer-Client. |
+| OSD.15 | Mittel | Media Tools: vorhandene Core-Verträge für Import, Prüfung, Konvertierung, Auftragsstatus/Fortschritt und Ergebnis nutzen; fehlende Suite-Einstellungen im vereinbarten Rechteumfang ergänzen. Musik/Bilder/HbbTV/Teletext nur bestehende native Owner/Handoffs. | Bedienbare Media-Tools-Jobs mit SSE und sichtbarem Readback; keine neue Geschäftslogik, kein Player. |
+| OSD.16 | Fortlaufend | Home: Inline-Random-Folder, verfügbare Cover vollständig, Ladezeiten, stabile Rails, Fokus, Detailgestaltung; lokale Wiedergabehistorie mit tatsächlichem Core-Fortschritt synchronisieren. Bestehende Performance-/Designkorrekturen und TV-Feedback aus den Nachweisen weiterführen. | Web-Reihenfolge und Datenparität, kein unnötiger Neuladevorgang, gemessene reale D-Pad-/Ladezeiten, freigegebenes Design. |
+| OSD.17 | Abschluss | Gemeinsame Debian-/Ubuntu-Paketierung und vollständige TV-/Fernbedienungsabnahme auf VDR 2.8.4 mit realem Ausgabeprovider; zuvor offene Basis-/Produktfunktionen schließen. | Separater UNIT/CONTRACT-, PRODUCTION-INTEGRATION-, BUILD-, CI-, PACKAGE/INSTALL- und REAL-VDR/TV-Nachweis. |
+
+OSD.14 ist ein natives Bedien-/Darstellungsarbeitspaket. Es verlangt keinen zweiten Timereditor, wenn das vorhandene native Menü die Aufgabe im Suite-Design erfüllt. VDRs vorhandene Peer-Semantik bleibt erhalten. Für epgsearch-Vorschau und Konflikte tatsächliche native Schnittstellen/Bedienpfade prüfen; nicht vorhandene Funktionalität ausdrücklich ausweisen, nicht ungeprüft eine neue API-Integration starten.
+
+Reihenfolge: offene Home-/Detail-/Suchparität und native Timer-/Suchtimerparität priorisieren, dann native Aufnahmebearbeitung, verbleibende Metadaten-/Media-Tools-Funktionen und lokale Historienrückmeldung. Performance und Regressionen laufend berücksichtigen; abschließende Geräteabnahme erst mit verifiziertem Paket. Keine neuen Branches, Gates oder Rechte.
+
+## Historische Entwicklungsnachweise
+
+Die nachfolgenden ursprünglichen Roadmap-Phasen, Messungen, CI-Links und Fortschrittsberichte bleiben zur Provenienz erhalten. Sie beschreiben den jeweiligen damaligen Stand; frühere offene Home-/Seriencover-Angaben, Human-Login-/Socket-Architektur oder technische API-Migrationsziele sind **keine aktuelle Arbeitsanweisung**. Bei Widersprüchen gelten die aktuelle Produktgrenze und der Restplan oben.
+
+### Ursprünglicher Roadmap-Stand
+
 Stand: 2026-11-26 · Basis: separates `hotzenplotz5/vdr-plugin-suiteosd` Repository, `main`. `vaapivideo` wird nicht geforkt.
 
 | Slice | Umsetzung | Beobachtbarer Abschluss |

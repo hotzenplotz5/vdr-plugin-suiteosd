@@ -109,30 +109,56 @@ ausdrücklicher Genehmigung des Maintainers.**
 
 ### Zuständigkeiten
 
+**Verbindliche Produktgrenze des Maintainers (07.12.2026): SuiteOSD bleibt
+die native TV-Bedien- und Darstellungsoberfläche des lokalen VDR. Es wird
+kein Remote-VDR-Client wie Samsung oder VIDAA.** Funktionale und optische
+Webfrontend-Parität bedeutet nicht technische Kopie oder vollständige
+Integration aller Public-v1-Routen.
+
 - SuiteOSD ist ein natives C++-VDR-Plugin (`suiteosd`), kein Browser und kein
-  Ausgabeplugin. Lokale Kanäle, EPG, Timer, Aufnahmen, Replay und native
-  Einstellungen verbleiben bei VDR, lokale Suchtimer bei epgsearch.
-  Native Funktionen direkt nutzen; kein unnötiger HTTP-Umweg oder Suite-Login.
-- Suite-eigene Funktionen (z. B. zentrale Suche, Historie, Empfehlungen,
-  Core-Addon-Aktionen) und entfernte Suite-Server über vorhandene Public API v1
-  und deren tatsächliche Owner anbinden. Bestehende native Plugin-/Service-
-  Schnittstellen für ihre belegten Zuständigkeiten erhalten; lokale Socket-
-  Anbindung ist kein Ersatz für Geräte-Pairing und Fernserver-Unterstützung.
+  eigener Video-/Audio-Ausgabeprovider. VDR und das vorhandene Ausgabeplugin
+  behalten ihre Zuständigkeit. Lokale Kanäle, EPG, Timer (Anlage, Änderung,
+  Aktivierung, Löschung, Konflikte), Aufnahmen (Wiedergabe, Bearbeitung,
+  Umbenennen, Verschieben, Löschen, Schnittmarken und Schnitt), Replay und
+  native Einstellungen bleiben bei VDR; Suchtimer samt Vorschau bei
+  epgsearch. Vorhandene native Menü-/Plugin-Wege, einschließlich VDR-eigener
+  SVDRP-Peer-Semantik, erhalten. Fehlende Bedienparität über native Owner
+  schließen, nicht durch Migration funktionierender Funktionen auf HTTP.
+- HbbTV und Teletext bleiben bei web/osdteletext, Musik beim nativen mp3-Plugin,
+  Bilder bei image_next. Musik und Bilder ausschließlich über ihre Sidebar-
+  Einstiege, keine Home-Rails. Kein eigener Player, Decoder, Streaming-Client,
+  Remote-Live-TV oder Remote-Aufnahmewiedergabe als SuiteOSD-Entwicklungsziel.
+- Suite-eigene Funktionen (z. B. zentrale Suche, Metadaten, Cover/Fanart,
+  Mitwirkende, Serienzuordnung, Empfehlungen, Historie einschließlich
+  Rückmeldung des tatsächlich beobachteten lokalen Wiedergabefortschritts,
+  Media Tools) über die vorhandene Public API v1 und SSE bzw. die belegten
+  zuständigen nativen Plugin-Services anbinden. Nur tatsächlich für diese
+  Funktionen benötigte API-Verträge integrieren; keine pauschale API-Migration,
+  keine zweite Geschäftslogik und keine neue API allein zur technischen Parität.
+- Ein konfigurierbarer lokaler oder entfernter Suite-Core-Daemon ist weiterhin
+  zulässig als Dienst für Suite-eigene Funktionen. Er macht das Plugin nicht
+  zum Remote-VDR-Client. Geräte-Pairing, Autorisierung, Serverprofile und
+  Kontexttrennung bleiben unverändert gültig. Ein fremder Backend-Treffer
+  darf nicht ungeprüft als lokal abspielbare Aufnahme oder lokaler Timer
+  behandelt werden.
 - Vor API-Änderungen reale Routen, DTOs, Backend-Kontexte, ID-Zuordnung,
   Grants, Fehler und Readback im Hauptrepo prüfen. Keine erfundenen Endpunkte,
   keine parallele API-/Auth-Architektur, keine direkten Core-Datenbank-/
   Konfigurationsschreibzugriffe, kein zweiter Suchindex und kein TVScraper-
   Vollscan als Ersatz für die bestehende gemeinsame Suche.
 - Native IDs nicht ungeprüft auf entfernte Backend-Aufnahmen anwenden.
-  Fehlende API-Verträge konkret nachweisen und tatsächlichen Owner einbeziehen,
-  keine vermeintliche Ersatzimplementierung als vollständige Parität melden.
+  Fehlende API-Verträge nur für die vereinbarten Suite-eigenen Funktionen
+  konkret nachweisen und tatsächlichen Owner einbeziehen; keine vermeintliche
+  Ersatzimplementierung als vollständige Parität melden.
 
 ### Verbindlicher Authentifizierungsauftrag des Maintainers
 
 **Keine Anmeldemasken in OSD-Ansichten. Geräte-Pairing wie bei Samsung und
 VIDAA. Kopplung ausschließlich über die Plugin-Einstellungen. Rechtevergabe
 über das Webfrontend. Dauerhafte automatische Anmeldung. Lokale und entfernte
-Daemons unterstützen. Mehrere Serverprofile architektonisch vorbereiten.**
+Suite-Core-Daemons für Suite-eigene Funktionen unterstützen. Mehrere
+Core-Serverprofile architektonisch vorbereiten. Keine Remote-VDR-Wiedergabe
+oder Remote-Timerverwaltung daraus ableiten.**
 
 - Vor Umsetzung die tatsächlichen Pairing-/Security-Verträge der Samsung-/
   VIDAA-Clients und der VDR-Suite Public API v1 lesen und wiederverwenden.
@@ -204,7 +230,9 @@ Plugin-Service-Mechanismen sind davon zu unterscheiden.
 
 ## 7. Funktionsparität und tatsächliche Abnahme
 
-- Bewährtes Webfrontend bleibt funktionaler Mindestmaßstab. Vor neuen oder
+- Bewährtes Webfrontend bleibt funktionaler und optischer Mindestmaßstab im
+  vereinbarten lokalen Produktumfang. Gleichwertige native VDR-/Plugin-
+  Funktionen erfüllen die funktionale Parität ohne API-Migration. Vor neuen oder
   migrierten Features kurze Akzeptanzmatrix erstellen: Eingaben, Trefferzahlen,
   Sortierung, Titel/Metadaten, IDs, Paging, Grants, Fehler, Aktionen und Readback.
   Keine zweite Fachlogik; native Ersatzdaten transparent als solche kennzeichnen.

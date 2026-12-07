@@ -1,4 +1,47 @@
-# Webfrontend-Parität – SuiteOSD nach dem ersten TV-Test
+# Webfrontend-Parität – SuiteOSD
+
+Stand: 2026-12-07 · Produktcode [4d7de19](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/commit/4d7de19ceb725346fba19f8d795604629362a200), Core [2939263](https://github.com/hotzenplotz5/vdr-suite/commit/293926355b62a32f568255af1eac3a06e644df52).
+
+## Maßstab und Abgrenzung
+
+Funktionale und optische Webfrontend-Parität **für den lokalen VDR**. Native VDR-/Plugin-Menüs und -Aktionen zählen als funktional integriert, wenn sie die Aufgabe per Fernbedienung erfüllen; keine zweite Fachlogik und keine Pflicht zur API-v1-Migration. Die Public API v1/SSE dient ausschließlich den vereinbarten Suite-eigenen Funktionen. Der Core-Daemon darf entfernt laufen, die lokale VDR-Wiedergabe und native Aktions-Ownership bleiben unverändert. Verbindlich: [AGENTS.md](../AGENTS.md), [Architektur](architecture.md), [Restplan](roadmap.md).
+
+## Aktuelle Funktionsmatrix
+
+Quellcode-Stand, keine pauschale Hardwareabnahme. Web-Owner-Dateien der ursprünglichen Matrix bleiben im historischen Teil nachlesbar.
+
+| Bereich | Aktueller Owner / Implementierungsstand | Noch zur Parität / Abnahme |
+| --- | --- | --- |
+| Home | Native Live-/EPG-Karten; Public-v1-Historie, neue Aufnahmen, Film-, Genre-, Ordner- und Serienreihen; asynchrone Poster und SSE | Inline-Random-Folder, alle verfügbaren Cover, Reihenfolge/Counts/Paging, reale Ladezeiten, Fokus-/Scrollstabilität |
+| Kanäle / Live-TV | Lokaler VDR, Live-Karussell und native Vorschau | Kanalansicht, Filter/Programm/Aktionen und reale Provider-Geometrie |
+| EPG | Native VDR-Timeline, Logos, Detail, Timeranlage | Detail-/Metadaten-/Personenparität, native Aktionen aus EPG-Suchtreffern, aktualisierte Anzeige |
+| Timer | Lokaler VDR: `kTimers`, Anlage aus Home/EPG, Duplikaterkennung und nativer Readback | Listen-/Formular-/Konflikt-/Verzeichnisparität, Edit/Activate/Delete und TV-Abnahme; vorhandene VDR-Menüs nutzen |
+| Suchtimer | Native `epgsearchonly`-/`epgsearch`-Menüübergabe | Editor, Vorschau, Filter, Verzeichnisse, Aktivierung/Löschung, Rückkehr und echte Readbacks über epgsearch prüfen |
+| Aufnahmenbrowser | Native VDR-Liste/Ordner, Public-v1-Genre-/Card-Projektion, lokale Wiedergabe und Löschdialog | Sortierung, Filter, Counts, Titel, Paging, Ordnerbilder, Mehrfachaktionen und Fokus |
+| Aufnahmedetails | Kanonische Public-v1-Details, Poster/Fanart, Cast-Portraits, nativer Fallback/Replay | Vollständige verfügbare Fakten/Bilder, einheitliche Darstellung, Cast- und Replay-Einstiege, reale Ladezeit |
+| Personen / Suche | Public-v1-Aufnahme-/EPG-Suche, Personenprojektion, Bildschirmtastatur und Paging | Vollständige Treffer-/Personenbildparität, lokale Wiedergabezuordnung und native EPG-Timeraktion |
+| Serien / Filmreihen | Public-v1-Serien-/Staffelgruppen mit manueller Hierarchie und neuem Seriencover-Vertrag | Reale Cover-Abdeckung, Filmreihen, manuelle Metadaten-/Genre-/Serien-/Cover-Editoren |
+| Aufnahmebearbeitung | Lokaler VDR, Löschdialog, native Replay-Keys | Umbenennen/Verschieben, Ordnerwahl, Schnittmarken/Schnitt, Mehrfachaktionen, Readback; keine Public-v1-Migration |
+| Wiedergabe / Historie | Lokaler VDR-Replay, Public-v1-Continue/Recent lesend, explizite lokale Resume-Übernahme | Tatsächlich beobachteten lokalen Fortschritt an den bestehenden Core-Historienowner zurückmelden, native Replay-Bedienung und Rückkehr prüfen |
+| Media Tools | Core-Settings teilweise vorhanden; Job-Oberfläche offen | Import, Prüfung, Konvertierung, Batch, Fortschritt, Ergebnis und SSE |
+| Bilder / Musik | image_next-Galerie und mp3-Handoff über Sidebar | Reale Galerie-/Diashow-/Menüabnahme; ausdrücklich keine Musik-/Bilder-Home-Rails |
+| HbbTV / Teletext | Vorhandene native Plugin-Handoffs | Farbtasten, Fokus, Video, Rückkehr und Stabilität am Gerät |
+| Einstellungen / Pairing | Native VDR-/Plugin-Einstellungen, Geräte-Pairing, Core-Verwaltung teilweise | Benötigte Suite-Settings, gültige Credentials nach Neustart/Reconnect, keine Human-Loginmaske; Rechtevergabe bleibt im Web |
+| Gestaltung / Performance | Native TrueColor-Skin und Home, begrenzte Caches, asynchrone Readbacks | Konsistenter Stil, lesbare TV-Texte, reale D-Pad-/Lade-/Flush-Messungen und Hardwareabnahme |
+
+## Nicht zum Paritätsumfang gehörend
+
+Keine Integration der Public-v1-Timer-/Suchtimer- oder Aufnahmebearbeitungs-API als Ersatz für native lokale VDR-Aktionen. Kein Remote-Live-TV, keine Remote-Aufnahmewiedergabe, keine Remote-Timerverwaltung, kein eigener Player/Streaming-Client. Keine Vollständigkeitsquote über alle Public-v1-Routen als Projektziel. Vorhandene native VDR-SVDRP-Peer-Funktionen bleiben erhalten. Zentrale Suche und Metadaten werden weiterhin über den bestehenden autorisierten Core-Kontext bezogen; fremde IDs dürfen keine ungeprüften lokalen Aktionen auslösen.
+
+## Nachweis und Abnahme
+
+[SuiteOSD CI #311](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/47882896240): 14/14 erfolgreich; [Core-API-Vertragstests #3515](https://github.com/hotzenplotz5/vdr-suite/actions/runs/47883257829) erfolgreich. Vollständige Core-CI noch rot ([#13954](https://github.com/hotzenplotz5/vdr-suite/actions/runs/47883257867)); keine neue Paket- oder TV-Abnahme nachgewiesen. Jeder offene Bereich benötigt seinen tatsächlichen Owner-/Aktions-/Readback-Nachweis gemäß AGENTS.md. Lokale Timer- und Aufnahmemutationen am realen VDR nur ausdrücklich autorisiert testen.
+
+## Historische Paritätsnachweise
+
+Die frühere Matrix und die datierten Fortschrittsberichte bleiben als Nachweise unverändert erhalten. Historische Human-Login-, Socket-, Artwork- oder fehlende Home-Beschreibungen sind durch die oben genannte Zielarchitektur und aktuelle Matrix überholt.
+
+### Ursprünglicher Stand nach dem ersten TV-Test
 
 Quellenbasis: [VDR-Suite main 52c67da](https://github.com/hotzenplotz5/vdr-suite/tree/52c67da2c74a2757785ded3eb3bccecc703756ce) und [SuiteOSD 0.9.5-dev, 8bcb0a1](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/tree/8bcb0a1406d02c5169543d4808a29e2718d52354). Hardwareevidenz: Nutzerfotos vom 25.11.2026 (Home, Live-Kanalinfo, EPG, Aufnahmen, Genre, Live-Vorschau, Replay, native Aufnahmeinfo). Quellenmatrix, keine vollständige Laufzeit- oder Einzelbutton-Abnahme.
 
