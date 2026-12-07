@@ -13,6 +13,8 @@
 #include "canonical_recording_skin.h"
 #include "web_palette.h"
 #include "pairing_dialog.h"
+#include "timer_menu_view.h"
+#include "vendor/epgsearch/conflict-info.h"
 #include "vendor/tvscraper/services.h"
 
 #include <vdr/channels.h>
@@ -364,6 +366,37 @@ class SuiteMenu final : public cSkinDisplayMenu {
             text(318,y+9,row.text,bodyFont,kWhite,963);
         }
     }
+    void drawTimerColumns(const TimerMenuCells &cells,int y,bool selectable)
+    {
+        for(size_t i=0;i<cells.size();++i){
+            const int x=73+timerMenuColumns[i],w=timerMenuColumns[i+1]-timerMenuColumns[i]-8;
+            tColor color=selectable?kWhite:kMuted;
+            if(i==0&&selectable)
+                color=cells[i]=="REC"?kRed:cells[i]=="Aktiv"?kGreen:cells[i]=="Wartet"?kYellow:kMuted;
+            text(x,y,cells[i],small,color,w);
+        }
+    }
+
+    void drawTimerConflictSummary(int x,int y,int w)
+    {
+        text(x,y,"TIMERKONFLIKTE",small,kCyan,w);
+        Epgsearch_lastconflictinfo_v1_0 info{};
+        cPlugin *owner=cPluginManager::GetPlugin("epgsearch");
+        // This service returns epgsearch's last cached check, not a new
+        // conflict calculation. No periodic query and no mutation.
+        if(!owner||!owner->Service("Epgsearch-lastconflictinfo-v1.0",&info)){
+            text(x,y+31,"Konfliktprüfung nicht verfügbar",small,kMuted,w);
+            return;
+        }
+        if(info.totalConflicts>0){
+            text(x,y+31,std::to_string(info.relevantConflicts)+" relevant · "+
+                std::to_string(info.totalConflicts)+" gesamt",small,kYellow,w);
+            if(info.nextConflict>0)
+                text(x,y+59,"Nächster: "+timeText(info.nextConflict),small,kYellow,w);
+        }else text(x,y+31,"Keine Konflikte gemeldet",small,kMuted,w);
+        text(x,y+87,"Letzter epgsearch-Stand",small,kMuted,w);
+    }
+
     void drawItems()
     {
         rect(25, 106, 1035, 697, kSurface);
@@ -373,7 +406,12 @@ class SuiteMenu final : public cSkinDisplayMenu {
             text(792, 135, sortLabel(), small, kMuted, 239);
         rect(49, 177, 985, 2, kLine);
 
-        const int rowTop = 190, rowHeight = 55;
+        const bool timerList=category==mcTimer;
+        const int rowTop=timerList?222:190,rowHeight=timerList?52:55;
+        if(timerList)
+            for(size_t i=0;i<timerMenuHeadings.size();++i)
+                text(73+timerMenuColumns[i],185,timerMenuHeadings[i],small,kMuted,
+                     timerMenuColumns[i+1]-timerMenuColumns[i]-8);
         for (int i = 0; i < maxRows; ++i) {
             const Row &row = rows[i];
             if (row.text.empty()) continue;
@@ -384,8 +422,10 @@ class SuiteMenu final : public cSkinDisplayMenu {
             } else {
                 rect(49, y + rowHeight - 4, 979, 1, kLine);
             }
-            drawTabbedRow(row.text, 73, y + 10, 935,
-                          !row.selectable ? kMuted : kWhite);
+            TimerMenuCells cells;
+            if(timerList&&NativeTimerMenuCells(row.text,cells))
+                drawTimerColumns(cells,y+10,row.selectable);
+            else drawTabbedRow(row.text,73,y+10,935,!row.selectable?kMuted:kWhite);
         }
         const int shown = std::min(maxRows, std::max(0, totalItems - firstItem));
         if (totalItems > maxRows) {
@@ -393,7 +433,8 @@ class SuiteMenu final : public cSkinDisplayMenu {
                  std::to_string(firstItem + shown) + " / " +
                  std::to_string(totalItems), small, kMuted, 365);
         }
-        drawPreview(1100, 126, 443, 645);
+        drawPreview(1100,126,443,timerList?485:645);
+        if(timerList)drawTimerConflictSummary(1100,650,443);
     }
 
     const char *selectionLabel() const
@@ -654,7 +695,8 @@ public:
             std::snprintf(range, sizeof(range), "%02d:%02d–%02d:%02d",
                           timer->Start() / 100, timer->Start() % 100,
                           timer->Stop() / 100, timer->Stop() % 100);
-            info.meta = range;
+            const auto day=cTimer::PrintDay(timer->Day(),timer->WeekDays(),false);
+            info.meta = std::string(*day?*day:"")+" · "+range;
             if (timer->Remote())
                 info.meta += "  ·  " + std::string(timer->Remote());
             if (timer->WeekDays())
@@ -662,6 +704,8 @@ public:
             if (timer->Recording()) info.description = "Aufnahme läuft";
             else info.description = timer->HasFlags(tfActive) ?
                 "Timer aktiviert" : "Timer deaktiviert";
+            info.description += "\nPriorität: "+std::to_string(timer->Priority())+
+                " · Lebensdauer: "+std::to_string(timer->Lifetime());
             info.hasDetail = true;
             pendingPreview = std::move(info);
             pendingPreviewIndex = index;

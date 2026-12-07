@@ -1,4 +1,5 @@
 #include "../skin_registration.h"
+#include "../timer_menu_view.h"
 #include <cassert>
 #include <memory>
 #include <string>
@@ -33,6 +34,18 @@ void FakeList::Add(FakeSkin *skin) {
 }
 struct TestSkin : FakeSkin { TestSkin() : FakeSkin("suiteosd") {} };
 int main() {
+    suiteosd::TimerMenuCells cells;
+    assert(suiteosd::NativeTimerMenuCells(">\t12\tMo 7\t20:15\t21:00\t@vdr: {Serie~TITLE}",cells));
+    assert(cells[0]=="Aktiv"&&cells[1]=="12"&&cells[2]=="Mo 7"&&
+           cells[3]=="20:15"&&cells[4]=="21:00"&&cells[5]=="@vdr: {Serie~TITLE}");
+    for(const auto &pair:std::array<std::pair<std::string,std::string>,3>{{{" ","Aus"},{"!","Wartet"},{"#","REC"}}}){
+        assert(suiteosd::NativeTimerMenuCells(pair.first+"\t1\tM-W-F--\t00:00\t00:30\tOrdner~Film",cells));
+        assert(cells[0]==pair.second&&cells[5]=="Ordner~Film");
+    }
+    assert(!suiteosd::NativeTimerMenuCells("Plugin row\tother",cells));
+    assert(!suiteosd::NativeTimerMenuCells("?\t1\tMo\t00:00\t00:30\tFilm",cells));
+    for(size_t i=1;i<suiteosd::timerMenuColumns.size();++i)
+        assert(suiteosd::timerMenuColumns[i]>suiteosd::timerMenuColumns[i-1]);
     new FakeSkin("lcars");
     suiteosd::RegisterSkinOnce<TestSkin>(skins, "suiteosd");
     assert(skins.items.size() == 2);
