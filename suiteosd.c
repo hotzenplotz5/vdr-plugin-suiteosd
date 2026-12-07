@@ -1747,7 +1747,8 @@ private:
         return createNativeTimer(channelNumber,eventID,eventStart);
     }
 
-    std::string createNativeTimer(int channelNumber,tEventID eventID,time_t eventStart,bool *scheduled=nullptr)
+    std::string createNativeTimer(int channelNumber,tEventID eventID,time_t eventStart,bool *scheduled=nullptr,
+                                  const suiteosd::CoreSearchEvent *search=nullptr)
     {
         if(scheduled)*scheduled=false;
         // Match the lock order and timer life cycle of VDR's own
@@ -1756,14 +1757,23 @@ private:
         LOCK_TIMERS_WRITE;
         LOCK_CHANNELS_READ;
         LOCK_SCHEDULES_READ;
-        const cChannel *channel = Channels ?
-            Channels->GetByNumber(channelNumber) : nullptr;
+        const cChannel *channel = nullptr;
+        if(search){
+            if(!suiteosd::ParseNativeSearchEventId(search->backendId,search->channelId,search->eventId,eventID))
+                return "Sendung ist dem lokalen VDR nicht eindeutig zugeordnet";
+            if(Channels)for(const cChannel *ch=Channels->First();ch;ch=Channels->Next(ch)){
+                if(ch->GroupSep())continue;
+                const cString id=ch->GetChannelID().ToString();
+                if(*id&&search->channelId==*id){channel=ch;break;}
+            }
+        }else if(Channels)channel=Channels->GetByNumber(channelNumber);
         const cSchedule *schedule = channel && Schedules ?
             Schedules->GetSchedule(channel) : nullptr;
         const cEvent *event = schedule ? schedule->GetEventById(eventID) : nullptr;
-        if (!event || event->StartTime() != eventStart ||
-            event->EndTime() <= time(nullptr))
-            return "Die Sendung wurde geändert. Bitte EPG neu öffnen";
+        if (!event || event->EndTime() <= time(nullptr) ||
+            (search ? !suiteosd::MatchNativeSearchEventTime(search->startTime,search->endTime,
+                         event->StartTime(),event->EndTime()) : event->StartTime()!=eventStart))
+            return search?"Sendung nicht mehr im lokalen EPG vorhanden":"Die Sendung wurde geändert. Bitte EPG neu öffnen";
 
         eTimerMatch match = tmNone;
         if (Timers->GetMatch(event, &match) && match == tmFull){
@@ -4830,7 +4840,9 @@ private:
             }
             if (y < 730) print(90, y, line, fontBody, kText, 1390);
             print(90, 768, searchNav.page==SearchPage::PublicRecording?
-                  "Zurück: Suchergebnisse · Native Wiedergabezuordnung noch nicht verfügbar":"Zurück: Suchergebnisse", fontBody, kFocus,1410);
+                  "Zurück: Suchergebnisse · Native Wiedergabezuordnung noch nicht verfügbar":
+                  searchNav.timerConfirm?"OK: Timer bestätigen · Zurück: Abbrechen":
+                  "Rot/Record: Lokalen Timer erstellen · Zurück: Suchergebnisse", fontBody, kFocus,1410);
         } else {
             print(157, 108, searchNav.query, fontTitle, kText, 1350);
             const char *labels[] = {"Aufnahmen", "EPG", "Personen"};
@@ -4919,7 +4931,19 @@ private:
                 }
                 searchNotice = "Aufnahme nicht mehr im lokalen VDR vorhanden";
             }
-        } else if (searchNav.page == SearchPage::Event||searchNav.page==SearchPage::PublicRecording) {
+        } else if (searchNav.page == SearchPage::Event) {
+            if(searchNav.timerConfirm){
+                if(base==kOk&&searchNav.FinishTimer()){
+                    searchNotice=createNativeTimer(0,0,0,nullptr,&searchEvent);
+                }else if(base==kBack||base==kInfo){
+                    searchNav.BackFromEvent();searchNotice.clear();
+                }
+            }else if(base==kRed||base==kRecord){
+                if(searchNav.BeginTimer())searchNotice.clear();
+            }else if(base==kBack||base==kInfo||base==kOk){
+                searchNav.BackFromEvent();searchNotice.clear();
+            }
+        } else if (searchNav.page == SearchPage::PublicRecording) {
             if (base == kBack || base == kInfo || base == kOk)
                 searchNav.page = SearchPage::Results;
         } else {
@@ -4953,7 +4977,7 @@ private:
                         queueSearchRead(std::move(request));
                     }
                 } else if (searchNav.tab == SearchTab::Epg) {
-                    searchEvent = globalSearch.epg[i]; searchNav.page = SearchPage::Event;
+                    searchEvent = globalSearch.epg[i]; searchNav.OpenEvent();
                 } else {
                     const std::string name = globalSearch.people[i].name;
                     openSearch(name);

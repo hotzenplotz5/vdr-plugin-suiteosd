@@ -1,17 +1,50 @@
 #ifndef SUITEOSD_SEARCH_NAVIGATION_H
 #define SUITEOSD_SEARCH_NAVIGATION_H
 #include <algorithm>
+#include <charconv>
+#include <ctime>
 #include <string>
 #include <vector>
 namespace suiteosd {
 enum class SearchPage { Query, Login, Results, Recording, Event, PublicRecording };
 enum class SearchTab { Recordings, Epg, People };
+// The existing Core EPG projection preserves the native channel string,
+// decimal event ID and epoch seconds. Never match a title or channel number.
+template<class EventId>
+bool ParseNativeSearchEventId(const std::string &backend, const std::string &channel,
+                              const std::string &value, EventId &id) {
+    if(backend!="default"||channel.empty()||value.empty())return false;
+    EventId parsed{};
+    const auto r=std::from_chars(value.data(),value.data()+value.size(),parsed);
+    if(r.ec!=std::errc{}||r.ptr!=value.data()+value.size()||!parsed||
+       std::to_string(parsed)!=value)return false;
+    id=parsed;
+    return true;
+}
+inline bool MatchNativeSearchEventTime(const std::string &start,const std::string &end,
+                                      std::time_t nativeStart,std::time_t nativeEnd) {
+    return nativeStart>0&&nativeEnd>nativeStart&&
+        start==std::to_string(nativeStart)&&end==std::to_string(nativeEnd);
+}
 struct SearchNavigation {
     static constexpr int pageSize = 20, visibleRows = 6, columns = 10;
     SearchPage page = SearchPage::Query;
     SearchTab tab = SearchTab::Recordings;
     std::string query;
-    bool person = false, uppercase = false;
+    bool person = false, uppercase = false, timerConfirm = false;
+    void OpenEvent() { page=SearchPage::Event; timerConfirm=false; }
+    bool BeginTimer() {
+        if(page!=SearchPage::Event||timerConfirm)return false;
+        timerConfirm=true;return true;
+    }
+    bool FinishTimer() {
+        if(page!=SearchPage::Event||!timerConfirm)return false;
+        timerConfirm=false;return true;
+    }
+    void BackFromEvent() {
+        if(timerConfirm)timerConfirm=false;
+        else page=SearchPage::Results;
+    }
     int key = 0, offset = 0, selected = 0;
     void Open(const std::string &name = "") {
         *this = SearchNavigation{};
