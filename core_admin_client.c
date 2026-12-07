@@ -1115,6 +1115,39 @@ std::string matchNativeRecording(const CoreSearchRecording &recording,const std:
     return matched;
 }
 namespace {
+bool metadataIdentity(const CoreSearchRecording &row){
+    return safeId(row.backendId)&&safeId(row.id)&&row.id.rfind("rec_",0)==0;
+}
+std::string metadataRoute(const std::string &backend,const std::string &operation){
+    return "/api/v1/backends/"+backend+"/recordings/metadata/"+operation;
+}
+bool parseMetadataCandidate(json_object *item,CoreMetadataCandidate &next,const char *kindField){
+    next.kind=stringOf(item,kindField);
+    next.providerId=stringOf(item,"providerId");
+    next.externalNamespace=stringOf(item,"externalNamespace");
+    next.externalId=stringOf(item,"externalId");
+    next.parentExternalId=stringOf(item,"parentExternalId");
+    next.title=stringOf(item,"title");next.originalTitle=stringOf(item,"originalTitle");
+    next.overview=stringOf(item,"overview");next.releaseDate=stringOf(item,"releaseDate");
+    next.posterReference=stringOf(item,"posterReference");
+    const auto season=integerOf(item,"seasonNumber",0),episode=integerOf(item,"episodeNumber",0);
+    if(season<0||season>std::numeric_limits<int>::max()||episode<0||episode>std::numeric_limits<int>::max())return false;
+    next.season=int(season);next.episode=int(episode);
+    return !next.title.empty()&&!next.providerId.empty()&&!next.externalNamespace.empty()&&!next.externalId.empty()&&
+        (next.kind=="movie"||next.kind=="series"||next.kind=="season"||next.kind=="episode");
+}
+bool parseMetadataPage(const std::string &body,const std::string &kind,CoreMetadataPage &page){
+    const auto root=parse(body);auto *items=field(root.get(),"candidates");
+    if(!json_object_is_type(items,json_type_array)||
+       integerOf(root.get(),"count")!=std::int64_t(json_object_array_length(items)))return false;
+    CoreMetadataPage next;next.truncated=boolOf(root.get(),"truncated");
+    for(size_t i=0;i<json_object_array_length(items);++i){
+        CoreMetadataCandidate candidate;
+        if(!parseMetadataCandidate(json_object_array_get_idx(items,i),candidate,"kind")||candidate.kind!=kind)return false;
+        next.candidates.push_back(std::move(candidate));
+    }
+    page=std::move(next);return true;
+}
 bool parseRecordingGenre(const std::string &body,const CoreSearchRecording &row,CoreRecordingGenre &state){
     const auto root=parse(body);
     if(stringOf(root.get(),"recordingId")!=row.id||stringOf(root.get(),"backendId")!=row.backendId||
@@ -1134,6 +1167,67 @@ bool parseRecordingGenre(const std::string &body,const CoreSearchRecording &row,
     state=std::move(next);return true;
 }
 }
+CoreStatus CoreAdminClient::publicManualMetadata(const CoreSearchRecording &row,CoreManualMetadata &state){
+    if(!metadataIdentity(row))return (last_={false,0,"Ungültige Aufnahme-ID"});
+    const auto reply=request("GET",metadataRoute(row.backendId,"manual")+"?recordingId="+queryEncode(row.id));
+    if(!status(reply).ok)return last_;
+    const auto root=parse(reply.body);
+    if(stringOf(root.get(),"backendId")!=row.backendId||stringOf(root.get(),"recordingId")!=row.id||
+       !json_object_is_type(field(root.get(),"found"),json_type_boolean))
+        return (last_={false,reply.http,"Ungültiger Metadaten-Readback"});
+    CoreManualMetadata next;next.found=boolOf(root.get(),"found");
+    if(next.found){
+        const auto revision=integerOf(root.get(),"revision");
+        if(revision<=0||revision>std::numeric_limits<int>::max()||
+           !parseMetadataCandidate(root.get(),next.candidate,"mediaType"))
+            return (last_={false,reply.http,"Ungültige Metadaten-Revision oder Zuordnung"});
+        next.revision=int(revision);
+    }
+    state=std::move(next);return last_;
+}
+CoreStatus CoreAdminClient::publicMetadataCandidates(const std::string &backend,const std::string &query,
+        const std::string &kind,CoreMetadataPage &page){
+    if(!safeId(backend)||(kind!="movie"&&kind!="series")||query.empty())
+        return (last_={false,0,"Ungültige Metadatensuche"});
+    const auto reply=request("POST",metadataRoute(backend,"search"),
+        encodeBody({{"query",query},{"kind",kind}},{},{{"limit",12}}));
+    if(!status(reply).ok)return last_;
+    if(!parseMetadataPage(reply.body,kind,page))return (last_={false,reply.http,"Ungültige Kandidatenliste"});
+    return last_;
+}
+CoreStatus CoreAdminClient::publicMetadataSeriesLevel(const std::string &backend,const CoreMetadataCandidate &series,
+        const CoreMetadataCandidate *season,CoreMetadataPage &page){
+    if(!safeId(backend)||series.kind!="series"||series.externalId.empty()||
+       (season&&(season->kind!="season"||season->season<0)))
+        return (last_={false,0,"Ungültige Serienauswahl"});
+    const auto body=season?encodeBody({{"seriesExternalId",series.externalId}},{},
+        {{"seasonNumber",season->season},{"limit",20}}):
+        encodeBody({{"seriesExternalId",series.externalId}},{},{{"limit",20}});
+    const auto reply=request("POST",metadataRoute(backend,season?"episodes":"seasons"),body);
+    if(!status(reply).ok)return last_;
+    if(!parseMetadataPage(reply.body,season?"episode":"season",page))
+        return (last_={false,reply.http,"Ungültige Serien-Kandidatenliste"});
+    return last_;
+}
+CoreStatus CoreAdminClient::assignPublicMetadata(const CoreSearchRecording &row,const CoreMetadataCandidate &candidate,
+        const std::string &seriesTitle,int revision){
+    if(!metadataIdentity(row)||revision<0||candidate.externalId.empty()||
+       (candidate.kind!="movie"&&candidate.kind!="series"&&candidate.kind!="episode"))
+        return (last_={false,0,"Ungültige Metadaten-Auswahl"});
+    const auto reply=request("POST",metadataRoute(row.backendId,"assign"),encodeBody({
+        {"recordingId",row.id},{"providerId",candidate.providerId},{"externalNamespace",candidate.externalNamespace},
+        {"externalId",candidate.externalId},{"mediaType",candidate.kind},{"title",candidate.title},
+        {"seriesTitle",seriesTitle},{"originalTitle",candidate.originalTitle},{"overview",candidate.overview},
+        {"releaseDate",candidate.releaseDate},{"posterReference",candidate.posterReference}}, {},
+        {{"seasonNumber",candidate.season},{"episodeNumber",candidate.episode},{"expectedRevision",revision}}));
+    return status(reply);
+}
+CoreStatus CoreAdminClient::withdrawPublicMetadata(const CoreSearchRecording &row,int revision){
+    if(!metadataIdentity(row)||revision<=0)return (last_={false,0,"Keine manuelle Zuordnung zum Entfernen"});
+    return status(request("POST",metadataRoute(row.backendId,"withdraw"),
+        encodeBody({{"recordingId",row.id}},{},{{"expectedRevision",revision}})));
+}
+
 CoreStatus CoreAdminClient::publicRecordingGenre(const CoreSearchRecording &row,CoreRecordingGenre &state){
     if(!safeId(row.id)||row.id.rfind("rec_",0)!=0||!safeId(row.backendId))
         return (last_={false,0,"Ungültige Aufnahme-ID"});

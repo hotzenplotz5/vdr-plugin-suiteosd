@@ -321,7 +321,7 @@ int main() {
     len=sizeof(bindTo);
     assert(getsockname(pairFd,reinterpret_cast<sockaddr*>(&bindTo),&len)==0);
     std::thread pairMock([&]{
-        for(int i=0;i<47;++i){
+        for(int i=0;i<55;++i){
             const int fd=accept(pairFd,nullptr,nullptr);assert(fd>=0);
             const auto req=readRequest(fd);
             assert(!req.headers.count("cookie")&&!req.headers.count("x-csrf-token"));
@@ -341,7 +341,7 @@ int main() {
                     answer(fd,R"({"deviceId":"device-a","credentialId":"cred-a","credentialSecret":"secret-a"})","",201);
                 }
             }else{
-                assert(req.method==((i==44||i==45||i==46)?"POST":"GET"));
+                assert(req.method==((i==44||i==45||i==46||i==48||i==49||i==50||i==51||i==53)?"POST":"GET"));
                 assert(req.headers.at("authorization")=="VDR-Suite-Device cred-a.secret-a");
                 assert(!req.headers.count("x-vdr-suite-pairing-token"));
                 if(i<7){
@@ -431,6 +431,30 @@ int main() {
                     if(i==46)answer(fd,R"({"code":"permission_denied"})","",403);
                     else answer(fd,std::string(R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","selectedGenreId":")")+
                         (i==44?"drama":"")+R"(","genres":[{"id":"drama","label":"Drama"}]})");
+                }else if(i>=47&&i<=54){
+                    const std::string base="/api/v1/backends/default/recordings/metadata/";
+                    const std::string id="rec_0123456789abcdef0123456789abcdef";
+                    if(i==47||i==52||i==54){
+                        assert(req.path==base+"manual?recordingId="+id);
+                        answer(fd,i==52?R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","found":true,"providerId":"tmdb","externalNamespace":"tv-episode","externalId":"42","mediaType":"episode","title":"Pilot","seasonNumber":1,"episodeNumber":1,"revision":1})":
+                            R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","found":false})");
+                    }else if(i==48){
+                        assert(req.path==base+"search"&&req.body.find("\"kind\":\"series\"")!=std::string::npos);
+                        answer(fd,R"({"count":1,"truncated":false,"candidates":[{"kind":"series","providerId":"tmdb","externalNamespace":"tv","externalId":"11","title":"Serie","seasonNumber":0,"episodeNumber":0}]})");
+                    }else if(i==49){
+                        assert(req.path==base+"seasons"&&req.body.find("\"seriesExternalId\":\"11\"")!=std::string::npos);
+                        answer(fd,R"({"count":1,"truncated":false,"candidates":[{"kind":"season","providerId":"tmdb","externalNamespace":"tv-season","externalId":"12","parentExternalId":"11","title":"Staffel 1","seasonNumber":1,"episodeNumber":0}]})");
+                    }else if(i==50){
+                        assert(req.path==base+"episodes"&&req.body.find("\"seasonNumber\":1")!=std::string::npos);
+                        answer(fd,R"({"count":1,"truncated":false,"candidates":[{"kind":"episode","providerId":"tmdb","externalNamespace":"tv-episode","externalId":"42","parentExternalId":"11","title":"Pilot","seasonNumber":1,"episodeNumber":1}]})");
+                    }else if(i==51){
+                        assert(req.path==base+"assign"&&req.body.find("\"expectedRevision\":0")!=std::string::npos);
+                        assert(req.body.find("\"seriesTitle\":\"Serie\"")!=std::string::npos&&req.body.find(id)!=std::string::npos);
+                        answer(fd,R"({"found":true,"revision":1})");
+                    }else{
+                        assert(req.path==base+"withdraw"&&req.body.find("\"expectedRevision\":1")!=std::string::npos);
+                        answer(fd,R"({"found":true,"relationshipLocked":false,"revision":2})");
+                    }
                 }else if(i==40||i==41){
                     assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef?backendId=default");
                     answer(fd,i==40?R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","title":"Aktueller Titel","durationKnown":false,"durationSeconds":3600,"metadata":{"state":"absent","source":"none","settled":false}})":
@@ -590,6 +614,17 @@ int main() {
     assert(reopened.setPublicRecordingGenre(imageRow,"",manualGenre).ok&&manualGenre.selectedGenreId.empty());
     const auto genreDenied=reopened.setPublicRecordingGenre(imageRow,"drama",manualGenre);
     assert(!genreDenied.ok&&genreDenied.http==403&&manualGenre.selectedGenreId.empty());
+    suiteosd::CoreManualMetadata manual;
+    suiteosd::CoreMetadataPage candidates,seasons,episodes;
+    assert(reopened.publicManualMetadata(imageRow,manual).ok&&!manual.found&&manual.revision==0);
+    assert(reopened.publicMetadataCandidates("default","Serie","series",candidates).ok&&candidates.candidates.size()==1);
+    const auto &seriesCandidate=candidates.candidates.front();
+    assert(reopened.publicMetadataSeriesLevel("default",seriesCandidate,nullptr,seasons).ok&&seasons.candidates.size()==1);
+    assert(reopened.publicMetadataSeriesLevel("default",seriesCandidate,&seasons.candidates.front(),episodes).ok&&episodes.candidates.size()==1);
+    assert(reopened.assignPublicMetadata(imageRow,episodes.candidates.front(),seriesCandidate.title,manual.revision).ok);
+    assert(reopened.publicManualMetadata(imageRow,manual).ok&&manual.found&&manual.revision==1&&manual.candidate.externalId=="42");
+    assert(reopened.withdrawPublicMetadata(imageRow,manual.revision).ok);
+    assert(reopened.publicManualMetadata(imageRow,manual).ok&&!manual.found);
     pairMock.join();
     assert(suiteosd::loadDeviceProfile(vault,issuedCopy.origin,credential)&&credential.secret==issuedCopy.secret);
     pairingClient.setOrigin("https://other.invalid");

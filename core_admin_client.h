@@ -45,6 +45,20 @@ struct CoreSearchRecording {
     std::string person, role, character, matchReason, artworkUrl, personKey;
     std::string preferredArtworkId, description;
 };
+struct CoreMetadataCandidate {
+    std::string kind,providerId,externalNamespace,externalId,parentExternalId;
+    std::string title,originalTitle,overview,releaseDate,posterReference;
+    int season=0,episode=0;
+};
+struct CoreMetadataPage {
+    std::vector<CoreMetadataCandidate> candidates;
+    bool truncated=false;
+};
+struct CoreManualMetadata {
+    bool found=false;
+    int revision=0;
+    CoreMetadataCandidate candidate;
+};
 struct CoreRecordingGenre {
     std::string recordingId, backendId, selectedGenreId;
     std::vector<CoreItem> genres;
@@ -199,6 +213,14 @@ public:
                             bool epg, int limit, int offset, CoreGlobalSearch &results);
     CoreStatus publicPeopleSearch(const std::string &backendId, const std::string &query,
                                   int limit, int offset, CoreGlobalSearch &results);
+    CoreStatus publicManualMetadata(const CoreSearchRecording &row,CoreManualMetadata &state);
+    CoreStatus publicMetadataCandidates(const std::string &backend,const std::string &query,
+                                       const std::string &kind,CoreMetadataPage &page);
+    CoreStatus publicMetadataSeriesLevel(const std::string &backend,const CoreMetadataCandidate &series,
+                                        const CoreMetadataCandidate *season,CoreMetadataPage &page);
+    CoreStatus assignPublicMetadata(const CoreSearchRecording &row,const CoreMetadataCandidate &candidate,
+                                    const std::string &seriesTitle,int revision);
+    CoreStatus withdrawPublicMetadata(const CoreSearchRecording &row,int revision);
     CoreStatus publicRecordingGenre(const CoreSearchRecording &row, CoreRecordingGenre &state);
     CoreStatus setPublicRecordingGenre(const CoreSearchRecording &row,const std::string &genreId,
                                        CoreRecordingGenre &state);
