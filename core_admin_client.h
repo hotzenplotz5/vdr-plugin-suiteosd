@@ -86,6 +86,7 @@ struct CoreHomeCard {
     // Read-only public-v1 series presentation. Group/season keys are for UI
     // navigation only; recording IDs remain the sole recording action identity.
     std::string seriesKey, seriesTitle, episodeTitle, seasonKey, seasonTitle;
+    std::string seriesCoverArtworkId, seriesCoverGroupKey;
     std::int64_t seasonOrder=1000000, episodeOrder=0, episodeEnd=0;
     bool nativeSeriesMetadata=false;
     std::vector<CoreHomeCard> children;

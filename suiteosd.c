@@ -5234,8 +5234,14 @@ private:
           static_cast<long long>(seconds/3600),static_cast<long long>((seconds/60)%60),static_cast<long long>(seconds%60));
         return buf;
     }
+    static std::string homePosterIdentity(const suiteosd::CoreSearchRecording &row){
+        // A series and its representative episode can be visible together.
+        // Separate their cached pixels and in-flight reads.
+        return row.preferredArtworkId.rfind("sc1_",0)==0
+            ?row.id+"\n"+row.preferredArtworkId:row.id;
+    }
     static std::string homePosterKey(const suiteosd::CoreSearchRecording &row){
-        return row.backendId+"\n"+row.id;
+        return row.backendId+"\n"+homePosterIdentity(row);
     }
     void invalidatePublicHomePosters(){
         ++homePosterGeneration;++homePosterRevision;cinematicComposites.clear();publicHomePosters.clear();
@@ -5312,7 +5318,7 @@ private:
                     result.nativeId=suiteosd::matchNativeRecording(row,result.detail.nativeMatchProof,names);
             }
             const auto scope=client.artworkCredentialScope();
-            const NativeHomeCache::PrivateKey key{scope,row.backendId,row.id,w,h};
+            const NativeHomeCache::PrivateKey key{scope,row.backendId,homePosterIdentity(row),w,h};
             if(result.detailStatus.http==401||result.detailStatus.http==403){
                 privateArtwork->erase(key);return result;
             }

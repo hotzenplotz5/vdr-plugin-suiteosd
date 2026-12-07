@@ -321,7 +321,7 @@ int main() {
     len=sizeof(bindTo);
     assert(getsockname(pairFd,reinterpret_cast<sockaddr*>(&bindTo),&len)==0);
     std::thread pairMock([&]{
-        for(int i=0;i<42;++i){
+        for(int i=0;i<43;++i){
             const int fd=accept(pairFd,nullptr,nullptr);assert(fd>=0);
             const auto req=readRequest(fd);
             assert(!req.headers.count("cookie")&&!req.headers.count("x-csrf-token"));
@@ -403,7 +403,7 @@ int main() {
 
                 }else if(i==35){
                     assert(req.path=="/api/v1/genres/recordings?backendId=default&genreId=series&limit=100&offset=0&locale=de");
-                    answer(fd,R"({"items":[{"recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"B","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Zwei","seasonNumber":1,"episodeNumber":2},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true}},{"recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"A","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Eins","seasonNumber":1,"episodeNumber":1},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true}},{"recordingId":"rec_33333333333333333333333333333333","backendId":"default","title":"Special","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Special","seasonNumber":1,"episodeNumber":3},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true},"seriesHierarchyOverride":{"available":true,"groupType":"special","groupLabel":"Extras","episodeStart":1,"episodeEnd":2,"sortOrder":500}},{"recordingId":"rec_44444444444444444444444444444444","backendId":"default","title":"C","seriesGrouping":{"groupKey":"sg1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","folderTitle":"Serie B"}}],"page":{"offset":0,"limit":100,"totalCount":4,"hasMore":false}})");
+                    answer(fd,R"({"items":[{"recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"B","seriesCoverArtworkId":"sc1_cccccccccccccccccccccccccccccccc","seriesCoverGroupKey":"sg1_dddddddddddddddddddddddddddddddd","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Zwei","seasonNumber":1,"episodeNumber":2},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true}},{"recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"A","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","seriesCoverArtworkId":"sc1_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","seriesCoverGroupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Eins","seasonNumber":1,"episodeNumber":1},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true}},{"recordingId":"rec_33333333333333333333333333333333","backendId":"default","title":"Special","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Special","seasonNumber":1,"episodeNumber":3},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true},"seriesHierarchyOverride":{"available":true,"groupType":"special","groupLabel":"Extras","episodeStart":1,"episodeEnd":2,"sortOrder":500}},{"recordingId":"rec_44444444444444444444444444444444","backendId":"default","title":"C","seriesGrouping":{"groupKey":"sg1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","folderTitle":"Serie B"}}],"page":{"offset":0,"limit":100,"totalCount":4,"hasMore":false}})");
 
                 }else if(i==36){
                     assert(req.path=="/api/v1/genres?backendId=default&limit=30&offset=0&locale=de");
@@ -417,6 +417,9 @@ int main() {
                     assert(req.path=="/api/v1/recordings?backendId=default&view=folders&limit=100&offset="+std::to_string(offset));
                     answer(fd,"{\"items\":[{\"kind\":\"recording\",\"recordingId\":\"rec_11111111111111111111111111111111\",\"backendId\":\"default\",\"title\":\"A\"}],\"page\":{\"offset\":"+std::to_string(offset)+",\"limit\":100,\"totalCount\":1000,\"hasMore\":true}}");
 
+                }else if(i==42){
+                    assert(req.path=="/api/v1/recordings/rec_22222222222222222222222222222222/artwork/sc1_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee?backendId=default&variant=home");
+                    answer(fd,"manual series cover","",200,"no-store");
                 }else if(i==40||i==41){
                     assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef?backendId=default");
                     answer(fd,i==40?R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","title":"Aktueller Titel","durationKnown":false,"durationSeconds":3600,"metadata":{"state":"absent","source":"none","settled":false}})":
@@ -532,7 +535,11 @@ int main() {
     assert(series.cards.size()==2&&series.cards[0].title=="Serie A");
     const auto &group=series.cards.front();
     assert(group.kind==suiteosd::CoreHomeCard::Kind::Series&&group.count==3&&group.children.size()==2);
-    assert(group.recording.preferredArtworkId==std::string(32,'b'));
+    assert(group.recording.preferredArtworkId=="sc1_"+std::string(32,'e'));
+    assert(group.recording.id=="rec_"+std::string(32,'2'));
+    assert(group.children[0].recording.preferredArtworkId==std::string(32,'b'));
+    assert(group.children[0].children[0].recording.preferredArtworkId==std::string(32,'b'));
+    assert(group.children[0].children[1].recording.preferredArtworkId.empty());
     assert(group.children[0].title=="Staffel 1"&&group.children[0].children[0].title=="Eins");
     assert(group.children[0].children[1].title=="Zwei");
     assert(group.children[1].title=="Extras"&&group.children[1].children[0].subtitle=="Folge 1–2");
@@ -557,6 +564,7 @@ int main() {
     assert(reopened.publicRecordingDetail(imageRow,pendingDetail).ok);
     assert(pendingDetail.recordingMetadata.runtime==61&&pendingDetail.recordingMetadata.settled);
     assert(pendingDetail.recordingMetadata.firstAired=="2005-01-02");
+    assert(reopened.publicRecordingArtwork(group.recording,imageBytes,nullptr,{},nullptr,{},true,group.recording.preferredArtworkId).ok&&imageBytes=="manual series cover");
     pairMock.join();
     assert(suiteosd::loadDeviceProfile(vault,issuedCopy.origin,credential)&&credential.secret==issuedCopy.secret);
     pairingClient.setOrigin("https://other.invalid");

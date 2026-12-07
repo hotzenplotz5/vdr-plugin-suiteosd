@@ -218,6 +218,9 @@ std::string searchImage(json_object *entry, const char *key) {
 bool validPublicArtworkId(const std::string &id) {
     return id.size()==32&&id.find_first_not_of("0123456789abcdef")==std::string::npos;
 }
+bool validSeriesCoverArtworkId(const std::string &id) {
+    return id.rfind("sc1_",0)==0&&validPublicArtworkId(id.substr(4));
+}
 CoreSearchRecording readSearchRecording(json_object *entry) {
     CoreSearchRecording row;
     row.id = stringOf(entry, "id");
@@ -1206,7 +1209,7 @@ CoreStatus CoreAdminClient::publicRecordingArtwork(const CoreSearchRecording &ro
     const auto scope="?backendId="+queryEncode(row.backendId);
     std::string id=exactArtworkId;
     if(!id.empty()){
-        if(!validPublicArtworkId(id))return (last_={false,0,"Ungültige Artwork-ID"});
+        if(!validPublicArtworkId(id)&&!validSeriesCoverArtworkId(id))return (last_={false,0,"Ungültige Artwork-ID"});
         if(assetId)*assetId=id;
     }else{
         const auto list=request("GET",base+scope);
@@ -1338,6 +1341,10 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
                 auto *group=field(item,"seriesGrouping"),*meta=field(item,"cardMetadata");
                 card.seriesKey=stringOf(group,"groupKey");
                 if(card.seriesKey.rfind("sg1_",0)!=0||!validPublicArtworkId(card.seriesKey.substr(4)))return invalid();
+                const auto cover=stringOf(item,"seriesCoverArtworkId"),coverGroup=stringOf(item,"seriesCoverGroupKey");
+                if(validSeriesCoverArtworkId(cover)&&coverGroup.rfind("sg1_",0)==0&&validPublicArtworkId(coverGroup.substr(4))){
+                    card.seriesCoverArtworkId=cover;card.seriesCoverGroupKey=coverGroup;
+                }
                 card.nativeSeriesMetadata=boolOf(group,"nativeMetadataAvailable");
                 card.episodeTitle=stringOf(meta,"episodeName");
                 if(card.episodeTitle.empty())card.episodeTitle=stringOf(item,"title");
@@ -1446,7 +1453,15 @@ CoreStatus CoreAdminClient::publicSeriesPage(const std::string &backend,CoreHome
             }else if(member.nativeSeriesMetadata&&!group.nativeSeriesMetadata){
                 group.title=member.seriesTitle;group.nativeSeriesMetadata=true;
             }
-            if(group.recording.preferredArtworkId.empty()&&!member.recording.preferredArtworkId.empty())
+            // A direct manual group cover takes precedence over alias matches
+            // and ordinary episode posters; season and episode artwork stays separate.
+            if(!member.seriesCoverArtworkId.empty()&&
+               (group.seriesCoverGroupKey.empty()||
+                (group.seriesCoverGroupKey!=group.key&&member.seriesCoverGroupKey==group.key))){
+                group.recording=member.recording;
+                group.recording.preferredArtworkId=member.seriesCoverArtworkId;
+                group.seriesCoverGroupKey=member.seriesCoverGroupKey;
+            }else if(group.recording.preferredArtworkId.empty()&&!member.recording.preferredArtworkId.empty())
                 group.recording=member.recording;
             ++group.count;
             const auto key=group.key+"/"+member.seasonKey;
