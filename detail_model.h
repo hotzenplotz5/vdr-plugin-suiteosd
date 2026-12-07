@@ -16,6 +16,10 @@ struct PersonCredit {
     std::string portraitArtworkId{};
 };
 
+struct DetailArtwork {
+    std::string id,label,orientation;
+};
+
 // Own values only. No borrowed VDR or TVScraper pointers survive a service call.
 struct DetailMetadata {
     std::string title, episode, overview, release, fanartPath, posterPath;
@@ -28,6 +32,7 @@ struct DetailMetadata {
     std::string collectionName, statusText;
     std::vector<std::string> productionCountries, networks;
     std::int64_t voteCount=0, recordingDurationSeconds=0, sizeMb=0, absoluteEpisodeNumber=0;
+    std::vector<DetailArtwork> gallery;
 };
 
 // Source evidence, not a local enrichment job or an invented provider state.

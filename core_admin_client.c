@@ -1328,17 +1328,28 @@ CoreStatus CoreAdminClient::publicRecordingDetail(const CoreSearchRecording &row
             auto *p=json_object_array_get_idx(people,i);
             AddCredit(d,{stringOf(p,"name"),stringOf(p,"role"),stringOf(p,"characterName"),{},imageId(field(p,"image"))});
         }
+    std::set<std::string> galleryIds;
+    const auto addGallery=[&](const std::string &id,const std::string &label,const std::string &orientation){
+        if(!id.empty()&&galleryIds.insert(id).second)d.gallery.push_back({id,label,orientation});
+    };
+    auto *preferred=field(meta,"preferredArtwork");
+    const auto preferredId=imageId(preferred);
+    if(!preferredId.empty()){
+        const auto w=integerOf(preferred,"width",0),h=integerOf(preferred,"height",0);
+        addGallery(preferredId,"Bevorzugtes Bild",w>h&&h>0?"landscape":"portrait");
+    }
     if(auto *images=field(meta,"images");json_object_is_type(images,json_type_array))
         for(size_t i=0;i<json_object_array_length(images);++i){
             auto *item=json_object_array_get_idx(images,i);
             const auto orientation=stringOf(item,"orientation");
             const auto id=imageId(field(item,"image"));
             if(id.empty())continue;
+            const auto label=stringOf(item,"label");
+            addGallery(id,label.empty()?(orientation=="portrait"?"Poster":orientation=="landscape"?"Fanart":"Bild"):label,orientation);
             if(orientation=="portrait"&&next.posterArtworkId.empty())next.posterArtworkId=id;
             if(orientation=="landscape"&&next.fanartArtworkId.empty())next.fanartArtworkId=id;
         }
-    auto *preferred=field(meta,"preferredArtwork");
-    const auto id=imageId(preferred);
+    const auto id=preferredId;
     if(!id.empty()){
         const auto w=integerOf(preferred,"width",0),h=integerOf(preferred,"height",0);
         if(w>h&&h>0)next.fanartArtworkId=id;

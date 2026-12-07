@@ -53,6 +53,7 @@
 #include <chrono>
 #include <future>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <condition_variable>
 #include <mutex>
@@ -1419,6 +1420,19 @@ private:
     suiteosd::SearchNavigation hierarchyKeyboard;
     std::string hierarchyEditOrigin,hierarchyEditProfile,hierarchyEditNotice;
     int hierarchyEditField=0;
+    struct DetailGalleryRead {
+        int index=-1;
+        suiteosd::Artwork image;
+        suiteosd::CoreStatus status;
+    };
+    suiteosd::DispatchFuture<DetailGalleryRead> detailGalleryJob;
+    std::shared_ptr<std::atomic<bool>> detailGalleryCancel=std::make_shared<std::atomic<bool>>(false);
+    suiteosd::CoreSearchRecording detailGalleryRow;
+    std::vector<suiteosd::DetailArtwork> detailGalleryItems;
+    suiteosd::Artwork detailGalleryImage;
+    bool detailGalleryActive=false;
+    int detailGalleryIndex=0,detailGalleryAttempt=-1;
+    std::string detailGalleryOrigin,detailGalleryProfile,detailGalleryTitle,detailGalleryNotice;
     suiteosd::RecordingBrowser recordingBrowser;
     bool recordingsActive = false;
     bool photosActive = false;
@@ -1496,7 +1510,7 @@ private:
         for(const auto &v:channelLogos)total+=bytes(v.second);
         for(const auto &v:timelineArtwork)total+=bytes(v.second);
         for(const auto &v:detailCastCache)total+=bytes(v.second);
-        total+=bytes(searchPublicArt.poster)+bytes(searchPublicArt.fanart);
+        total+=bytes(searchPublicArt.poster)+bytes(searchPublicArt.fanart)+bytes(detailGalleryImage);
         for(const auto &v:searchPublicPortraits)total+=bytes(v.second);
         total+=bytes(photoBackdrop);
         for(const auto &v:photoThumbnails)total+=bytes(v.second);
@@ -3068,7 +3082,7 @@ private:
               "OK: Person suchen · Links/Rechts: Auswahl" : "OK / Rot: Wiedergabe · Gelb: Verwalten",
               fontBody,kFocus,810);
         print(900,838,detailCastNav.active ? "Hoch / Zurück: Details" :
-              "Blau: Personen · 0: Genre · 1: Metadaten · 2: Staffel",fontSmall,kText,640);
+              "Blau: Personen · 0: Genre · 1: Meta · 2: Staffel · 3: Bilder",fontSmall,kText,640);
     }
 
     void startGenreEditRead()
@@ -3649,12 +3663,119 @@ private:
         draw();return osContinue;
     }
 
+    void closeDetailGallery()
+    {
+        detailGalleryActive=false;detailGalleryCancel->store(true);
+        nativeHome.retireDetail(std::move(detailGalleryJob));
+        detailGalleryCancel=std::make_shared<std::atomic<bool>>(false);
+        detailGalleryItems.clear();detailGalleryImage={};detailGalleryRow={};
+        detailGalleryIndex=0;detailGalleryAttempt=-1;
+    }
+
+    void requestDetailGalleryImage()
+    {
+        if(!detailGalleryActive||detailGalleryJob.valid()||detailGalleryRow.id.empty()||
+           detailGalleryIndex<0||detailGalleryIndex>=int(detailGalleryItems.size())||
+           detailGalleryAttempt==detailGalleryIndex)return;
+        detailGalleryAttempt=detailGalleryIndex;
+        const int index=detailGalleryIndex;
+        const auto id=detailGalleryItems[index].id;
+        const auto row=detailGalleryRow;
+        const auto origin=detailGalleryOrigin,profile=detailGalleryProfile;
+        const auto cancel=detailGalleryCancel;
+        const int w=std::min(1024,X(1420)),h=std::min(1024,Y(625));
+        detailGalleryNotice="Bild wird geladen …";
+        try{
+            detailGalleryJob=suiteosd::dispatchAsync("detail_gallery_image",
+                [index,id,row,origin,profile,cancel,w,h]{
+                    DetailGalleryRead result;result.index=index;
+                    suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
+                    if(cancel->load()||!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved)){
+                        result.status={false,0,"Suite-Geräteanmeldung nicht verfügbar"};return result;
+                    }
+                    std::string bytes;
+                    result.status=client.publicRecordingArtwork(row,bytes,nullptr,{},nullptr,{},false,id);
+                    if(result.status.ok&&!cancel->load()){
+                        result.image=suiteosd::LoadArtworkBytes(bytes,w,h);
+                        suiteosd::ExpandArtwork(result.image,w,h);
+                    }
+                    return result;
+                },cancel);
+        }catch(const std::exception &){detailGalleryNotice="Bild konnte nicht geladen werden";}
+    }
+
+    void openDetailGallery(const suiteosd::CoreSearchRecording &row,const suiteosd::DetailMetadata &meta,
+            const std::string &title,const std::string &origin,const std::string &profile)
+    {
+        closeDetailGallery();
+        detailGalleryActive=true;detailGalleryRow=row;detailGalleryItems=meta.gallery;
+        detailGalleryTitle=title;detailGalleryOrigin=origin;detailGalleryProfile=profile;
+        detailGalleryNotice=meta.loading?"Metadaten werden noch geladen · Zurück und erneut öffnen":
+            "Keine weiteren Bilder verfügbar";
+        requestDetailGalleryImage();
+    }
+
+    bool finishDetailGallery()
+    {
+        if(!detailGalleryJob.valid()||detailGalleryJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+        try{
+            auto result=detailGalleryJob.get();
+            if(result.status.http==401||result.status.http==403){
+                detailGalleryItems.clear();detailGalleryImage={};detailGalleryRow={};
+                detailGalleryNotice="Bildzugriff nicht autorisiert";
+            }else if(result.index==detailGalleryIndex){
+                detailGalleryImage=std::move(result.image);
+                detailGalleryNotice=detailGalleryImage.valid()?"":result.status.ok?"Bild nicht darstellbar":result.status.message;
+            }else detailGalleryAttempt=-1;
+        }catch(const std::exception &){detailGalleryNotice="Bild konnte nicht geladen werden";}
+        requestDetailGalleryImage();return detailGalleryActive;
+    }
+
+    void drawDetailGallery()
+    {
+        fill(0,0,1599,899,kBackground);fill(0,0,1599,78,kSurface);
+        print(35,22,"VDR Suite",fontLarge,kText,226);
+        print(284,24,"AUFNAHMEN / BILDER",fontBody,kMuted,1100);
+        print(90,105,detailGalleryTitle,fontTitle,kText,1420);
+        if(!detailGalleryItems.empty()){
+            const auto &item=detailGalleryItems[detailGalleryIndex];
+            print(90,170,item.label+" · "+std::to_string(detailGalleryIndex+1)+" / "+
+                std::to_string(detailGalleryItems.size()),fontBody,kMuted,1420);
+            homePicture(detailGalleryImage,90,215,1420,600);
+        }
+        print(90,780,detailGalleryNotice,fontBody,kFocus,1420);
+        print(90,843,"Links/Rechts: Bilder · Blau: Neu laden · Zurück: Details",fontBody,kText,1420);
+    }
+
+    eOSState detailGalleryKey(eKeys base)
+    {
+        if(base==kBack||base==kInfo||base==k3){closeDetailGallery();}
+        else if(!detailGalleryItems.empty()&&(base==kLeft||base==kRight)){
+            const int count=int(detailGalleryItems.size());
+            const int next=(detailGalleryIndex+(base==kLeft?-1:1)+count)%count;
+            if(next!=detailGalleryIndex){
+                detailGalleryIndex=next;detailGalleryAttempt=-1;detailGalleryImage={};
+                detailGalleryNotice="Bild wird geladen …";requestDetailGalleryImage();
+            }
+        }else if(base==kBlue&&!detailGalleryJob.valid()){
+            detailGalleryAttempt=-1;requestDetailGalleryImage();
+        }
+        draw();return osContinue;
+    }
+
     bool handleDetailCast(eKeys base, const Recording *rec)
     {
         if (!rec) { detailCastNav.Close(); return false; }
         if(base==k0){openGenreEditor(*rec);draw();return true;}
         if(base==k1){openMetadataEditor(*rec);draw();return true;}
         if(base==k2){openHierarchyEditor(*rec);draw();return true;}
+        if(base==k3){
+            const auto &image=detailImageFor(*rec);
+            suiteosd::CoreSearchRecording row;
+            if(image.canonical)if(auto it=detailRows.find(rec->fileName);it!=detailRows.end())row=it->second;
+            openDetailGallery(row,image.metadata,rec->baseName,gCoreUrl,deviceProfilePath());
+            draw();return true;
+        }
         if (detailCastNav.active) {
             if (base == kOk) {
                 const auto &people = detailImageFor(*rec).metadata.people;
@@ -5627,7 +5748,7 @@ private:
             print(52,838,searchPublicCast.active?"OK: Person suchen · Links/Rechts: Auswahl":
                   "Pfeile: Text · Blau/Runter: Mitwirkende",fontBody,kFocus,810);
             print(865,838,searchPublicCast.active?"Hoch / Zurück: Details":
-                  "Zurück: Suchergebnisse · Keine lokale Zuordnung",fontSmall,kText,680);
+                  "3: Bilder · Zurück: Suchergebnisse",fontSmall,kText,680);
         } else if (searchNav.page == SearchPage::Event) {
             print(90, 120, searchEvent.title, fontTitle, kText, 1410);
             print(90, 198, (searchEvent.channelName.empty()?"":searchEvent.channelName+" · ")+searchEvent.subtitle, fontBody, kMuted, 1410);
@@ -5748,6 +5869,11 @@ private:
                 searchNav.BackFromEvent();searchNotice.clear();
             }
         } else if (searchNav.page == SearchPage::PublicRecording) {
+            if(base==k3){
+                openDetailGallery(searchPublicRow,searchEvent.recordingMetadata,searchEvent.title,
+                    searchPublicOrigin,searchPublicProfile);
+                draw();return osContinue;
+            }
             const auto &people=searchEvent.recordingMetadata.people;
             if(searchPublicCast.active){
                 if(base==kBack||base==kInfo||base==kUp)searchPublicCast.Close();
@@ -6687,6 +6813,9 @@ private:
         destroyHomeAnimation(); // mode transitions never retain a temporary strip
         suiteosd::PerfStage render("draw_begin","draw_end");
         ++fullDraws;
+        if(detailGalleryActive){
+            restoreLivePreview();drawDetailGallery();flushHomeOsd();return;
+        }
         if(hierarchyEditActive){
             restoreLivePreview();drawHierarchyEditor();flushHomeOsd();return;
         }
@@ -6848,7 +6977,7 @@ public:
         if(!osd)return false;
         const bool dashboard=!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
         const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
-        const bool pending=hierarchyEditJob.valid()||metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
+        const bool pending=detailGalleryJob.valid()||hierarchyEditJob.valid()||metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
             ((dashboard||searchActive)&&searchJob.valid())||
             (searchActive&&(searchPublicArtJob.valid()||searchPublicPortraitJob.valid()))||
             (recordingDetail&&(detailJob.valid()||detailArtworkJob.valid()||portraitJob.valid()))||
@@ -6883,6 +7012,7 @@ public:
         nativeHome.retireDetail(std::move(genreEditJob));
         nativeHome.retireDetail(std::move(metadataEditJob));
         nativeHome.retireDetail(std::move(hierarchyEditJob));
+        closeDetailGallery();
         nativeHome.retireDetail(std::move(detailJob));
         nativeHome.retireDetail(std::move(detailArtworkJob));
         nativeHome.retireDetail(std::move(portraitJob));
@@ -7017,9 +7147,15 @@ public:
         // Completion and visible pixel change are different facts. A stale,
         // identical or missing result still frees a slot for another card.
         if(homePosterJobs.size()<posterJobsBefore)scheduleVisibleHomePoster();
+        const bool galleryChanged=finishDetailGallery();
         const bool hierarchyEditorChanged=finishHierarchyEditor();
         const bool metadataEditorChanged=finishMetadataEditor();
         const bool genreEditorChanged=finishGenreEditor();
+        if(detailGalleryActive){
+            if(base!=kNone)return detailGalleryKey(base);
+            if(galleryChanged)draw();
+            return osContinue;
+        }
         if(hierarchyEditActive){
             if(base!=kNone)return hierarchyEditorKey(key);
             if(hierarchyEditorChanged)draw();

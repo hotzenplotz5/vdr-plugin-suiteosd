@@ -522,6 +522,10 @@ int main() {
     assert(reopened.publicRecordingDetail(publicResults.recordings[0],detail).ok&&detail.description=="Film");
     assert(detail.recordingMetadata.title=="Papillon"&&detail.recordingMetadata.release=="1973-12-16");
     assert(detail.recordingMetadata.runtime==151&&detail.recordingMetadata.genres.size()==1);
+    assert(detail.recordingMetadata.gallery.size()==3);
+    assert(detail.recordingMetadata.gallery[0].id=="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    assert(detail.recordingMetadata.gallery[1].id=="cccccccccccccccccccccccccccccccc");
+    assert(detail.recordingMetadata.gallery[2].id=="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
     assert(detail.recordingMetadata.recordingDurationSeconds==9120&&detail.recordingMetadata.sizeMb==4096);
     assert(detail.recordingMetadata.collectionName=="Papillon-Reihe"&&detail.recordingMetadata.statusText=="Released");
     assert(detail.recordingMetadata.voteCount==123&&detail.recordingMetadata.absoluteEpisodeNumber==7);

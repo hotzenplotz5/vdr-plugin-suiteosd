@@ -18,7 +18,7 @@ Quellcode-Stand, keine pauschale Hardwareabnahme. Web-Owner-Dateien der ursprün
 | Timer | Lokaler VDR: `kTimers`, Anlage aus Home/EPG/Suchdetail, Duplikaterkennung, gestaltete Timerliste, native Aktivierung/Editor mit LSTT-Readback im isolierten VDR; epgsearch-Konfliktstatus und direkter Konfliktmenü-Aufruf | Reale Konfliktprüfung, Verzeichnisse, Löschen, Editor-Speicherung und TV-Abnahme prüfen; vorhandene VDR-Menüs nutzen |
 | Suchtimer | Native `epgsearchonly`-Menüübergabe bzw. direkte epgsearch-Service-Liste, allgemeines Menü als Fallback; Gelb öffnet natives Konfliktmenü | Editor, Vorschau, Filter, Verzeichnisse, Aktivierung/Löschung, Rückkehr und echte Readbacks mit installiertem epgsearch prüfen |
 | Aufnahmenbrowser | Native VDR-Liste/Ordner, Public-v1-Genre-/Card-Projektion, lokale Wiedergabe und Löschdialog | Sortierung, Filter, Counts, Titel, Paging, Ordnerbilder, Mehrfachaktionen und Fokus |
-| Aufnahmedetails | Gemeinsamer kanonischer Hero, erweiterte Fakten, Poster/Fanart, Cast-Porträts auch in Replay und lesender Public-Suche | Galerie, Bildvollständigkeit, EPG-Verknüpfungen, reale Ladezeit und Geräteabnahme |
+| Aufnahmedetails | Gemeinsamer kanonischer Hero, erweiterte Fakten, Poster/Fanart, Cast-Porträts auch in Replay und lesender Public-Suche | Bildergalerie in lokalen und lesenden Public-Details hinzugefügt; Replay-Galerie, Bildvollständigkeit, EPG-Verknüpfungen, reale Ladezeit und Geräteabnahme offen |
 | Personen / Suche | Public-v1-Aufnahme-/EPG-Suche, Personenprojektion, Bildschirmtastatur, Paging, scrollbare Suchdetails und kanonischer Aufnahme-Hero | Trefferbilder/Personenbildparität und lokale Wiedergabezuordnung prüfen; native EPG-Timeraktion implementiert, Abnahme offen |
 | Serien / Filmreihen | Public-v1-Serien-/Staffelgruppen mit manueller Hierarchie und Seriencover-Vertrag; Filmreihenname, manueller Genre- und Film-/Serien-/Episoden-Metadateneditor | Reale Cover-Abdeckung, Filmreihengruppen, Cover-Editor, Kandidatenbilder und Editor-Abnahme; Serienhierarchie-Editor hinzugefügt |
 | Aufnahmebearbeitung | Lokaler VDR, Löschdialog, native Replay-Keys; Gelb in lokalen Aufnahmedetails öffnet die native VDR-Verwaltung mit positionierter Aufnahme und vorhandenem Editor | Native Bearbeitung/Ordnerwahl/Schnittmarken/Schnitt und Readback am Gerät prüfen, Mehrfachaktionen offen; keine Public-v1-Migration |
@@ -104,6 +104,10 @@ Web-Owner `recordings2-metadata-assignment.js`, Public-v1-Routen `manual/search/
 ## Serienhierarchie-Editor (07.12.2026)
 
 Web-Owner home-recording-discovery.js, RecordingSeriesHierarchyApiRuntime, Public-v1 Serien-Genre-Collection. Staffel, benannte Specials/eigene Gruppen, Sortierung und Folgenbereich; unveränderte rec-ID und Core-Revision; Wiederherstellung der automatischen Zuordnung. Rücklesbare Wirkung über vorhandenen Member-Readback. HTTP-Fixture ergänzt; Ausführung, BUILD, PRODUCTION-INTEGRATION und REAL-VDR/TV NOT_VERIFIED.
+
+## Aufnahmebilder (07.12.2026)
+
+Web-Owner recordings2-metadata-view.js, vorhandenes Public-v1 preferredArtwork/images und binärer Artwork-Owner. Taste 3 öffnet die Bildansicht mit bevorzugtem Bild zuerst, kanonischen IDs, asynchroner bildweiser Navigation und Rückkehr zum vorherigen Detail. Keine erfundenen Quellen; HTTP-Fixture ergänzt, Ausführung/BUILD/PRODUCTION-INTEGRATION/REAL-VDR/TV NOT_VERIFIED. Replay-Bilderansicht bleibt offen.
 
 ## Akzeptanzmatrix OSD.8–11
 
