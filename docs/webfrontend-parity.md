@@ -109,6 +109,10 @@ Web-Owner home-recording-discovery.js, RecordingSeriesHierarchyApiRuntime, Publi
 
 Web-Owner recordings2-metadata-view.js, vorhandenes Public-v1 preferredArtwork/images und binärer Artwork-Owner. Taste 3 öffnet die Bildansicht mit bevorzugtem Bild zuerst, kanonischen IDs, asynchroner bildweiser Navigation und Rückkehr zum vorherigen Detail. Keine erfundenen Quellen; HTTP-Fixture ergänzt, Ausführung/BUILD/PRODUCTION-INTEGRATION/REAL-VDR/TV NOT_VERIFIED. Replay-Bilderansicht bleibt offen.
 
+## Automatische Serienergänzung (07.12.2026)
+
+Web-Referenz: Core 6154180/604d51a, home-recording-discovery.js, readFreshRecordingMetadata. Kompakte Gruppen sofort anzeigen; pro unvollständiger Gruppe ein nachgelagerter GET-Readback einer repräsentativen Folge mit bestehender Geräte-Autorisierung. Poster-ID und Serientitel aus derselben Detailantwort, kein eigener TMDb-Resolver, keine native Pfad-Heuristik. Manuelle Seriencover behalten Priorität. Auswahl/Scrollen und offene Serienansichten bleiben über opaque Gruppenschlüssel verknüpft. HTTP-Fixture ergänzt; Ausführung/BUILD/PRODUCTION-INTEGRATION/REAL-VDR/TV NOT_VERIFIED.
+
 ## Akzeptanzmatrix OSD.8–11
 
 | Aspekt | Referenz / Prüfung |

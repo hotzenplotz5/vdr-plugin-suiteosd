@@ -1278,6 +1278,8 @@ CoreStatus CoreAdminClient::publicRecordingDetail(const CoreSearchRecording &row
     next.nativeMatchProof=stringOf(root.get(),"nativeMatchProof");
     auto *meta=field(root.get(),"metadata");
     const auto provider=stringOf(meta,"providerTitle"),series=stringOf(meta,"seriesTitle");
+    next.metadataSeriesTitle=series;next.metadataProviderTitle=provider;
+    next.metadataContentKind=stringOf(meta,"contentKind");
     if(!series.empty())next.title=series;else if(!provider.empty())next.title=provider;
     next.subtitle=stringOf(meta,"episodeTitle");
     if(next.subtitle.empty())next.subtitle=stringOf(meta,"subtitle");
@@ -1748,6 +1750,44 @@ CoreStatus CoreAdminClient::publicSeriesPage(const std::string &backend,CoreHome
     std::sort(result.cards.begin(),result.cards.end(),titleLess);
     result.total=result.nextOffset=int(result.cards.size());
     page=std::move(result);return last_;
+}
+
+CoreStatus CoreAdminClient::repairPublicSeriesCard(CoreHomeCard &group){
+    if(group.kind!=CoreHomeCard::Kind::Series)return (last_={false,0,"Keine Seriengruppe"});
+    if(group.nativeSeriesMetadata&&!group.recording.preferredArtworkId.empty())
+        return (last_={true,200,"Seriengruppe vollständig"});
+    // Match Web's representative read without changing opaque group membership.
+    CoreHomeCard *season=nullptr,*member=nullptr;
+    for(auto &candidate:group.children){
+        for(auto &episode:candidate.children){
+            if(episode.recording.id.rfind("rec_",0)==0&&!episode.recording.backendId.empty()){
+                season=&candidate;member=&episode;break;
+            }
+        }
+        if(member)break;
+    }
+    if(!member)return (last_={true,200,"Keine repräsentative Folge"});
+    CoreSearchEvent detail;
+    const auto read=publicRecordingDetail(member->recording,detail);
+    if(!read.ok)return read;
+    const bool series=detail.metadataContentKind=="series"||detail.metadataContentKind=="series-episode";
+    const bool available=detail.recordingMetadata.state!="absent"||!detail.recordingMetadata.gallery.empty();
+    if(available){
+        auto title=detail.metadataSeriesTitle;
+        if(title.empty()&&detail.metadataContentKind=="series")title=detail.metadataProviderTitle;
+        const auto &episode=member->episodeTitle.empty()?member->title:member->episodeTitle;
+        if(!title.empty()&&strcasecmp(title.c_str(),episode.c_str())!=0)group.title=title;
+        if(series)group.nativeSeriesMetadata=true;
+        const auto &poster=detail.posterArtworkId;
+        if(!poster.empty()){
+            // Preserve explicit/manual covers and pair artwork with its owner ID.
+            auto row=member->recording;row.preferredArtworkId=poster;
+            if(member->recording.preferredArtworkId.empty())member->recording=row;
+            if(season->recording.preferredArtworkId.empty())season->recording=row;
+            if(group.recording.preferredArtworkId.empty())group.recording=row;
+        }
+    }
+    return read;
 }
 
 CoreStatus CoreAdminClient::homePage(const std::string &backend,HomeKind kind,

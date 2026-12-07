@@ -1268,6 +1268,14 @@ private:
     struct HomeReadback { HomeRead request; suiteosd::CoreStatus status; suiteosd::CoreHomePage page; };
     suiteosd::DispatchFuture<HomeReadback> homeReadJob,homeSeriesJob;
     std::deque<HomeRead> homeReadQueue;
+    struct SeriesRepairReadback {
+        unsigned long requestId=0;
+        suiteosd::CoreHomeCard card;
+        suiteosd::CoreStatus status;
+    };
+    suiteosd::DispatchFuture<SeriesRepairReadback> seriesRepairJob;
+    unsigned long seriesRepairRequestId=0;
+    std::set<std::string> seriesRepairAttempted;
     struct HomePosterRead {
         std::string key,nativeId,assetId,requestedArtworkId;
         std::set<std::string> attemptedArtworkIds;
@@ -6252,6 +6260,91 @@ private:
             section<nav.firstVisibleSection+HL::rows;};
         return visible(result.request.section)||(foldersChanged&&visible(suiteosd::Navigation::kRandomFolder));
     }
+    void scheduleSeriesRepair()
+    {
+        if(seriesRepairJob.valid()||searchActive||photosActive||settingsActive||
+           recordingsActive||timelineActive||recordingDetails||homeProgrammeDetails)return;
+        const int section=suiteosd::Navigation::kSeries;
+        auto it=homeRails.find(section);
+        if(it==homeRails.end())return;
+        const auto &rail=it->second;
+        if(!rail.status.ok||rail.loading||rail.stale||!rail.attempted||!rail.requestId)return;
+        if(seriesRepairRequestId!=rail.requestId){
+            seriesRepairRequestId=rail.requestId;seriesRepairAttempted.clear();
+        }
+        const auto &cards=rail.page.cards;
+        const suiteosd::CoreHomeCard *next=nullptr;
+        auto eligible=[&](const auto &card){
+            return card.kind==suiteosd::CoreHomeCard::Kind::Series&&
+                (!card.nativeSeriesMetadata||card.recording.preferredArtworkId.empty())&&
+                !seriesRepairAttempted.count(card.key);
+        };
+        // Open collection first, then focused/visible groups, then the rest.
+        if(!homeCollections.empty()&&homeCollections.back().kind==suiteosd::HomeKind::Series){
+            const auto &key=homeCollections.back().key;
+            for(const auto &card:cards)if(eligible(card)&&(key==card.key||key.rfind(card.key+"/",0)==0)){next=&card;break;}
+        }
+        const int first=nav.firstCard[section];
+        const int visible=std::max(0,std::min(HL::visibleColumns(nav.sideFocused),int(cards.size())-first));
+        suiteosd::HomeFocusedFirst(first,visible,nav.card[section],[&](int i){
+            if(!next&&eligible(cards[i]))next=&cards[i];
+        });
+        if(!next)for(const auto &card:cards)if(eligible(card)){next=&card;break;}
+        if(!next)return;
+        const auto card=*next;seriesRepairAttempted.insert(card.key);
+        const auto id=rail.requestId;
+        const auto origin=gCoreUrl,profile=deviceProfilePath();
+        const auto cancel=detailCancel;
+        try{
+            seriesRepairJob=suiteosd::dispatchAsync("series_repair",[card,id,origin,profile,cancel]{
+                SeriesRepairReadback result;result.requestId=id;result.card=card;
+                if(cancel->load())return result;
+                suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
+                if(!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved))return result;
+                result.status=client.repairPublicSeriesCard(result.card);
+                return result;
+            },cancel);
+        }catch(const std::exception &){esyslog("suiteosd: series representative read could not start");}
+    }
+
+    bool finishSeriesRepair()
+    {
+        if(!seriesRepairJob.valid()||seriesRepairJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+        bool changed=false;
+        try{
+            auto result=seriesRepairJob.get();
+            const int section=suiteosd::Navigation::kSeries;
+            auto it=homeRails.find(section);
+            if(it!=homeRails.end()&&it->second.requestId==result.requestId&&result.status.ok&&
+               it->second.status.ok&&!it->second.stale&&!it->second.loading){
+                auto &rail=it->second;auto &cards=rail.page.cards;
+                auto card=std::find_if(cards.begin(),cards.end(),[&](const auto &v){return v.key==result.card.key;});
+                if(card!=cards.end()){
+                    changed=!suiteosd::SameHomeCards({*card},{result.card});
+                    auto keyAt=[&](int i){return i>=0&&i<int(cards.size())?cards[i].key:std::string{};};
+                    const auto selection=keyAt(nav.card[section]),scroll=keyAt(nav.firstCard[section]);
+                    *card=std::move(result.card);
+                    if(changed){
+                        std::sort(cards.begin(),cards.end(),[](const auto &a,const auto &b){
+                            const int cmp=std::strcoll(a.title.c_str(),b.title.c_str());
+                            return cmp!=0?cmp<0:a.key<b.key;
+                        });
+                        auto locate=[&](const std::string &key,int old){
+                            for(int i=0;i<int(cards.size());++i)if(cards[i].key==key)return i;
+                            return std::clamp(old,0,std::max(0,int(cards.size())-1));
+                        };
+                        nav.card[section]=locate(selection,nav.card[section]);
+                        nav.firstCard[section]=std::clamp(locate(scroll,nav.firstCard[section]),
+                            std::max(0,nav.card[section]-HL::columns+1),nav.card[section]);
+                        refreshProjectedCollections(rail,suiteosd::HomeKind::Series);
+                        suiteosd::homeTrace("series_repair_applied");
+                    }
+                }
+            }
+        }catch(const std::exception &){esyslog("suiteosd: series representative read failed");}
+        return changed;
+    }
+
     static std::string playbackClock(std::int64_t seconds) {
         if(seconds<0)return "";
         char buf[64];std::snprintf(buf,sizeof(buf),"%lld:%02lld:%02lld",
@@ -7008,7 +7101,7 @@ public:
         if(!osd)return false;
         const bool dashboard=!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
         const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
-        const bool pending=detailGalleryJob.valid()||hierarchyEditJob.valid()||metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
+        const bool pending=detailGalleryJob.valid()||hierarchyEditJob.valid()||metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||seriesRepairJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
             ((dashboard||searchActive)&&searchJob.valid())||
             (searchActive&&(searchPublicArtJob.valid()||searchPublicPortraitJob.valid()))||
             (recordingDetail&&(detailJob.valid()||detailArtworkJob.valid()||portraitJob.valid()))||
@@ -7055,7 +7148,7 @@ public:
         nativeHome.retireDetail(std::move(cardJob));nativeHome.retireDetail(std::move(publicFocusJob));
         nativeHome.closed();
         for(auto &entry:homePosterJobs)nativeHome.retireDetail(std::move(entry.second));
-        nativeHome.retireDetail(std::move(homeReadJob));nativeHome.retireDetail(std::move(homeSeriesJob));nativeHome.retireDetail(std::move(searchJob));
+        nativeHome.retireDetail(std::move(homeReadJob));nativeHome.retireDetail(std::move(homeSeriesJob));nativeHome.retireDetail(std::move(seriesRepairJob));nativeHome.retireDetail(std::move(searchJob));
         restoreLivePreview();
         delete osd;
         delete fontTitle;
@@ -7176,7 +7269,9 @@ public:
         }
         const bool normalHomeChanged=finishHomeRead(homeReadJob);
         const bool seriesHomeChanged=finishHomeRead(homeSeriesJob);
-        const bool homeChanged=normalHomeChanged||seriesHomeChanged;
+        const bool seriesRepairChanged=finishSeriesRepair();
+        scheduleSeriesRepair();
+        const bool homeChanged=normalHomeChanged||seriesHomeChanged||seriesRepairChanged;
         const auto posterJobsBefore=homePosterJobs.size();
         const auto posterChanged=finishHomePosters();
         // Completion and visible pixel change are different facts. A stale,

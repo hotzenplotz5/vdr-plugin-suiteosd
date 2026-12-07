@@ -321,7 +321,7 @@ int main() {
     len=sizeof(bindTo);
     assert(getsockname(pairFd,reinterpret_cast<sockaddr*>(&bindTo),&len)==0);
     std::thread pairMock([&]{
-        for(int i=0;i<58;++i){
+        for(int i=0;i<61;++i){
             const int fd=accept(pairFd,nullptr,nullptr);assert(fd>=0);
             const auto req=readRequest(fd);
             assert(!req.headers.count("cookie")&&!req.headers.count("x-csrf-token"));
@@ -464,6 +464,15 @@ int main() {
                         assert(req.body.find("\"expectedRevision\":"+std::to_string(i==56?3:4))!=std::string::npos);
                         answer(fd,i==56?R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","available":true,"groupType":"season","groupLabel":"","seasonNumber":2,"episodeStart":3,"episodeEnd":0,"sortOrder":0,"revision":4})":
                             R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","available":false})");
+                    }
+                }else if(i>=58&&i<=60){
+                    if(i==58||i==60){
+                        assert(req.path=="/api/v1/recordings/rec_44444444444444444444444444444444?backendId=default");
+                        if(i==60)answer(fd,R"({"code":"permission_denied"})","",403);
+                        else answer(fd,R"({"recordingId":"rec_44444444444444444444444444444444","backendId":"default","title":"C","metadata":{"state":"available","contentKind":"series-episode","source":"restfulapi-scraper-bridge","seriesTitle":"The Knick","episodeTitle":"C","images":[{"orientation":"portrait","image":{"available":true,"artworkId":"ffffffffffffffffffffffffffffffff"}}]}})");
+                    }else{
+                        assert(req.path=="/api/v1/recordings/rec_22222222222222222222222222222222?backendId=default");
+                        answer(fd,R"({"recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"Eins","metadata":{"state":"available","contentKind":"series-episode","source":"restfulapi-scraper-bridge","seriesTitle":"Serie A korrigiert","episodeTitle":"Eins","preferredArtwork":{"available":true,"artworkId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","width":720,"height":1080}}})");
                     }
                 }else if(i==40||i==41){
                     assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef?backendId=default");
@@ -647,6 +656,22 @@ int main() {
     assert(reopened.setPublicSeriesHierarchy(imageRow,desiredHierarchy,3,confirmed).ok&&confirmed.revision==4);
     desiredHierarchy.available=false;
     assert(reopened.setPublicSeriesHierarchy(imageRow,desiredHierarchy,4,confirmed).ok&&!confirmed.available);
+    // Regression: a compact group without a cover must get a representative read.
+    auto incomplete=series.cards[1];
+    assert(incomplete.recording.preferredArtworkId.empty());
+    assert(reopened.repairPublicSeriesCard(incomplete).ok);
+    assert(incomplete.title=="The Knick"&&incomplete.nativeSeriesMetadata);
+    assert(incomplete.key==series.cards[1].key&&incomplete.count==series.cards[1].count);
+    assert(incomplete.recording.id=="rec_"+std::string(32,'4')&&incomplete.recording.preferredArtworkId==std::string(32,'f'));
+    assert(incomplete.children.front().recording.preferredArtworkId==std::string(32,'f'));
+    assert(reopened.repairPublicSeriesCard(incomplete).ok); // no duplicate request
+    auto manualCoverRepair=series.cards[0];manualCoverRepair.nativeSeriesMetadata=false;
+    assert(reopened.repairPublicSeriesCard(manualCoverRepair).ok&&manualCoverRepair.title=="Serie A korrigiert");
+    assert(manualCoverRepair.recording.preferredArtworkId=="sc1_"+std::string(32,'e'));
+    assert(manualCoverRepair.recording.id=="rec_"+std::string(32,'2'));
+    auto deniedSeries=series.cards[1];
+    assert(reopened.repairPublicSeriesCard(deniedSeries).http==403);
+    assert(suiteosd::SameHomeCards({deniedSeries},{series.cards[1]}));
     pairMock.join();
     assert(suiteosd::loadDeviceProfile(vault,issuedCopy.origin,credential)&&credential.secret==issuedCopy.secret);
     pairingClient.setOrigin("https://other.invalid");

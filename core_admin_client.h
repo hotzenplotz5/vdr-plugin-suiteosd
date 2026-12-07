@@ -69,6 +69,7 @@ struct CoreSearchEvent {
     std::string nativeMatchProof;
     DetailMetadata recordingMetadata;
     std::string posterArtworkId, fanartArtworkId;
+    std::string metadataSeriesTitle,metadataProviderTitle,metadataContentKind;
 };
 struct CoreSearchPerson {
     std::string name, role, imageUrl;
@@ -239,6 +240,8 @@ public:
     CoreStatus publicHomePage(const std::string &backend, HomeKind kind, const std::string &key,
                         int limit, int offset, int year, CoreHomePage &page);
     CoreStatus publicSeriesPage(const std::string &backend,CoreHomePage &page,const std::atomic<bool> &cancel);
+    // Repair an incomplete compact group through one representative detail.
+    CoreStatus repairPublicSeriesCard(CoreHomeCard &group);
     CoreStatus publicSeriesMember(const CoreSearchRecording &row,CoreHomeCard &member,const std::atomic<bool> &cancel);
     CoreStatus setPublicSeriesHierarchy(const CoreSearchRecording &row,const CoreSeriesHierarchy &desired,
                                        int expectedRevision,CoreSeriesHierarchy &confirmed);
