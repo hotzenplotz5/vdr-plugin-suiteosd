@@ -47,7 +47,7 @@ Bei **OK auf der eingeklappten/ausgeklappten Seitenleiste** startet die ausgewä
 | Einstellungen | Gemeinsames natives Suite-OSD-Dashboard; VDR-Setup/Plugin-Setup weiter über `kSetup`, Suite-OSD-Vorschau über denselben VDR-Plugin-Setup-Schlüssel |
 | HbbTV | Vorhandenes `web`-Plugin, `cRemote::CallPlugin()` |
 | Teletext | Vorhandenes `osdteletext`-Plugin, `cRemote::CallPlugin()` |
-| Suchtimer | Lokales `epgsearchonly` (direktes Suchmenü) oder `epgsearch` (Hauptmenü), `cRemote::CallPlugin()` |
+| Suchtimer | Lokales `epgsearchonly` oder direkter epgsearch-Service Epgsearch-searchmenu-v1.0; Hauptmenü als Fallback. Kontextuell Gelb: natives Konfliktmenü. |
 
 Die Direktmenü-Befehle werden **in der VDR-Hauptschleife** verarbeitet; bloß `osSchedule` oder `osTimers` aus einer `cOsdObject`-Ansicht zurückzugeben, würde diese Menüs nicht öffnen. Der ursprüngliche Suite-Home-Screen bleibt bei dieser Übergabe unverändert; tiefere VDR-Menüs behalten vorerst ihre native Skin-Gestaltung. Die konsistente Rückkehr zu Suite-Home ist Teil der weiteren OSD-/Skin-Integration und ist **noch nicht** auf dem echten VDR getestet.
 
@@ -57,7 +57,7 @@ Die VDR-Hauptmenüs, Wiedergabe, Timer und HbbTV bleiben bei ihren bestehenden E
 
 ## Entscheidung: lokaler VDR statt Public API v1 für Suchtimer
 
-Das Suite-OSD läuft im selben VDR-Prozess wie die übrigen VDR-Plugins. Daher erfolgt die Suchtimer-Navigation **direkt lokal**, ohne HTTP oder Public API v1. Der Suchtimer-Eigentümer bleibt `epgsearch`; es wird kein eigener Suchalgorithmus und keine zweite Datenhaltung implementiert. `epgsearchonly` bietet, falls installiert, über `Epgsearch-searchmenu-v1.0` den direkten Sucheinstieg. Ohne dieses zusätzliche Plugin wird das reguläre `epgsearch`-Hauptmenü geöffnet; es ist nicht automatisch identisch mit der Suchtimer-Liste. Das genauere direkte Suchtimer-Menü inklusive konsistenter Suite-Navigation benötigt später einen belegten lokalen Plugin-Menüvertrag und einen echten VDR-Test.
+Das Suite-OSD läuft im selben VDR-Prozess wie die übrigen VDR-Plugins. Daher erfolgt die Suchtimer-Navigation **direkt lokal**, ohne HTTP oder Public API v1. Der Suchtimer-Eigentümer bleibt `epgsearch`; es wird kein eigener Suchalgorithmus und keine zweite Datenhaltung implementiert. `epgsearchonly` bietet, falls installiert, über `Epgsearch-searchmenu-v1.0` den direkten Sucheinstieg. Seit 07.12.2026 wird ohne dieses zusätzliche Plugin derselbe direkte Service über den VDR-Hauptschleifen-Handoff aufgerufen; das reguläre `epgsearch`-Hauptmenü bleibt Fallback, falls der Dienst nicht verfügbar ist. Gelb bei fokussiertem Timer-/Suchtimer-Eintrag öffnet den nativen Epgsearch-conflictmenu-v1.0-Dienst. Ein echter VDR-Test mit Service-Fixture ist ergänzt; die tatsächliche epgsearch-/TV-Abnahme bleibt offen.
 
 Keine Änderung an der Public API v1 der übrigen Clients.
 
