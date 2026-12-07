@@ -2795,7 +2795,14 @@ private:
                 if(found->second.poster.valid()&&found->second.fanart.valid())
                     suiteosd::homeTrace("recording_detail_artwork_ready");
             }
-        }catch(const std::exception &){esyslog("suiteosd: recording detail artwork read failed");}
+        }catch(const std::exception &){
+            // There is only one artwork job in flight. Its exceptional
+            // completion must also resolve the placeholder, not retry forever.
+            for(auto &entry:recordingDetailImages)
+                if(entry.second.artworkAttempted&&!entry.second.artworkComplete)
+                    entry.second.artworkComplete=true;
+            esyslog("suiteosd: recording detail artwork read failed");
+        }
         return true;
     }
 
