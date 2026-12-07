@@ -642,11 +642,11 @@ int main() {
     suiteosd::CoreHomeCard hierarchyMember;
     assert(reopened.publicSeriesMember(imageRow,hierarchyMember,stop).ok&&hierarchyMember.hierarchy.revision==3);
     assert(hierarchyMember.nativeSeason==1&&hierarchyMember.nativeEpisode==2);
-    suiteosd::CoreSeriesHierarchy desired,confirmed;
-    desired.available=true;desired.groupType="season";desired.season=2;desired.episodeStart=3;
-    assert(reopened.setPublicSeriesHierarchy(imageRow,desired,3,confirmed).ok&&confirmed.revision==4);
-    desired.available=false;
-    assert(reopened.setPublicSeriesHierarchy(imageRow,desired,4,confirmed).ok&&!confirmed.available);
+    suiteosd::CoreSeriesHierarchy desiredHierarchy,confirmed;
+    desiredHierarchy.available=true;desiredHierarchy.groupType="season";desiredHierarchy.season=2;desiredHierarchy.episodeStart=3;
+    assert(reopened.setPublicSeriesHierarchy(imageRow,desiredHierarchy,3,confirmed).ok&&confirmed.revision==4);
+    desiredHierarchy.available=false;
+    assert(reopened.setPublicSeriesHierarchy(imageRow,desiredHierarchy,4,confirmed).ok&&!confirmed.available);
     pairMock.join();
     assert(suiteosd::loadDeviceProfile(vault,issuedCopy.origin,credential)&&credential.secret==issuedCopy.secret);
     pairingClient.setOrigin("https://other.invalid");
