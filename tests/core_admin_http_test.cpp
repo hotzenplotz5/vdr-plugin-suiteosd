@@ -412,11 +412,11 @@ int main() {
                         assert(req.path==base+scope);
                         answer(fd,"{\"recordingId\":\"rec_0123456789abcdef0123456789abcdef\",\"backendId\":\""+backend+"\",\"items\":[{\"artworkId\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"kind\":\"poster\"}]}");
                     }else{
-                        const bool preview=i==21||i==26||i==28||i==31;
+                        const bool preview=i==21||i==22||i==24||i==26||i==28||i==31;
                         assert(req.path==base+"/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"+scope+(preview?"&variant=home":""));
                         if(i==21)answer(fd,R"({"code":"invalid_request"})","",400);
                         else if(i==28)answer(fd,R"({"code":"permission_denied"})","",403);
-                        else answer(fd,preview?"preview":"original","",200,preview?"no-store":"private, max-age=300");
+                        else answer(fd,"preview","",200,i==22||i==24?"private, max-age=300":"no-store");
                     }
                 }
             }
@@ -485,13 +485,15 @@ int main() {
     std::atomic<bool> stop{false},changed{false};
     reopened.recordingEvents("default",stop,changed);
     assert(changed.load());
-    assert(reopened.publicRecordingArtwork(imageRow,imageBytes,nullptr,{},&maxAge,{},true).ok&&imageBytes=="original"&&maxAge==300);
-    assert(reopened.publicRecordingArtwork(imageRow,imageBytes,nullptr,{},&maxAge,{},true).ok&&imageBytes=="original");
+    // A real invalid response must not trigger an automatic old-route read.
+    assert(reopened.publicRecordingArtwork(imageRow,imageBytes,nullptr,{},&maxAge,{},true).http==400&&imageBytes.empty());
+    assert(reopened.publicRecordingArtwork(imageRow,imageBytes,nullptr,{},&maxAge,{},true,std::string(32,'b')).ok&&imageBytes=="preview"&&maxAge==300);
+    assert(reopened.publicRecordingArtwork(imageRow,imageBytes,nullptr,{},&maxAge,{},true).ok&&imageBytes=="preview"&&maxAge==300);
     imageRow.backendId="backend-b";
     assert(reopened.publicRecordingArtwork(imageRow,imageBytes,nullptr,{},&maxAge,{},true).ok&&imageBytes=="preview"&&maxAge==0);
     assert(reopened.publicRecordingArtwork(imageRow,imageBytes,nullptr,{},&maxAge,{},true).http==403&&imageBytes.empty());
-    // Same origin/backend after a real SSE daemon epoch change must probe
-    // the preview on demand, not retain the former Core's unsupported result.
+    // SSE daemon epoch changes still notify the existing readback owner.
+    // Preview uses the same documented route before and after reconnect.
     imageRow.backendId="default";changed.store(false);
     reopened.recordingEvents("default",stop,changed);
     assert(changed.load());

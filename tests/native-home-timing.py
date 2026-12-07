@@ -166,8 +166,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return reply({"recordingId":rid,"backendId":"default","items":[
                     {"artworkId":"a"*32,"kind":"poster"},{"artworkId":"b"*32,"kind":"fanart"}]})
             if len(fields)==7:
-                # Exercise current main's backward-compatible original route.
-                if q.get("variant")==["home"]: return reply({"code":"invalid_request"},400)
+                # Final Public API accepts the home variant on the binary
+                # route; this fixture returns the same image bytes as Core.
                 number=int(rid[4:],16)
                 if number==103: return reply({"code":"artwork_unavailable"},503)
                 if number in movie_pngs:
