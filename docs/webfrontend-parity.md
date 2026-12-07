@@ -12,7 +12,7 @@ Quellcode-Stand, keine pauschale Hardwareabnahme. Web-Owner-Dateien der ursprün
 
 | Bereich | Aktueller Owner / Implementierungsstand | Noch zur Parität / Abnahme |
 | --- | --- | --- |
-| Home | Native Live-/EPG-Karten; Public-v1-Historie, neue Aufnahmen, Film-, Genre-, Ordner- und Serienreihen; asynchrone Poster und SSE | Inline-Random-Folder, alle verfügbaren Cover, Reihenfolge/Counts/Paging, reale Ladezeiten, Fokus-/Scrollstabilität |
+| Home | Native Live-/EPG-Karten; Public-v1-Historie, neue Aufnahmen, Film-, Genre-, Ordner- und Serienreihen; asynchrone Poster und SSE | Inline-Random-Folder implementiert; alle verfügbaren Cover, Reihenfolge/Counts/Paging, reale Ladezeiten, Fokus-/Scrollstabilität |
 | Kanäle / Live-TV | Lokaler VDR, Live-Karussell und native Vorschau | Kanalansicht, Filter/Programm/Aktionen und reale Provider-Geometrie |
 | EPG | Native VDR-Timeline, Logos, Detail, Timeranlage | Detail-/Metadaten-/Personenparität, native Timeraktion aus EPG-Suchtreffern implementiert; weitere Aktionen und aktualisierte Anzeige prüfen |
 | Timer | Lokaler VDR: `kTimers`, Anlage aus Home/EPG/Suchdetail, Duplikaterkennung, gestaltete Timerliste, native Aktivierung/Editor mit LSTT-Readback im isolierten VDR; epgsearch-Konfliktstatus und direkter Konfliktmenü-Aufruf | Reale Konfliktprüfung, Verzeichnisse, Löschen, Editor-Speicherung und TV-Abnahme prüfen; vorhandene VDR-Menüs nutzen |

@@ -1192,6 +1192,7 @@ private:
     unsigned long homePosterGeneration=0,homePosterRevision=0;
     unsigned long homeReadSerial=0;
     std::string recommendedGenreId,recommendedGenreTitle;
+    std::string randomFolderKey,randomFolderTitle;
     struct HomeCollection {
         suiteosd::HomeKind kind;
         std::string key,title;
@@ -4937,6 +4938,8 @@ private:
         case suiteosd::Navigation::kSeries:return "Serien";
         case suiteosd::Navigation::kGenres:return "Genres";
         case suiteosd::Navigation::kFolders:return "Aufnahmeordner";
+        case suiteosd::Navigation::kRandomFolder:return randomFolderTitle.empty()?
+            "Ordner entdecken":"Ordner entdecken: "+randomFolderTitle;
         case suiteosd::Navigation::kRecommendation:return recommendedGenreTitle.empty()?"Genre-Empfehlungen":recommendedGenreTitle;
         case suiteosd::Navigation::kMovies:return "Filme der letzten 5 Jahre";
         case suiteosd::Navigation::kRecent:return "Zuletzt angesehen";
@@ -4949,7 +4952,8 @@ private:
         case suiteosd::Navigation::kContinue:return HomeKind::Continue;
         case suiteosd::Navigation::kSeries:return HomeKind::Series;
         case suiteosd::Navigation::kGenres:return HomeKind::Genres;
-        case suiteosd::Navigation::kFolders:return HomeKind::Folders;
+        case suiteosd::Navigation::kFolders:
+        case suiteosd::Navigation::kRandomFolder:return HomeKind::Folders;
         case suiteosd::Navigation::kRecommendation:return HomeKind::Genre;
         case suiteosd::Navigation::kMovies:return HomeKind::Movies;
         case suiteosd::Navigation::kRecent:return HomeKind::Recent;
@@ -5028,7 +5032,7 @@ private:
         if(job.valid())return;
         auto eligible=[&](const auto &req){
             const bool bulk=req.kind==suiteosd::HomeKind::Series||
-                (req.kind==suiteosd::HomeKind::Folders&&req.section>=0);
+                (req.kind==suiteosd::HomeKind::Folders&&req.section>=0&&req.key.empty());
             return bulk==series;
         };
         const int first=nav.firstVisibleSection;
@@ -5056,7 +5060,7 @@ private:
 
             if(request.kind==suiteosd::HomeKind::Series)
                 result.status=client.publicSeriesPage("default",result.page,*cancel);
-            else if(request.section>=0&&(request.kind==suiteosd::HomeKind::Folders||request.kind==suiteosd::HomeKind::Genres))
+            else if(request.section>=0&&request.key.empty()&&(request.kind==suiteosd::HomeKind::Folders||request.kind==suiteosd::HomeKind::Genres))
                 result.status=client.publicHomeDirectory("default",request.kind,result.page,*cancel);
             else result.status=client.publicHomePage("default",request.kind,request.key,12,
                 request.offset,request.year,result.page);
@@ -5090,6 +5094,33 @@ private:
                 recommendedGenreId=genre.key;recommendedGenreTitle=genre.title;
             }
             key=recommendedGenreId;
+        }else if(section==suiteosd::Navigation::kRandomFolder){
+            // Same eligibility and stable selection as Web Home. The root
+            // pseudo-folder and empty folders are not discovery candidates.
+            loadHomeRail(suiteosd::Navigation::kFolders);
+            const auto &folders=homeRails[suiteosd::Navigation::kFolders];
+            if(folders.loading)return;
+            using Card=suiteosd::CoreHomeCard;
+            std::vector<const Card *> eligible;
+            if(folders.status.ok)for(const auto &card:folders.page.cards)
+                if(card.kind==Card::Kind::Folder&&!card.key.empty()&&card.count>0)
+                    eligible.push_back(&card);
+            if(eligible.empty()){
+                randomFolderKey.clear();randomFolderTitle.clear();
+                rail={};rail.attempted=true;rail.status=folders.status;
+                nav.card[section]=nav.firstCard[section]=0;
+                return;
+            }
+            auto chosen=std::find_if(eligible.begin(),eligible.end(),[&](const Card *card){
+                return card->key==randomFolderKey;
+            });
+            const auto *folder=chosen!=eligible.end()?*chosen:
+                eligible[size_t(std::rand())%eligible.size()];
+            if(randomFolderKey!=folder->key){
+                rail={};nav.card[section]=nav.firstCard[section]=0;
+            }
+            randomFolderKey=folder->key;randomFolderTitle=folder->title;
+            key=randomFolderKey;
         }
         queueHomeRead(rail,section,homeRailKind(section),key,0);
     }
@@ -5184,14 +5215,25 @@ private:
         if(foldersChanged){
             if(rail->status.ok&&!rail->stale)suiteosd::homeTrace("folder_rail_ready");
             refreshProjectedCollections(*rail,suiteosd::HomeKind::Root);
+            // Refresh the dependent inline rail only when already requested
+            // or visible. Discard pending results for a removed folder.
+            const int s=suiteosd::Navigation::kRandomFolder;
+            auto it=homeRails.find(s);
+            if(it!=homeRails.end()){
+                it->second.attempted=false;it->second.loading=false;it->second.requestId=0;
+                homeReadQueue.erase(std::remove_if(homeReadQueue.begin(),homeReadQueue.end(),
+                    [s](const auto &req){return req.section==s;}),homeReadQueue.end());
+                loadHomeRail(s);
+            }
         }
         launchHomeRead();
         if(!changed||!rail)return false;
         if(!homeCollections.empty())return rail==&homeCollections.back().rail||
             (seriesChanged&&homeCollections.back().kind==suiteosd::HomeKind::Series)||
             (foldersChanged&&homeCollections.back().kind==suiteosd::HomeKind::Root&&!homeCollections.back().key.empty());
-        return result.request.section>=nav.firstVisibleSection&&
-               result.request.section<nav.firstVisibleSection+HL::rows;
+        const auto visible=[&](int section){return section>=nav.firstVisibleSection&&
+            section<nav.firstVisibleSection+HL::rows;};
+        return visible(result.request.section)||(foldersChanged&&visible(suiteosd::Navigation::kRandomFolder));
     }
     static std::string playbackClock(std::int64_t seconds) {
         if(seconds<0)return "";
@@ -5547,6 +5589,7 @@ private:
             HomeCollection c;
             c.kind=homeRailKind(s);c.title=homeRailTitle(s);
             if(s==suiteosd::Navigation::kRecommendation)c.key=recommendedGenreId;
+            if(s==suiteosd::Navigation::kRandomFolder)c.key=randomFolderKey;
             loadHomeCollection(c);homeCollections.push_back(std::move(c));
         }
         return osContinue;
