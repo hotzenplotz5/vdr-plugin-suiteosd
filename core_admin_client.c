@@ -628,14 +628,24 @@ CoreAdminClient::Reply CoreAdminClient::request(
     const CURLcode code = dispatchCancelled()?CURLE_ABORTED_BY_CALLBACK:curl_easy_perform(curl);
     homeTrace(image?"image_http_end":"api_end");
     reportSlow("HTTP",image?"artwork":"api",began,1000000);
+    const auto elapsed=slowUs(began);
     ++homePerf.http;homePerf.httpBytes+=receive.body.size();
-    homePerf.httpUs+=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-began).count();
+    homePerf.httpUs+=elapsed;
+    if(image)++homePerf.imageRequests;else ++homePerf.apiRequests;
     long connections=0;curl_easy_getinfo(curl,CURLINFO_NUM_CONNECTS,&connections);
     if(connections>0)homePerf.connections+=connections;
     if (code != CURLE_OK)
         reply.error = receive.tooLarge ? "Core-Antwort zu groß" :
                         "Core-HTTP-Verbindung fehlgeschlagen";
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &reply.http);
+    if(elapsed>=1000000){
+        double connect=0,firstByte=0;
+        curl_easy_getinfo(curl,CURLINFO_CONNECT_TIME,&connect);
+        curl_easy_getinfo(curl,CURLINFO_STARTTRANSFER_TIME,&firstByte);
+        // Fixed categories only: no URL, credentials, recording or response body.
+        syslog(LOG_WARNING,"suiteosd: SUITEOSD_SLOW_HTTP_PHASE stage=%s duration_us=%lld connect_us=%.0f ttfb_us=%.0f http=%ld curl=%d new_connections=%ld",
+            image?"artwork":"api",elapsed,connect*1000000,firstByte*1000000,reply.http,int(code),connections);
+    }
     reply.body = std::move(receive.body);
     reply.etag = std::move(receive.etag);
     reply.cookie = std::move(receive.cookie);

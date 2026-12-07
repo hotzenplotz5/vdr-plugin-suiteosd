@@ -18,6 +18,16 @@ int main()
     privateImages.put("scope-b",{"asset",{{3,4}},now+std::chrono::seconds(1)},now);
     assert(privateImages.get("scope-a",now).asset.empty()&&privateImages.pixelBytes()==8);
     static_assert(kHomePosterWorkers==4);
+    std::vector<int> focusedOrder;
+    auto visit=[&](int i){focusedOrder.push_back(i);};
+    HomeFocusedFirst(3,3,5,visit);
+    assert((focusedOrder==std::vector<int>{5,3,4}));
+    focusedOrder.clear();HomeFocusedFirst(3,3,9,visit);
+    assert((focusedOrder==std::vector<int>{3,4,5}));
+    focusedOrder.clear();HomeFocusedFirst(0,6,3,visit);
+    assert((focusedOrder==std::vector<int>{3,0,1,2,4,5}));
+    focusedOrder.clear();HomeFocusedFirst(3,0,3,visit);
+    assert(focusedOrder.empty());
     assert(RetryHomePoster(false,0,"Core-HTTP-Verbindung fehlgeschlagen",0));
     assert(RetryHomePoster(false,502,"",0));
     assert(RetryHomePoster(false,504,"",0));

@@ -123,6 +123,7 @@ template<class F> auto dispatchAsync(const char *kind,F fn,std::shared_ptr<std::
 
 struct HomePerfCounters {
     std::atomic<unsigned long long> http{0}, httpBytes{0}, httpUs{0}, connections{0}, decodes{0}, decodeUs{0};
+    std::atomic<unsigned long long> imageRequests{0}, apiRequests{0};
 };
 inline HomePerfCounters homePerf;
 // Measure only the Service call, separately from image decode and lock scope.

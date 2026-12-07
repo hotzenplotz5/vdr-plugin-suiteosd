@@ -96,7 +96,8 @@ bool DecodeJpeg(FILE *fp, const std::string *memory, int maxWidth, int maxHeight
 
 bool LoadJpeg(const std::string &path, int maxWidth, int maxHeight, RawImage &result)
 {
-    std::unique_ptr<FILE,decltype(&fclose)> fp(fopen(path.c_str(),"rb"),fclose);
+    struct FileCloser { void operator()(FILE *p) const noexcept { std::fclose(p); } };
+    std::unique_ptr<FILE,FileCloser> fp(fopen(path.c_str(),"rb"));
     return fp && DecodeJpeg(fp.get(),nullptr,maxWidth,maxHeight,result);
 }
 

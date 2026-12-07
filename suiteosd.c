@@ -1504,6 +1504,10 @@ private:
     const unsigned long long startHits=nativeHome.hits,startMisses=nativeHome.misses,startScraper=nativeHome.scraperCalls,startScraperUs=nativeHome.scraperUs,startCompleted=nativeHome.completed;
     const bool warmOpen=nativeHome.artwork.size()!=0;
     const unsigned long long startHttp=suiteosd::homePerf.http.load(),startHttpBytes=suiteosd::homePerf.httpBytes.load(),startHttpUs=suiteosd::homePerf.httpUs.load(),startConnections=suiteosd::homePerf.connections.load(),startDecodes=suiteosd::homePerf.decodes.load(),startDecodeUs=suiteosd::homePerf.decodeUs.load();
+    const unsigned long long startImageRequests=suiteosd::homePerf.imageRequests.load(),startApiRequests=suiteosd::homePerf.apiRequests.load();
+    unsigned long long posterSubmitted=0,posterRetried=0,posterAccepted=0,posterDiscarded=0;
+    PerfClock::time_point firstPosterSubmit{};
+    long long firstPosterAcceptedUs=-1;
     unsigned long long fullDraws=0,flushes=0,flushUs=0,keySamples=0,keyUs=0,keyMaxUs=0;
     long long firstFrameUs=-1,initialRailsUs=-1;
     bool initialHomeResolved=false;
@@ -6275,14 +6279,16 @@ private:
            timelineActive||recordingDetails||homeProgrammeDetails)return;
         while(homePosterJobs.size()<suiteosd::kHomePosterWorkers){
         const suiteosd::CoreSearchRecording *candidate=nullptr,*stale=nullptr,*retry=nullptr;
-        auto scan=[&](const HomeRail &rail,int first){
+        auto scan=[&](const HomeRail &rail,int first,int selected){
             if(!rail.status.ok||candidate)return;
-            for(int i=first;i<first+HL::visibleColumns(nav.sideFocused)&&i<int(rail.page.cards.size());++i){
+            const int count=std::max(0,std::min(HL::visibleColumns(nav.sideFocused),int(rail.page.cards.size())-first));
+            suiteosd::HomeFocusedFirst(first,count,selected,[&](int i){
+                if(candidate)return;
                 const auto &card=rail.page.cards[i];
                 if((card.kind!=suiteosd::CoreHomeCard::Kind::Recording&&
                     card.recording.preferredArtworkId.empty())||
                    card.recording.id.rfind("rec_",0)!=0||
-                   homePosterJobs.count(homePosterKey(card.recording)))continue;
+                   homePosterJobs.count(homePosterKey(card.recording)))return;
                 const auto *cached=publicHomePoster(card.recording);
                 if(!cached){candidate=&card.recording;return;}
                 // An older compact projection is still drawn while its
@@ -6299,21 +6305,21 @@ private:
                        cached->artStatus.ok,cached->artStatus.http,cached->artStatus.message,cached->retries))
                     retry=&card.recording;
                 if(!stale&&currentProjection&&(cached->revision!=homePosterRevision||unseenExact))stale=&card.recording;
-            }
+            });
         };
-        if(!homeCollections.empty())scan(homeCollections.back().rail,homeCollections.back().first);
+        if(!homeCollections.empty())scan(homeCollections.back().rail,homeCollections.back().first,homeCollections.back().selected);
         else {
             const int first=nav.firstVisibleSection;
-            for(int section=first;section<first+HL::rows;++section){
+            suiteosd::HomeFocusedFirst(first,HL::rows,nav.section,[&](int section){
                 auto it=homeRails.find(section);
-                if(it!=homeRails.end())scan(it->second,nav.firstCard[section]);
-            }
+                if(it!=homeRails.end())scan(it->second,nav.firstCard[section],nav.card[section]);
+            });
             // Prioritize never-loaded posters over refreshing still-visible
             // cached pixels. Adjacent rails are only considered after visible
             // misses, and one slot remains free when only prefetching.
             if(!candidate&&!retry&&homePosterJobs.size()<suiteosd::kHomePosterWorkers-1)for(int section:{first+HL::rows,first-1}){
                 auto it=homeRails.find(section);
-                if(it!=homeRails.end())scan(it->second,nav.firstCard[section]);
+                if(it!=homeRails.end())scan(it->second,nav.firstCard[section],nav.card[section]);
                 if(candidate)break;
             }
         }
@@ -6328,6 +6334,8 @@ private:
         auto *privateArtwork=&nativeHome.privateArtwork;
         std::vector<std::string> names;
         if(row.backendId=="default"&&row.preferredArtworkId.empty())for(const auto &rec:data.recordings)names.push_back(rec.fileName);
+        if(!posterSubmitted)firstPosterSubmit=PerfClock::now();
+        ++posterSubmitted;if(retrying)++posterRetried;
         homePosterJobs.emplace(homePosterKey(row),suiteosd::dispatchAsync("poster_submit",[row,origin,profile,generation,revision,w,h,privateArtwork,retrying,names=std::move(names)]{
             HomePosterRead result;result.key=homePosterKey(row);result.generation=generation;result.revision=revision;
             result.retries=retrying?1:0;
@@ -6395,7 +6403,7 @@ private:
         return changed;
     }
     std::string applyHomePoster(HomePosterRead result){
-        if(result.generation!=homePosterGeneration||result.revision!=homePosterRevision)return {};
+        if(result.generation!=homePosterGeneration||result.revision!=homePosterRevision){++posterDiscarded;return {};}
         const auto key=result.key;
         if(result.detailStatus.ok&&!result.nativeId.empty()){
             const auto sep=key.find('\n');
@@ -6405,6 +6413,10 @@ private:
         auto old=publicHomePosters.find(key);
         const bool denied=result.detailStatus.http==401||result.detailStatus.http==403||
                           result.artStatus.http==401||result.artStatus.http==403;
+        if(!denied&&result.artStatus.ok&&result.poster.valid()){
+            ++posterAccepted;
+            if(firstPosterAcceptedUs<0)firstPosterAcceptedUs=suiteosd::slowUs(firstPosterSubmit);
+        }
         if(old==publicHomePosters.end()){
             if(publicHomePosters.size()>=homePosterCapacity())
                 publicHomePosters.evictOldest([&](const auto &,const auto &entry){forgetComposite(entry.poster);});
@@ -7024,6 +7036,10 @@ public:
         }
         isyslog("suiteosd: HOME_PERF_PROCESS http=%llu http_bytes=%llu http_us=%llu connections=%llu decode_attempts=%llu decode_us=%llu peak_rss_kib=%ld",
             suiteosd::homePerf.http.load()-startHttp,suiteosd::homePerf.httpBytes.load()-startHttpBytes,suiteosd::homePerf.httpUs.load()-startHttpUs,suiteosd::homePerf.connections.load()-startConnections,suiteosd::homePerf.decodes.load()-startDecodes,suiteosd::homePerf.decodeUs.load()-startDecodeUs,usage.ru_maxrss);
+        isyslog("suiteosd: HOME_PERF_ARTWORK poster_submitted=%llu poster_retried=%llu poster_valid_readbacks=%llu poster_discarded=%llu first_valid_readback_us=%lld image_http=%llu api_http=%llu tracked_raster_bytes=%zu",
+            posterSubmitted,posterRetried,posterAccepted,posterDiscarded,firstPosterAcceptedUs,
+            suiteosd::homePerf.imageRequests.load()-startImageRequests,
+            suiteosd::homePerf.apiRequests.load()-startApiRequests,cachePixelBytes());
         detailCancel->store(true);
         searchPublicCancel->store(true);
         nativeHome.retireDetail(std::move(searchPublicArtJob));nativeHome.retireDetail(std::move(searchPublicPortraitJob));

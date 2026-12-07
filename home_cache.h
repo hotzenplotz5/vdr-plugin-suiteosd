@@ -10,6 +10,12 @@
 namespace suiteosd {
 // Small bounded concurrent working set; not a server-side request gate.
 inline constexpr std::size_t kHomePosterWorkers=4;
+// Preserve the visible range, but prepare the selected rail/card first.
+template<class F> void HomeFocusedFirst(int first,int count,int selected,F visit){
+    const bool visible=selected>=first&&selected-first<count;
+    if(visible)visit(selected);
+    for(int i=first;i<first+count;++i)if(!visible||i!=selected)visit(i);
+}
 // Only retry a transport failure or gateway failure once, never a denial,
 // missing image, invalid request or arbitrary server error.
 inline bool RetryHomePoster(bool ok,long http,const std::string &message,unsigned retries){
