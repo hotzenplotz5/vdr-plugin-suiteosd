@@ -4970,7 +4970,11 @@ private:
         // queue independent of its single cancellable worker.
         auto launch=[&](auto &job,bool series){
         if(job.valid())return;
-        auto eligible=[&](const auto &req){return (req.kind==suiteosd::HomeKind::Series)==series;};
+        auto eligible=[&](const auto &req){
+            const bool bulk=req.kind==suiteosd::HomeKind::Series||
+                (req.kind==suiteosd::HomeKind::Folders&&req.section>=0);
+            return bulk==series;
+        };
         const int first=nav.firstVisibleSection;
         auto priority=[&](const auto &req){
             if(req.section<0)return 0; // explicitly opened collection
@@ -4993,8 +4997,11 @@ private:
                 return result;
             }
 
+
             if(request.kind==suiteosd::HomeKind::Series)
                 result.status=client.publicSeriesPage("default",result.page,*cancel);
+            else if(request.section>=0&&(request.kind==suiteosd::HomeKind::Folders||request.kind==suiteosd::HomeKind::Genres))
+                result.status=client.publicHomeDirectory("default",request.kind,result.page,*cancel);
             else result.status=client.publicHomePage("default",request.kind,request.key,12,
                 request.offset,request.year,result.page);
             return result;
@@ -5022,7 +5029,7 @@ private:
             const auto &genres=homeRails[suiteosd::Navigation::kGenres];
             if(genres.loading)return;
             if(!genres.status.ok||genres.page.cards.empty()){rail.attempted=true;rail.status=genres.status;return;}
-            if(recommendedGenreId.empty()){
+            if(std::none_of(genres.page.cards.begin(),genres.page.cards.end(),[&](const auto &genre){return genre.key==recommendedGenreId;})){
                 const auto &genre=genres.page.cards[size_t(std::rand())%genres.page.cards.size()];
                 recommendedGenreId=genre.key;recommendedGenreTitle=genre.title;
             }
@@ -5111,15 +5118,22 @@ private:
             }
         }
 
+
         const bool seriesChanged=changed&&rail&&result.request.section==suiteosd::Navigation::kSeries;
+        const bool foldersChanged=changed&&rail&&result.request.section==suiteosd::Navigation::kFolders;
         if(seriesChanged){
             if(rail->status.ok&&!rail->stale)suiteosd::homeTrace("series_rail_ready");
-            refreshSeriesCollections(*rail);
+            refreshProjectedCollections(*rail,suiteosd::HomeKind::Series);
+        }
+        if(foldersChanged){
+            if(rail->status.ok&&!rail->stale)suiteosd::homeTrace("folder_rail_ready");
+            refreshProjectedCollections(*rail,suiteosd::HomeKind::Root);
         }
         launchHomeRead();
         if(!changed||!rail)return false;
         if(!homeCollections.empty())return rail==&homeCollections.back().rail||
-            (seriesChanged&&homeCollections.back().kind==suiteosd::HomeKind::Series);
+            (seriesChanged&&homeCollections.back().kind==suiteosd::HomeKind::Series)||
+            (foldersChanged&&homeCollections.back().kind==suiteosd::HomeKind::Root&&!homeCollections.back().key.empty());
         return result.request.section>=nav.firstVisibleSection&&
                result.request.section<nav.firstVisibleSection+HL::rows;
     }
@@ -5406,9 +5420,9 @@ private:
         }
         return nullptr;
     }
-    void refreshSeriesCollections(const HomeRail &root){
+    void refreshProjectedCollections(const HomeRail &root,suiteosd::HomeKind kind){
         for(auto &collection:homeCollections){
-            if(collection.kind!=suiteosd::HomeKind::Series)continue;
+            if(collection.kind!=kind||collection.key.empty())continue;
             auto &rail=collection.rail;
             rail.status=root.status;rail.stale=root.stale;rail.loading=false;
             if(root.stale)continue;
@@ -5431,12 +5445,13 @@ private:
         if(card.kind==Kind::Recording){openHomeRecording(card,resume);return;}
 
         HomeCollection collection;
-        if(card.kind==Kind::Series||card.kind==Kind::Season){
-            collection.kind=HomeKind::Series;collection.key=card.key;collection.title=card.title;
+        if(card.kind==Kind::Series||card.kind==Kind::Season||(card.kind==Kind::Root&&!card.children.empty())){
+            collection.kind=card.kind==Kind::Root?HomeKind::Root:HomeKind::Series;
+            collection.key=card.key;collection.title=card.title;
             collection.rail.attempted=true;collection.rail.status={true,200,""};
             collection.rail.page.cards=card.children;
             collection.rail.page.total=collection.rail.page.nextOffset=int(card.children.size());
-            suiteosd::homeTrace(card.kind==Kind::Series?"series_collection_open":"series_season_open");
+            suiteosd::homeTrace(card.kind==Kind::Root?"root_collection_open":card.kind==Kind::Series?"series_collection_open":"series_season_open");
             homeCollections.push_back(std::move(collection));return;
         }
         collection.kind=card.kind==Kind::Genre?HomeKind::Genre:
@@ -5467,7 +5482,7 @@ private:
         print(homeLeft(),96,c.title,fontTitle,kText,985);
         drawCoreCards(c.rail,c.first,c.selected,190,true);
         print(155,600,"Links/Rechts: Auswahl · OK: Öffnen · Zurück",fontBody,kFocus,985);
-        if(c.kind!=suiteosd::HomeKind::Series)print(155,650,"Gelb: Vorherige Seite · Blau: Nächste Seite",fontBody,kText,985);
+        if(c.rail.page.hasMore||!c.previous.empty())print(155,650,"Gelb: Vorherige Seite · Blau: Nächste Seite",fontBody,kText,985);
         if(!notice.empty())print(155,725,notice,fontSmall,kFocus,1390);
         drawCinematicSidebar();
     }
@@ -5961,6 +5976,7 @@ public:
             if(!homeCollections.empty()){
                 auto &collection=homeCollections.back();
                 if(collection.kind==suiteosd::HomeKind::Series)loadHomeRail(suiteosd::Navigation::kSeries);
+                else if(collection.kind==suiteosd::HomeKind::Root&&!collection.key.empty())loadHomeRail(suiteosd::Navigation::kFolders);
                 else queueHomeRead(collection.rail,-1,collection.kind,collection.key,collection.offset);
             }
         }

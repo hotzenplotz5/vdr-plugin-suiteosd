@@ -81,7 +81,7 @@ struct CoreHomeCard {
     Kind kind = Kind::Recording;
     CoreSearchRecording recording;
     std::string key, title, subtitle, posterUrl;
-    std::int64_t count = 0, position = -1, duration = -1;
+    std::int64_t count = 0, position = -1, duration = -1, displayOrder = -1;
     bool completed = false;
     // Read-only public-v1 series presentation. Group/season keys are for UI
     // navigation only; recording IDs remain the sole recording action identity.
@@ -201,6 +201,7 @@ public:
     CoreStatus publicHomePage(const std::string &backend, HomeKind kind, const std::string &key,
                         int limit, int offset, int year, CoreHomePage &page);
     CoreStatus publicSeriesPage(const std::string &backend,CoreHomePage &page,const std::atomic<bool> &cancel);
+    CoreStatus publicHomeDirectory(const std::string &backend,HomeKind kind,CoreHomePage &page,const std::atomic<bool> &cancel);
     CoreStatus homePage(const std::string &backend, HomeKind kind, const std::string &key,
                         int limit, int offset, int year, CoreHomePage &page);
     CoreStatus backends(std::vector<CoreItem> &items);

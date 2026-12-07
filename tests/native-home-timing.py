@@ -184,6 +184,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             limit=int(q.get("limit",["100"])[0])
             return reply({"items":items[offset:offset+limit],"page":{"totalCount":len(items),
                          "offset":offset,"limit":limit,"hasMore":offset+limit<len(items)}})
+        if path=="/api/v1/recordings" and q.get("view")==["folders"]:
+            items=[{"kind":"folder","folderId":"fld1_"+"a"*32,"name":"Fixture Folder","recordingCount":3},
+                   {"kind":"recording","recordingId":f"rec_{1:032x}","backendId":"default","title":"Papillon",
+                    "preferredArtworkId":"a"*32}]
+            offset=int(q.get("offset",["0"])[0])
+            limit=int(q.get("limit",["100"])[0])
+            return reply({"items":items[offset:offset+limit],"page":{"totalCount":len(items),
+                         "offset":offset,"limit":limit,"hasMore":offset+limit<len(items)}})
         if path in ("/api/v1/genres","/api/v1/genres/recordings"):
             items=([{"genreId":"drama","label":"Drama","count":2}] if path.endswith("/genres") else
                    [{"kind":"recording","recordingId":f"rec_{i:032x}","backendId":"default",
@@ -322,6 +330,12 @@ def measure(mode):
             key("Ok");stage("series_season_open",start)
             key("Back");key("Back")
             print("NATIVE_SERIES_NAV PASS canonical group and season opened by remote keys",flush=True)
+            for _ in range(2): key("Down")
+            stage("folder_rail_ready")
+            start=cursor()
+            key("Ok");stage("root_collection_open",start)
+            key("Back")
+            print("NATIVE_ROOT_NAV PASS canonical root recording group opened by remote keys",flush=True)
         start=cursor()
         key("Back")
         stage("close_end",start)

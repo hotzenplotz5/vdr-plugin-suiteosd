@@ -1251,7 +1251,7 @@ CoreStatus CoreAdminClient::publicRecordingArtwork(const CoreSearchRecording &ro
 }
 CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind kind,
     const std::string &key,int limit,int offset,int year,CoreHomePage &page) {
-    if(!hasDeviceCredential()||!safeId(backend)||limit<1||limit>(kind==HomeKind::Genre?100:30)||offset<0)
+    if(!hasDeviceCredential()||!safeId(backend)||limit<1||limit>((kind==HomeKind::Genre||kind==HomeKind::Folders||kind==HomeKind::Root)?100:30)||offset<0)
         return (last_={false,0,"Geräteanmeldung oder Home-Abfrage ungültig"});
     const auto scope="?backendId="+queryEncode(backend);
     const auto pagination="&limit="+std::to_string(limit)+"&offset="+std::to_string(offset);
@@ -1297,6 +1297,7 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
         if(kind==HomeKind::Genres){
             card.kind=CoreHomeCard::Kind::Genre;card.key=stringOf(item,"genreId");
             card.title=stringOf(item,"label");card.count=integerOf(item,"count");
+            card.displayOrder=integerOf(item,"displayOrder",-1);
             card.subtitle=std::to_string(card.count)+" Aufnahmen";
             if(card.count<0)return invalid();
         }else if((kind==HomeKind::Folders||kind==HomeKind::Root)&&stringOf(item,"kind")=="folder"){
@@ -1366,6 +1367,46 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
         next.cards.push_back(std::move(card));
     }
     page=std::move(next);return last_;
+}
+
+CoreStatus CoreAdminClient::publicHomeDirectory(const std::string &backend,HomeKind kind,CoreHomePage &page,const std::atomic<bool> &cancel) {
+    // All facet/root pages are the existing public inventory. The UI groups
+    // individual root leaves, just like Web Home; IDs and order stay canonical.
+    const bool genres=kind==HomeKind::Genres;
+    if(!genres&&kind!=HomeKind::Folders)return (last_={false,0,"Ungültige Home-Verzeichnisabfrage"});
+    const int limit=genres?30:100;
+    CoreHomePage result;
+    CoreHomeCard root;root.kind=CoreHomeCard::Kind::Root;root.key="root";root.title="Hauptverzeichnis";
+    std::set<std::string> seen;
+    for(int offset=0;!cancel.load();){
+        CoreHomePage chunk;
+        const auto status=publicHomePage(backend,kind,"",limit,offset,0,chunk);
+        if(!status.ok)return status;
+        for(auto &card:chunk.cards){
+            if(!seen.insert(card.key).second)continue;
+            if(genres){
+                if(card.count>0)result.cards.push_back(std::move(card));
+            }else if(card.kind==CoreHomeCard::Kind::Recording)root.children.push_back(std::move(card));
+            else result.cards.push_back(std::move(card));
+        }
+        if(!chunk.hasMore)break;
+        if(chunk.nextOffset<=offset||chunk.nextOffset>1000000||chunk.cards.empty())
+            return (last_={false,0,"Home-Verzeichnisseiten ohne Fortschritt"});
+        offset=chunk.nextOffset;
+    }
+    if(cancel.load())return (last_={false,0,"Home-Verzeichnisabfrage beendet"});
+    if(genres){
+        std::stable_sort(result.cards.begin(),result.cards.end(),[](const auto &a,const auto &b){
+            if(a.displayOrder<0)return false;
+            if(b.displayOrder<0)return true;
+            return a.displayOrder<b.displayOrder;
+        });
+    }else if(!root.children.empty()){
+        root.count=root.children.size();root.subtitle=std::to_string(root.count)+" Aufnahmen";
+        result.cards.insert(result.cards.begin(),std::move(root));
+    }
+    result.total=result.nextOffset=int(result.cards.size());
+    page=std::move(result);return last_;
 }
 
 CoreStatus CoreAdminClient::publicSeriesPage(const std::string &backend,CoreHomePage &page,const std::atomic<bool> &cancel) {
