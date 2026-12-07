@@ -321,7 +321,7 @@ int main() {
     len=sizeof(bindTo);
     assert(getsockname(pairFd,reinterpret_cast<sockaddr*>(&bindTo),&len)==0);
     std::thread pairMock([&]{
-        for(int i=0;i<43;++i){
+        for(int i=0;i<47;++i){
             const int fd=accept(pairFd,nullptr,nullptr);assert(fd>=0);
             const auto req=readRequest(fd);
             assert(!req.headers.count("cookie")&&!req.headers.count("x-csrf-token"));
@@ -341,7 +341,7 @@ int main() {
                     answer(fd,R"({"deviceId":"device-a","credentialId":"cred-a","credentialSecret":"secret-a"})","",201);
                 }
             }else{
-                assert(req.method=="GET");
+                assert(req.method==((i==44||i==45||i==46)?"POST":"GET"));
                 assert(req.headers.at("authorization")=="VDR-Suite-Device cred-a.secret-a");
                 assert(!req.headers.count("x-vdr-suite-pairing-token"));
                 if(i<7){
@@ -420,6 +420,17 @@ int main() {
                 }else if(i==42){
                     assert(req.path=="/api/v1/recordings/rec_22222222222222222222222222222222/artwork/sc1_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee?backendId=default&variant=home");
                     answer(fd,"manual series cover","",200,"no-store");
+                }else if(i>=43&&i<=46){
+                    const std::string route="/api/v1/backends/default/recordings/metadata/genre";
+                    assert(req.path==(i==43?route+"?recordingId=rec_0123456789abcdef0123456789abcdef":route));
+                    if(i!=43){
+                        assert(req.body.find("rec_0123456789abcdef0123456789abcdef")!=std::string::npos);
+                        assert(req.body.find("resourceKey")==std::string::npos);
+                        assert(req.body.find(i==45?"\"genreId\":\"\"":"\"genreId\":\"drama\"")!=std::string::npos);
+                    }
+                    if(i==46)answer(fd,R"({"code":"permission_denied"})","",403);
+                    else answer(fd,std::string(R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","selectedGenreId":")")+
+                        (i==44?"drama":"")+R"(","genres":[{"id":"drama","label":"Drama"}]})");
                 }else if(i==40||i==41){
                     assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef?backendId=default");
                     answer(fd,i==40?R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","title":"Aktueller Titel","durationKnown":false,"durationSeconds":3600,"metadata":{"state":"absent","source":"none","settled":false}})":
@@ -572,6 +583,13 @@ int main() {
     assert(pendingDetail.recordingMetadata.runtime==61&&pendingDetail.recordingMetadata.settled);
     assert(pendingDetail.recordingMetadata.firstAired=="2005-01-02");
     assert(reopened.publicRecordingArtwork(group.recording,imageBytes,nullptr,{},nullptr,{},true,group.recording.preferredArtworkId).ok&&imageBytes=="manual series cover");
+    suiteosd::CoreRecordingGenre manualGenre;
+    assert(reopened.publicRecordingGenre(imageRow,manualGenre).ok&&manualGenre.selectedGenreId.empty());
+    assert(manualGenre.genres.size()==1&&manualGenre.genres.front().id=="drama");
+    assert(reopened.setPublicRecordingGenre(imageRow,"drama",manualGenre).ok&&manualGenre.selectedGenreId=="drama");
+    assert(reopened.setPublicRecordingGenre(imageRow,"",manualGenre).ok&&manualGenre.selectedGenreId.empty());
+    const auto genreDenied=reopened.setPublicRecordingGenre(imageRow,"drama",manualGenre);
+    assert(!genreDenied.ok&&genreDenied.http==403&&manualGenre.selectedGenreId.empty());
     pairMock.join();
     assert(suiteosd::loadDeviceProfile(vault,issuedCopy.origin,credential)&&credential.secret==issuedCopy.secret);
     pairingClient.setOrigin("https://other.invalid");

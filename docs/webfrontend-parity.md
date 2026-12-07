@@ -93,6 +93,10 @@ EPG- und Public-Aufnahmedetails ohne lokale VDR-Zuordnung bleiben lesend erreich
 
 Auch lesende Public-Aufnahmesuchdetails verwenden den vorhandenen gemeinsamen Hero mit asynchronem Poster/Fanart und navigierbaren Mitwirkenden. Identität, Backend und Geräteprofil stammen aus dem bestehenden Suchdetail-Readback; keine Wiedergabeaktion für nicht lokal zugeordnete Treffer. Personensuche stellt den Detail-/Cast-Fokus wieder her. Akzeptanz: kanonische Fakten, Bilder, Scrollen, Personensuche, Fokus, Fehl-/Denied-Fälle. Kein neuer API-Vertrag, keine neue Fachlogik. Navigationstest ergänzt, nicht ausgeführt; BUILD, PRODUCTION-INTEGRATION, REAL-VDR/TV NOT_VERIFIED.
 
+## Manueller Genre-Editor (07.12.2026)
+
+Web-Owner `recordings2-metadata-genre.js`, Public-v1-Vertrag `api/recording-browse-epg.md`, `ManualRecordingMetadataApiRuntime` und `MetadataController::getManualRecordingGenre/setManualRecordingGenre`. Native Aufnahmedetails öffnen per 0 eine asynchrone kanonische Genre-Auswahl, OK speichert/entfernt die manuelle Zuordnung; keine Änderung nativer Aufnahme-/Automatik-Genres. Liste/Label/ausgewählte ID vom Core, Backend-/rec-ID-Readback, Geräte-Grant/Fehler unverändert; Rückkehr zur vorherigen Detailansicht. HTTP-Fixture für GET, POST, Clear und 403 ergänzt. Ausführung, BUILD, PRODUCTION-INTEGRATION, REAL-VDR/TV NOT_VERIFIED. Kodi/Plex-Vergleich nicht erneut verifiziert.
+
 ## Akzeptanzmatrix OSD.8–11
 
 | Aspekt | Referenz / Prüfung |

@@ -9,9 +9,10 @@
 
 namespace suiteosd {
 
-// All Suite-owned mutations use the existing Human Browser Session + CSRF,
-// server permission grants and owner revision contracts. No VDR-root privilege,
-// Device credential or second settings store authorizes these operations.
+// Suite-owned operations use existing backend grants and owner contracts.
+// Browser-only administration retains Browser Session + CSRF; supported
+// Public-v1 Device operations use the existing explicitly granted credentials.
+// Native VDR-root privileges do not authorize Core mutations.
 struct CoreStatus {
     bool ok = false;
     long http = 0;
@@ -43,6 +44,10 @@ struct CoreSearchRecording {
     std::string id, backendId, nativeId, title, subtitle, startTime;
     std::string person, role, character, matchReason, artworkUrl, personKey;
     std::string preferredArtworkId, description;
+};
+struct CoreRecordingGenre {
+    std::string recordingId, backendId, selectedGenreId;
+    std::vector<CoreItem> genres;
 };
 struct CoreSearchEvent {
     std::string eventId, backendId, channelId, channelName, title, subtitle;
@@ -194,6 +199,9 @@ public:
                             bool epg, int limit, int offset, CoreGlobalSearch &results);
     CoreStatus publicPeopleSearch(const std::string &backendId, const std::string &query,
                                   int limit, int offset, CoreGlobalSearch &results);
+    CoreStatus publicRecordingGenre(const CoreSearchRecording &row, CoreRecordingGenre &state);
+    CoreStatus setPublicRecordingGenre(const CoreSearchRecording &row,const std::string &genreId,
+                                       CoreRecordingGenre &state);
     CoreStatus publicRecordingDetail(const CoreSearchRecording &row, CoreSearchEvent &detail,
                                      bool nativeMatch = false);
     CoreStatus publicRecordingArtwork(const CoreSearchRecording &row, std::string &bytes,

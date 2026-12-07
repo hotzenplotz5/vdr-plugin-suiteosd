@@ -1354,6 +1354,24 @@ private:
     std::shared_ptr<std::atomic<bool>> genreCancel=std::make_shared<std::atomic<bool>>(false);
     std::string genreRequested, genreNotice;
     bool genreAttempted=false;
+    // Manual Genre is a Suite-owned edit; the local VDR recording remains untouched.
+    struct GenreEditResult {
+        unsigned long generation=0;
+        bool write=false;
+        suiteosd::CoreSearchRecording row;
+        suiteosd::CoreRecordingGenre state;
+        suiteosd::CoreStatus status;
+        bool readback=false;
+    };
+    suiteosd::DispatchFuture<GenreEditResult> genreEditJob;
+    bool genreEditActive=false,genreEditReadPending=false;
+    unsigned long genreEditGeneration=0;
+    Recording genreEditRecording;
+    suiteosd::CoreSearchRecording genreEditRow;
+    suiteosd::CoreRecordingGenre genreEditState;
+    std::string genreEditNotice;
+    int genreEditSelected=0;
+    static constexpr int genreEditVisible=8;
     suiteosd::RecordingBrowser recordingBrowser;
     bool recordingsActive = false;
     bool photosActive = false;
@@ -3003,12 +3021,153 @@ private:
               "OK: Person suchen · Links/Rechts: Auswahl" : "OK / Rot: Wiedergabe · Gelb: Verwalten",
               fontBody,kFocus,810);
         print(900,838,detailCastNav.active ? "Hoch / Zurück: Details" :
-              "Runter / Blau: Personen",fontBody,kText,640);
+              "Blau: Personen · 0: Genre",fontBody,kText,640);
+    }
+
+    void startGenreEditRead()
+    {
+        if(genreEditJob.valid()||!genreEditReadPending)return;
+        genreEditReadPending=false;
+        const auto rec=genreEditRecording;
+        suiteosd::CoreSearchRecording known;
+        if(auto it=detailRows.find(rec.fileName);it!=detailRows.end())known=it->second;
+        const auto generation=genreEditGeneration;
+        const std::string origin=gCoreUrl,profile=deviceProfilePath();
+        const auto cancel=detailCancel;
+        try{
+            genreEditJob=suiteosd::dispatchAsync("genre_edit_read",[rec,known,generation,origin,profile,cancel]{
+                GenreEditResult result;result.generation=generation;
+                const auto resolved=readCanonicalRecording(rec,known,origin,profile,0,0,0,0,false,generation,cancel);
+                if(!resolved.image.canonical||resolved.row.id.empty()){
+                    result.status={false,0,"Keine exakte Suite-Aufnahmezuordnung verfügbar"};
+                    return result;
+                }
+                result.row=resolved.row;
+                suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
+                if(!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved)){
+                    result.status={false,0,"Suite-Geräteanmeldung nicht verfügbar"};return result;
+                }
+                result.status=client.publicRecordingGenre(result.row,result.state);
+                result.readback=result.status.ok;
+                return result;
+            },cancel);
+        }catch(const std::exception &){genreEditNotice="Genre-Abfrage konnte nicht gestartet werden";}
+    }
+
+    void openGenreEditor(const Recording &rec)
+    {
+        ++genreEditGeneration;genreEditActive=true;genreEditReadPending=true;
+        genreEditRecording=rec;genreEditRow={};genreEditState={};genreEditSelected=0;
+        genreEditNotice="Genres werden geladen …";startGenreEditRead();
+    }
+
+    void saveGenreEditor()
+    {
+        if(genreEditJob.valid()||genreEditRow.id.empty()||genreEditState.recordingId.empty())return;
+        const std::string genre=genreEditSelected>0?genreEditState.genres[genreEditSelected-1].id:"";
+        if(genre==genreEditState.selectedGenreId){genreEditNotice="Genre bereits gespeichert";return;}
+        const auto row=genreEditRow;
+        const auto generation=genreEditGeneration;
+        const std::string origin=gCoreUrl,profile=deviceProfilePath();
+        genreEditNotice="Genre wird gespeichert …";
+        try{
+            // A submitted write is not canceled or repeated when leaving the view.
+            genreEditJob=suiteosd::dispatchAsync("genre_edit_save",[row,genre,generation,origin,profile]{
+                GenreEditResult result;result.generation=generation;result.write=true;result.row=row;
+                suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
+                if(!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved)){
+                    result.status={false,0,"Suite-Geräteanmeldung nicht verfügbar"};return result;
+                }
+                result.status=client.setPublicRecordingGenre(row,genre,result.state);
+                result.readback=result.status.ok;
+                // Uncertain POST outcome: one authoritative read, never another POST.
+                if(!result.status.ok&&(result.status.http==0||result.status.http>=500||
+                        (result.status.http>=200&&result.status.http<300))){
+                    const auto checked=client.publicRecordingGenre(row,result.state);
+                    result.readback=checked.ok;
+                    if(checked.ok&&result.state.selectedGenreId==genre)
+                        result.status={true,checked.http,"Genre per Readback bestätigt"};
+                }
+                return result;
+            });
+        }catch(const std::exception &){genreEditNotice="Genre-Schreibauftrag konnte nicht gestartet werden";}
+    }
+
+    bool finishGenreEditor()
+    {
+        if(!genreEditJob.valid()||genreEditJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+        try{
+            auto result=genreEditJob.get();
+            if(result.write&&(result.status.ok||result.readback)){
+                ++detailGeneration;recordingDetailImages.clear();detailCastCache.clear();
+                ++detailCastSerial;detailPortraitDenied=false;recordingMeta.clear();cancelGenreRead();
+            }
+            if(genreEditActive&&result.generation==genreEditGeneration){
+                if(result.readback){
+                    genreEditRow=std::move(result.row);genreEditState=std::move(result.state);
+                    genreEditSelected=0;
+                    for(size_t i=0;i<genreEditState.genres.size();++i)
+                        if(genreEditState.genres[i].id==genreEditState.selectedGenreId)
+                            genreEditSelected=int(i)+1;
+                }else if(result.write){
+                    // A subsequent explicit open/read must establish current state.
+                    // Do not allow a blind duplicate after an uncertain write.
+                    genreEditState={};
+                }
+                genreEditNotice=result.status.ok?(result.write?"Genre gespeichert – Readback bestätigt":
+                    "Genre auswählen · OK: Speichern"):(result.status.http>0?
+                    "HTTP "+std::to_string(result.status.http)+" · "+result.status.message:result.status.message);
+                if(!result.status.ok&&result.write&&!result.readback)
+                    genreEditNotice+=" · Zurück und erneut öffnen für aktuellen Stand";
+            }
+        }catch(const std::exception &){
+            if(genreEditActive&&!genreEditReadPending){genreEditState={};genreEditNotice="Genre-Auftrag nicht bestätigt · erneut öffnen";}
+        }
+        startGenreEditRead();
+        return genreEditActive;
+    }
+
+    void drawGenreEditor()
+    {
+        fill(0,0,1599,899,kBackground);fill(0,0,1599,78,kSurface);
+        print(35,22,"VDR Suite",fontLarge,kText,226);
+        print(284,24,"AUFNAHMEN / GENRE",fontBody,kMuted,1100);
+        print(90,115,genreEditRecording.baseName,fontTitle,kText,1420);
+        print(90,190,"Manuelles Genre ergänzt die automatisch erkannten Genres",fontBody,kMuted,1420);
+        if(!genreEditState.recordingId.empty()){
+            const int count=int(genreEditState.genres.size())+1;
+            const int first=std::clamp(genreEditSelected-genreEditVisible+1,0,std::max(0,count-genreEditVisible));
+            for(int i=first;i<count&&i<first+genreEditVisible;++i){
+                const int y=245+(i-first)*65;
+                const auto label=i==0?std::string("Kein manuelles Genre"):genreEditState.genres[i-1].name;
+                const auto id=i==0?std::string{}:genreEditState.genres[i-1].id;
+                panel(90,y,1420,58,i==genreEditSelected,kCardAlt);
+                print(112,y+14,label,fontBody,kText,1100);
+                if(id==genreEditState.selectedGenreId)print(1250,y+14,"Gespeichert",fontSmall,kFocus,240);
+            }
+        }
+        print(90,789,genreEditNotice,fontSmall,kFocus,1420);
+        print(90,843,"Pfeile: Auswahl · OK: Speichern · Zurück: Aufnahmedetails",fontBody,kText,1420);
+    }
+
+    eOSState genreEditorKey(eKeys base)
+    {
+        if(base==kBack||base==kInfo){
+            genreEditActive=false;genreEditReadPending=false;++genreEditGeneration;
+        }else if(!genreEditState.recordingId.empty()&&!genreEditJob.valid()){
+            const int count=int(genreEditState.genres.size())+1;
+            if(base==kUp||base==kDown||base==kLeft||base==kRight){
+                const int delta=base==kUp?-1:base==kDown?1:base==kLeft?-genreEditVisible:genreEditVisible;
+                genreEditSelected=std::clamp(genreEditSelected+delta,0,count-1);
+            }else if(base==kOk)saveGenreEditor();
+        }
+        draw();return osContinue;
     }
 
     bool handleDetailCast(eKeys base, const Recording *rec)
     {
         if (!rec) { detailCastNav.Close(); return false; }
+        if(base==k0){openGenreEditor(*rec);draw();return true;}
         if (detailCastNav.active) {
             if (base == kOk) {
                 const auto &people = detailImageFor(*rec).metadata.people;
@@ -6041,6 +6200,9 @@ private:
         destroyHomeAnimation(); // mode transitions never retain a temporary strip
         suiteosd::PerfStage render("draw_begin","draw_end");
         ++fullDraws;
+        if(genreEditActive){
+            restoreLivePreview();drawGenreEditor();flushHomeOsd();return;
+        }
         if (searchActive) {
             restoreLivePreview();
             drawSearch();
@@ -6193,7 +6355,7 @@ public:
         if(!osd)return false;
         const bool dashboard=!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
         const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
-        const bool pending=(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
+        const bool pending=genreEditJob.valid()||(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
             ((dashboard||searchActive)&&searchJob.valid())||
             (searchActive&&(searchPublicArtJob.valid()||searchPublicPortraitJob.valid()))||
             (recordingDetail&&(detailJob.valid()||detailArtworkJob.valid()||portraitJob.valid()))||
@@ -6225,6 +6387,7 @@ public:
         searchPublicCancel->store(true);
         nativeHome.retireDetail(std::move(searchPublicArtJob));nativeHome.retireDetail(std::move(searchPublicPortraitJob));
         genreCancel->store(true);nativeHome.retireDetail(std::move(genreJob));
+        nativeHome.retireDetail(std::move(genreEditJob));
         nativeHome.retireDetail(std::move(detailJob));
         nativeHome.retireDetail(std::move(detailArtworkJob));
         nativeHome.retireDetail(std::move(portraitJob));
@@ -6359,6 +6522,12 @@ public:
         // Completion and visible pixel change are different facts. A stale,
         // identical or missing result still frees a slot for another card.
         if(homePosterJobs.size()<posterJobsBefore)scheduleVisibleHomePoster();
+        const bool genreEditorChanged=finishGenreEditor();
+        if(genreEditActive){
+            if(base!=kNone)return genreEditorKey(base);
+            if(genreEditorChanged)draw();
+            return osContinue;
+        }
         const bool searchResultChanged=finishSearchRead();
         const bool searchArtworkChanged=finishSearchPublicArtwork();
         const bool searchChanged=searchResultChanged||searchArtworkChanged;

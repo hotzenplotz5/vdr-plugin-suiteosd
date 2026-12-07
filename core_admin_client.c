@@ -1114,6 +1114,50 @@ std::string matchNativeRecording(const CoreSearchRecording &recording,const std:
     }
     return matched;
 }
+namespace {
+bool parseRecordingGenre(const std::string &body,const CoreSearchRecording &row,CoreRecordingGenre &state){
+    const auto root=parse(body);
+    if(stringOf(root.get(),"recordingId")!=row.id||stringOf(root.get(),"backendId")!=row.backendId||
+       !json_object_is_type(field(root.get(),"selectedGenreId"),json_type_string))return false;
+    auto *items=field(root.get(),"genres");
+    if(!json_object_is_type(items,json_type_array))return false;
+    CoreRecordingGenre next;
+    next.recordingId=row.id;next.backendId=row.backendId;
+    next.selectedGenreId=stringOf(root.get(),"selectedGenreId");
+    std::set<std::string> seen;
+    for(size_t i=0;i<json_object_array_length(items);++i){
+        auto *item=json_object_array_get_idx(items,i);
+        CoreItem genre;genre.id=stringOf(item,"id");genre.name=stringOf(item,"label");
+        if(!safeId(genre.id)||genre.name.empty()||!seen.insert(genre.id).second)return false;
+        next.genres.push_back(std::move(genre));
+    }
+    state=std::move(next);return true;
+}
+}
+CoreStatus CoreAdminClient::publicRecordingGenre(const CoreSearchRecording &row,CoreRecordingGenre &state){
+    if(!safeId(row.id)||row.id.rfind("rec_",0)!=0||!safeId(row.backendId))
+        return (last_={false,0,"Ungültige Aufnahme-ID"});
+    const auto reply=request("GET","/api/v1/backends/"+row.backendId+
+        "/recordings/metadata/genre?recordingId="+queryEncode(row.id));
+    if(!status(reply).ok)return last_;
+    if(!parseRecordingGenre(reply.body,row,state))
+        return (last_={false,reply.http,"Ungültiger Genre-Readback"});
+    return last_;
+}
+CoreStatus CoreAdminClient::setPublicRecordingGenre(const CoreSearchRecording &row,const std::string &genreId,
+        CoreRecordingGenre &state){
+    if(!safeId(row.id)||row.id.rfind("rec_",0)!=0||!safeId(row.backendId)||
+       (!genreId.empty()&&!safeId(genreId)))
+        return (last_={false,0,"Ungültige Genre-Auswahl"});
+    const auto reply=request("POST","/api/v1/backends/"+row.backendId+"/recordings/metadata/genre",
+        encodeBody({{"recordingId",row.id},{"genreId",genreId}},{}));
+    if(!status(reply).ok)return last_;
+    CoreRecordingGenre next;
+    if(!parseRecordingGenre(reply.body,row,next)||next.selectedGenreId!=genreId)
+        return (last_={false,reply.http,"Genre-Änderung nicht bestätigt"});
+    state=std::move(next);return last_;
+}
+
 CoreStatus CoreAdminClient::publicRecordingDetail(const CoreSearchRecording &row,CoreSearchEvent &detail,bool nativeMatch) {
     if(!safeId(row.id)||row.id.compare(0,4,"rec_")!=0||row.backendId.empty())
         return (last_={false,0,"Ungültige Aufnahme-ID"});
