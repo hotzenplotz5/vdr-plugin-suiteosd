@@ -14,12 +14,12 @@ Quellcode-Stand, keine pauschale Hardwareabnahme. Web-Owner-Dateien der ursprün
 | --- | --- | --- |
 | Home | Native Live-/EPG-Karten; Public-v1-Historie, neue Aufnahmen, Film-, Genre-, Ordner- und Serienreihen; asynchrone Poster und SSE | Inline-Random-Folder, alle verfügbaren Cover, Reihenfolge/Counts/Paging, reale Ladezeiten, Fokus-/Scrollstabilität |
 | Kanäle / Live-TV | Lokaler VDR, Live-Karussell und native Vorschau | Kanalansicht, Filter/Programm/Aktionen und reale Provider-Geometrie |
-| EPG | Native VDR-Timeline, Logos, Detail, Timeranlage | Detail-/Metadaten-/Personenparität, native Aktionen aus EPG-Suchtreffern, aktualisierte Anzeige |
-| Timer | Lokaler VDR: `kTimers`, Anlage aus Home/EPG, Duplikaterkennung und nativer Readback | Listen-/Formular-/Konflikt-/Verzeichnisparität, Edit/Activate/Delete und TV-Abnahme; vorhandene VDR-Menüs nutzen |
+| EPG | Native VDR-Timeline, Logos, Detail, Timeranlage | Detail-/Metadaten-/Personenparität, native Timeraktion aus EPG-Suchtreffern implementiert; weitere Aktionen und aktualisierte Anzeige prüfen |
+| Timer | Lokaler VDR: `kTimers`, Anlage aus Home/EPG/Suchdetail, Duplikaterkennung und nativer Readback | Listen-/Formular-/Konflikt-/Verzeichnisparität, Edit/Activate/Delete und TV-Abnahme; vorhandene VDR-Menüs nutzen |
 | Suchtimer | Native `epgsearchonly`-/`epgsearch`-Menüübergabe | Editor, Vorschau, Filter, Verzeichnisse, Aktivierung/Löschung, Rückkehr und echte Readbacks über epgsearch prüfen |
 | Aufnahmenbrowser | Native VDR-Liste/Ordner, Public-v1-Genre-/Card-Projektion, lokale Wiedergabe und Löschdialog | Sortierung, Filter, Counts, Titel, Paging, Ordnerbilder, Mehrfachaktionen und Fokus |
 | Aufnahmedetails | Kanonische Public-v1-Details, Poster/Fanart, Cast-Portraits, nativer Fallback/Replay | Vollständige verfügbare Fakten/Bilder, einheitliche Darstellung, Cast- und Replay-Einstiege, reale Ladezeit |
-| Personen / Suche | Public-v1-Aufnahme-/EPG-Suche, Personenprojektion, Bildschirmtastatur und Paging | Vollständige Treffer-/Personenbildparität, lokale Wiedergabezuordnung und native EPG-Timeraktion |
+| Personen / Suche | Public-v1-Aufnahme-/EPG-Suche, Personenprojektion, Bildschirmtastatur und Paging | Vollständige Treffer-/Personenbildparität, lokale Wiedergabezuordnung; native EPG-Timeraktion implementiert, Abnahme offen |
 | Serien / Filmreihen | Public-v1-Serien-/Staffelgruppen mit manueller Hierarchie und neuem Seriencover-Vertrag | Reale Cover-Abdeckung, Filmreihen, manuelle Metadaten-/Genre-/Serien-/Cover-Editoren |
 | Aufnahmebearbeitung | Lokaler VDR, Löschdialog, native Replay-Keys | Umbenennen/Verschieben, Ordnerwahl, Schnittmarken/Schnitt, Mehrfachaktionen, Readback; keine Public-v1-Migration |
 | Wiedergabe / Historie | Lokaler VDR-Replay, Public-v1-Continue/Recent lesend, explizite lokale Resume-Übernahme | Tatsächlich beobachteten lokalen Fortschritt an den bestehenden Core-Historienowner zurückmelden, native Replay-Bedienung und Rückkehr prüfen |
@@ -36,6 +36,10 @@ Keine Integration der Public-v1-Timer-/Suchtimer- oder Aufnahmebearbeitungs-API 
 ## Nachweis und Abnahme
 
 [SuiteOSD CI #311](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/47882896240): 14/14 erfolgreich; [Core-API-Vertragstests #3515](https://github.com/hotzenplotz5/vdr-suite/actions/runs/47883257829) erfolgreich. Vollständige Core-CI noch rot ([#13954](https://github.com/hotzenplotz5/vdr-suite/actions/runs/47883257867)); keine neue Paket- oder TV-Abnahme nachgewiesen. Jeder offene Bereich benötigt seinen tatsächlichen Owner-/Aktions-/Readback-Nachweis gemäß AGENTS.md. Lokale Timer- und Aufnahmemutationen am realen VDR nur ausdrücklich autorisiert testen.
+
+## Native Timeraktion aus der Suche (OSD.10/11/14)
+
+Web-Referenz: EPG-Treffer öffnen und Aufnahme programmieren; native SuiteOSD-Aktion verwendet den bestehenden lokalen VDR-Timerowner. Eingaben: exakte Sender-ID, Event-ID, Start-/Endzeit aus dem bestehenden Public-v1-Suchreadback; kein neuer Timer-HTTP-Aufruf. Ergebnis: VDR-Timer mit tatsächlichem Readback, sichtbare Erfolg-/Duplikat-/Fehlermeldung. Abbruch ohne Mutation, Rückkehr mit unveränderter Auswahl/Paging; keine Änderung von Grants oder Timer-Owner. [Produktcode cd672bd](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/commit/cd672bd23975e5190045e83ffe78f4a5a83489ed), [Fixture 2215d95](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/commit/2215d9551b4cc93aaefd3187fed4da5e35301331), [CI #314](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/47891969960). Headless-Test erfolgreich in #313; native Fixture und vollständige TV-Abnahme noch nicht nachgewiesen. Kodi/Plex-Vergleich für Timeraktion nicht erneut verifiziert.
 
 ## Historische Paritätsnachweise
 
