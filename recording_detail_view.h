@@ -55,7 +55,8 @@ inline void DrawRecordingHero(cOsd *osd, int width, int height,
     const DetailMetadata &detail, const std::string &fallbackTitle,
     const std::string &recorded, const std::string &description,
     const Artwork &fanart, const Artwork &poster, int scroll,
-    const CreditNavigation *nav, std::map<std::string, Artwork> &portraits)
+    const CreditNavigation *nav, std::map<std::string, Artwork> &portraits,
+    bool reservePoster=false,bool loadingPoster=false)
 {
     if (!osd) return;
     auto X = [width](int x) { return x * width / 1600; };
@@ -81,11 +82,13 @@ inline void DrawRecordingHero(cOsd *osd, int width, int height,
         cImage img(cSize(fanart.width,fanart.height),fanart.argb.data());
         osd->DrawImage(cPoint(X(1590)-fanart.width,Y(86)),img);
     }
-    if (poster.valid()) {
+
+    if (poster.valid()||reservePoster) {
         rect(44,116,274,414,card);
-        picture(poster,50,122,262,402);
+        if(poster.valid())picture(poster,50,122,262,402);
+        else text(56,307,loadingPoster?"Poster wird geladen …":"Kein Poster verfügbar",smallFont,muted,250);
     }
-    const int tx = poster.valid() ? 350 : 54;
+    const int tx = (poster.valid()||reservePoster) ? 350 : 54;
     text(tx,112,"AUFNAHME",smallFont,accent,990);
     text(tx,149,detail.title.empty() ? fallbackTitle : detail.title,titleFont,white,1190);
     const auto episode=RecordingEpisodeLabel(detail);

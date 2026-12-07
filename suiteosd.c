@@ -140,7 +140,7 @@ struct RecordingDetailImage {
     suiteosd::Artwork fanart;
     suiteosd::Artwork poster;
     std::string status,posterArtworkId,fanartArtworkId;
-    bool canonical=false,artworkAttempted=false;
+    bool canonical=false,artworkAttempted=false,artworkComplete=false;
 };
 struct RecordingDetailReadback {
     std::string fileName;
@@ -171,6 +171,7 @@ bool readCanonicalImages(suiteosd::CoreAdminClient &client,const suiteosd::CoreS
         }
         if(status.http==401||status.http==403)denied=true;
     }
+    image.artworkComplete=true;
     return denied;
 }
 
@@ -2790,6 +2791,7 @@ private:
             }else{
                 found->second.poster=std::move(result.image.poster);
                 found->second.fanart=std::move(result.image.fanart);
+                found->second.artworkComplete=true;
                 if(found->second.poster.valid()&&found->second.fanart.valid())
                     suiteosd::homeTrace("recording_detail_artwork_ready");
             }
@@ -2863,7 +2865,8 @@ private:
         suiteosd::DrawRecordingHero(osd,width,height,fontTitle,fontBody,fontSmall,
             detail,rec.baseName,recordingDate(rec.start),
             detail.overview.empty()?rec.description:detail.overview,
-            image.fanart,image.poster,detailScroll,&detailCastNav,detailCastCache);
+            image.fanart,image.poster,detailScroll,&detailCastNav,detailCastCache,
+            true,detail.loading||(image.canonical&&!image.artworkComplete));
         fill(18,822,1580,892,kSurface);
         print(52,838,detailCastNav.active ?
               "OK: Person suchen · Links/Rechts: Auswahl" : "OK / Rot: Wiedergabe",

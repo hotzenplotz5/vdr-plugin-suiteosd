@@ -35,7 +35,7 @@ public:
         cOsd::DrawText(x,y,s,fg,bg,font,w,h,alignment);
         // Fixed fixture-only title markers, never log arbitrary strings.
         // Match the detail hero title row, not Home/genre labels.
-        if(s&&y==149*Height()/900){
+        if(s&&y==149*Height()/900&&x==350*Width()/1600){
             if(std::strcmp(s,"Papillon")==0)fixtureTitle="fixture_original_title_flushed";
             else if(std::strcmp(s,"Papillon (corrected fixture)")==0)fixtureTitle="fixture_corrected_title_flushed";
             else if(std::strcmp(s,"Synthetic 000000")==0)fixtureTitle="fixture_native_title_flushed";

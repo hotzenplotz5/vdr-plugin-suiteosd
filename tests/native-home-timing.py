@@ -366,7 +366,9 @@ def measure(mode):
             key("Ok")
             stage("recording_detail_canonical",start)
             assert core.detail_artwork_blocked.wait(3),"detail image request not started"
-            stage("fixture_original_title_flushed",start)
+
+            until("canonical title in reserved poster layout while binary response held",
+                  lambda t:any(s=="fixture_original_title_flushed" for _,s,_ in t[start:]),2)
             core.hold_detail_artwork=False
             core.detail_artwork_release.set()
             stage("recording_detail_artwork_ready",start)
