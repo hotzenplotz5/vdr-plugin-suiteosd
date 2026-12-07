@@ -66,7 +66,7 @@ inline void DrawRecordingHero(cOsd *osd, int width, int height,
     auto text = [&](int x,int y,const std::string &s,const cFont *font,
                     tColor color,int w) {
         if (font && !s.empty())
-            osd->DrawText(X(x),Y(y),s.c_str(),color,clrTransparent,font,X(w));
+            osd->DrawText(X(x),Y(y),EllipsizeUtf8(s,X(w),[font](const auto &value){return font->Width(value.c_str());}).c_str(),color,clrTransparent,font,X(w));
     };
     auto picture = [&](const Artwork &art,int x,int y,int w,int h) {
         if (!art.valid()) return;
@@ -88,7 +88,9 @@ inline void DrawRecordingHero(cOsd *osd, int width, int height,
     const int tx = poster.valid() ? 350 : 54;
     text(tx,112,"AUFNAHME",smallFont,accent,990);
     text(tx,149,detail.title.empty() ? fallbackTitle : detail.title,titleFont,white,1190);
-    text(tx,216,detail.episode,bodyFont,muted,1050);
+    const auto episode=RecordingEpisodeLabel(detail);
+    const auto secondary=!episode.empty()?episode:!detail.originalTitle.empty()&&detail.originalTitle!=detail.title?detail.originalTitle:detail.tagline;
+    text(tx,216,secondary,bodyFont,muted,1050);
     text(tx,254,HeroFacts(detail),bodyFont,white,1120);
     if (detail.rating > 0) {
         std::string rating = std::to_string(int(detail.rating * 10 + 0.5f));
@@ -109,7 +111,7 @@ inline void DrawRecordingHero(cOsd *osd, int width, int height,
     rect(0,581,1600,239,dark);
     text(48,590,nav ? (nav->active ? "Schauspieler & Mitwirkende  ·  OK: Person suchen" : "Schauspieler & Mitwirkende  ·  Runter / Blau: auswählen") : "Schauspieler & Mitwirkende",bodyFont,white,1250);
     if (detail.people.empty()) {
-        text(48,650,"Keine Mitwirkenden verfügbar",bodyFont,muted,1450);
+        text(48,650,EmptyCreditsText(detail),bodyFont,muted,1450);
         return;
     }
     const int start = nav ? nav->first : 0;
@@ -139,7 +141,7 @@ inline void DrawRecordingHero(cOsd *osd, int width, int height,
         const auto names = HeroLines(credit.name,smallFont,X(128));
         for(int line=0;line<2 && line<int(names.size());++line)
             text(x+103,647+line*25,names[line],smallFont,white,126);
-        text(x+103,705,credit.role,smallFont,accent,126);
+        text(x+103,705,CreditRoleLabel(credit.role),smallFont,accent,126);
         const auto roles = credit.character.empty() ? std::vector<std::string>{} :
             HeroLines(credit.character,smallFont,X(128));
         for(int line=0;line<2 && line<int(roles.size());++line)

@@ -1121,7 +1121,9 @@ CoreStatus CoreAdminClient::publicRecordingDetail(const CoreSearchRecording &row
     if(stringOf(root.get(),"recordingId")!=row.id||stringOf(root.get(),"backendId")!=row.backendId)
         return (last_={false,r.http,"Ungültige Aufnahmedetails"});
     CoreSearchEvent next;
-    next.title=row.title;next.backendId=row.backendId;
+    next.title=stringOf(root.get(),"title");
+    if(next.title.empty())next.title=row.title;
+    next.backendId=row.backendId;
     next.nativeMatchProof=stringOf(root.get(),"nativeMatchProof");
     auto *meta=field(root.get(),"metadata");
     const auto provider=stringOf(meta,"providerTitle"),series=stringOf(meta,"seriesTitle");
@@ -1135,8 +1137,17 @@ CoreStatus CoreAdminClient::publicRecordingDetail(const CoreSearchRecording &row
     d.title=next.title.empty()?stringOf(root.get(),"title"):next.title;
     d.episode=next.subtitle;d.overview=next.description;
     d.release=stringOf(meta,"releaseDate");
+    d.firstAired=stringOf(meta,"firstAired");
+    d.originalTitle=stringOf(meta,"originalTitle");
+    d.tagline=stringOf(meta,"tagline");
+    d.state=stringOf(meta,"state");d.source=stringOf(meta,"source");
+    d.settlementKnown=json_object_is_type(field(meta,"settled"),json_type_boolean);
+    d.settled=d.settlementKnown&&boolOf(meta,"settled");
     d.runtime=int(integerOf(meta,"providerRuntimeMinutes",0));
-    if(d.runtime<=0){const auto seconds=integerOf(root.get(),"durationSeconds");if(seconds>0)d.runtime=int((seconds+59)/60);}
+    if(d.runtime<=0&&boolOf(root.get(),"durationKnown")){
+        const auto seconds=integerOf(root.get(),"durationSeconds");
+        if(seconds>0&&seconds/60<std::numeric_limits<int>::max())d.runtime=int(seconds/60+(seconds%60!=0));
+    }
     d.season=int(integerOf(meta,"seasonNumber",0));d.episodeNumber=int(integerOf(meta,"episodeNumber",0));
     if(auto *rating=field(meta,"voteAverage"))if(json_object_is_type(rating,json_type_double)||json_object_is_type(rating,json_type_int))
         d.rating=float(json_object_get_double(rating));

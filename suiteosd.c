@@ -195,7 +195,8 @@ RecordingDetailReadback readCanonicalRecording(const Recording &rec,
         }
     }
     if(cancel->load()||matched.id.empty())return result;
-    image.canonical=true;image.status.clear();image.metadata=std::move(detail.recordingMetadata);
+    image.canonical=true;image.metadata=std::move(detail.recordingMetadata);
+    image.status=suiteosd::MetadataStatus(image.metadata);
     result.row=matched;
     std::string bytes;
     if(pw>0&&ph>0&&!cancel->load()){
@@ -503,7 +504,7 @@ public:
         const std::string origin=gCoreUrl,profile=deviceProfilePath();
         const auto rec=recordingIdentity;auto stopped=cancel;
         const int pw=std::min(1024,X(262)),ph=std::min(1024,Y(402)),fw=std::min(1024,X(1050)),fh=std::min(1024,Y(500));
-        sourceStatus="Suite-Metadaten werden geladen …";
+        sourceStatus="Suite-Metadaten werden geladen …";detail.loading=true;
         readJob=suiteosd::dispatchAsync("replay_submit",[rec,origin,profile,pw,ph,fw,fh,stopped]{
             return readCanonicalRecording(rec,{},origin,profile,pw,ph,fw,fh,false,0,stopped);
         },stopped);
@@ -538,7 +539,8 @@ public:
             try{auto result=readJob.get();sourceStatus=result.image.status;
                 detail=std::move(result.image.metadata);heroPoster=std::move(result.image.poster);heroFanart=std::move(result.image.fanart);
                 if(!detail.overview.empty())overview=detail.overview;
-            }catch(const std::exception &){sourceStatus="Suite-Metadaten nicht verfügbar";}
+                castNav.Reconcile(int(detail.people.size()));
+            }catch(const std::exception &){detail.loading=false;sourceStatus="Suite-Metadaten nicht verfügbar";}
             Render();
         }
         if (castNav.active) {
@@ -2687,7 +2689,7 @@ private:
         if(recordingDetailImages.size()>=3)recordingDetailImages.clear();
         RecordingDetailImage initial;initial.metadata.title=rec.baseName;
         initial.metadata.overview=rec.description;
-        initial.status="Suite-Metadaten werden geladen …";
+        initial.metadata.loading=true;initial.status=suiteosd::MetadataStatus(initial.metadata);
         // The native recording is authoritative for playback only. Metadata
         // must come from the exact same Suite identity as in the Web frontend.
         if(!detailJob.valid()){
@@ -2705,7 +2707,7 @@ private:
             // Do not cache a placeholder for a second selection until its
             // own request has actually been launched.
             static const RecordingDetailImage loading=[]{
-                RecordingDetailImage image;image.status="Suite-Metadaten werden geladen …";return image;
+                RecordingDetailImage image;image.metadata.loading=true;image.status=suiteosd::MetadataStatus(image.metadata);return image;
             }();
             return loading;
         }
@@ -2785,6 +2787,7 @@ private:
         const auto &image = detailImageFor(rec);
         requestRecordingPortrait(rec,image);
         const auto &detail = image.metadata;
+        if(!detail.loading)detailCastNav.Reconcile(int(detail.people.size()));
         fill(0,0,1599,899,kBackground);
         fill(0,0,1599,78,kSurface);
         print(35,22,"VDR Suite",fontLarge,kText,226);

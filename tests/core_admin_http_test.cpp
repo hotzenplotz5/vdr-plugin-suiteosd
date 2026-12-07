@@ -321,7 +321,7 @@ int main() {
     len=sizeof(bindTo);
     assert(getsockname(pairFd,reinterpret_cast<sockaddr*>(&bindTo),&len)==0);
     std::thread pairMock([&]{
-        for(int i=0;i<40;++i){
+        for(int i=0;i<42;++i){
             const int fd=accept(pairFd,nullptr,nullptr);assert(fd>=0);
             const auto req=readRequest(fd);
             assert(!req.headers.count("cookie")&&!req.headers.count("x-csrf-token"));
@@ -352,7 +352,7 @@ int main() {
                     answer(fd,R"({"items":[{"kind":"recording","backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","title":"I, Robot"}],"page":{"offset":0,"limit":20,"totalCount":11,"hasMore":false}})");
                 }else if(i==8){
                     assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef?backendId=default");
-                    answer(fd,R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","description":"Film","metadata":{"source":"manual","providerTitle":"Papillon","releaseDate":"1973-12-16","providerRuntimeMinutes":151,"genres":["Drama"],"people":[{"name":"Steve McQueen","role":"actor","characterName":"Henri Charrière","image":{"available":true,"artworkId":"dddddddddddddddddddddddddddddddd","url":"https://ignored.invalid/person"}}],"preferredArtwork":{"available":true,"artworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","width":720,"height":1080,"url":"https://ignored.invalid/poster"},"images":[{"orientation":"landscape","image":{"available":true,"artworkId":"cccccccccccccccccccccccccccccccc","width":1920,"height":1080}},{"orientation":"portrait","image":{"available":true,"artworkId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]}})");
+                    answer(fd,R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","description":"Film","metadata":{"state":"available","settled":true,"source":"manual","providerTitle":"Papillon","releaseDate":"1973-12-16","originalTitle":"Papillon original","tagline":"Fixture tagline","providerRuntimeMinutes":151,"genres":["Drama"],"people":[{"name":"Steve McQueen","role":"actor","characterName":"Henri Charrière","image":{"available":true,"artworkId":"dddddddddddddddddddddddddddddddd","url":"https://ignored.invalid/person"}}],"preferredArtwork":{"available":true,"artworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","width":720,"height":1080,"url":"https://ignored.invalid/poster"},"images":[{"orientation":"landscape","image":{"available":true,"artworkId":"cccccccccccccccccccccccccccccccc","width":1920,"height":1080}},{"orientation":"portrait","image":{"available":true,"artworkId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]}})");
                 }else if(i==9){
                     assert(req.path=="/api/v1/search/epg?backendId=default&query=Hobbit&limit=20&offset=20");
                     answer(fd,R"({"items":[{"kind":"epg","backendId":"default","eventId":"evt-a","channelId":"channel-a","title":"Young Sheldon","subtitle":"Hobbit","startTime":"2026-11-26T20:00:00Z","endTime":"2026-11-26T20:30:00Z"}],"page":{"offset":20,"limit":20,"totalCount":21,"hasMore":false}})");
@@ -416,6 +416,11 @@ int main() {
                     const int offset=i==38?0:1;
                     assert(req.path=="/api/v1/recordings?backendId=default&view=folders&limit=100&offset="+std::to_string(offset));
                     answer(fd,"{\"items\":[{\"kind\":\"recording\",\"recordingId\":\"rec_11111111111111111111111111111111\",\"backendId\":\"default\",\"title\":\"A\"}],\"page\":{\"offset\":"+std::to_string(offset)+",\"limit\":100,\"totalCount\":1000,\"hasMore\":true}}");
+
+                }else if(i==40||i==41){
+                    assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef?backendId=default");
+                    answer(fd,i==40?R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","title":"Aktueller Titel","durationKnown":false,"durationSeconds":3600,"metadata":{"state":"absent","source":"none","settled":false}})":
+                        R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","title":"Aktueller Titel","durationKnown":true,"durationSeconds":3601,"metadata":{"state":"partial","source":"restfulapi-scraper-bridge","settled":true,"firstAired":"2005-01-02"}})");
                 }else{
                     const std::string base="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef/artwork";
                     const std::string backend=i>=25&&i<=28?"backend-b":"default";
@@ -469,6 +474,8 @@ int main() {
     assert(reopened.publicRecordingDetail(publicResults.recordings[0],detail).ok&&detail.description=="Film");
     assert(detail.recordingMetadata.title=="Papillon"&&detail.recordingMetadata.release=="1973-12-16");
     assert(detail.recordingMetadata.runtime==151&&detail.recordingMetadata.genres.size()==1);
+    assert(detail.recordingMetadata.settlementKnown&&detail.recordingMetadata.settled&&detail.recordingMetadata.state=="available");
+    assert(detail.recordingMetadata.originalTitle=="Papillon original"&&detail.recordingMetadata.tagline=="Fixture tagline");
     assert(detail.recordingMetadata.people.size()==1&&detail.recordingMetadata.people.front().name=="Steve McQueen");
     assert(detail.posterArtworkId==std::string(32,'b')&&detail.fanartArtworkId==std::string(32,'c'));
     assert(detail.recordingMetadata.people.front().portraitArtworkId==std::string(32,'d'));
@@ -542,6 +549,14 @@ int main() {
     const auto previousRoot=rootFolders;
     assert(!reopened.publicHomeDirectory("default",suiteosd::HomeKind::Folders,rootFolders,stop).ok);
     assert(suiteosd::SameHomePage(previousRoot,rootFolders));
+    imageRow.title="Veralteter Kacheltitel";
+    suiteosd::CoreSearchEvent pendingDetail;
+    assert(reopened.publicRecordingDetail(imageRow,pendingDetail).ok);
+    assert(pendingDetail.title=="Aktueller Titel"&&pendingDetail.recordingMetadata.runtime==0);
+    assert(pendingDetail.recordingMetadata.settlementKnown&&!pendingDetail.recordingMetadata.settled);
+    assert(reopened.publicRecordingDetail(imageRow,pendingDetail).ok);
+    assert(pendingDetail.recordingMetadata.runtime==61&&pendingDetail.recordingMetadata.settled);
+    assert(pendingDetail.recordingMetadata.firstAired=="2005-01-02");
     pairMock.join();
     assert(suiteosd::loadDeviceProfile(vault,issuedCopy.origin,credential)&&credential.secret==issuedCopy.secret);
     pairingClient.setOrigin("https://other.invalid");

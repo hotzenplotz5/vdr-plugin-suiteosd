@@ -22,8 +22,34 @@ struct DetailMetadata {
     std::vector<PersonCredit> people;
     int runtime = 0, season = 0, episodeNumber = 0;
     float rating = 0;
+    std::string state, source, firstAired, originalTitle, tagline;
+    bool settlementKnown=false, settled=false, loading=false;
 };
 
+// Source evidence, not a local enrichment job or an invented provider state.
+inline std::string MetadataStatus(const DetailMetadata &data)
+{
+    if(data.loading)return "Suite-Metadaten werden geladen …";
+    if(data.settlementKnown&&!data.settled)return "Metadaten noch nicht abschließend ermittelt";
+    if(data.state=="absent")return "Keine erweiterten Metadaten vorhanden";
+    if(data.state=="partial")return "Metadaten teilweise verfügbar";
+    return {};
+}
+inline std::string EmptyCreditsText(const DetailMetadata &data)
+{
+    if(data.loading)return "Mitwirkende werden geladen …";
+    if(data.settlementKnown&&!data.settled)return "Mitwirkende noch nicht ermittelt";
+    return "Keine Mitwirkenden verfügbar";
+}
+// Display labels only; keep the exact provider/API role for identity and search.
+inline std::string CreditRoleLabel(const std::string &role)
+{
+    if(role=="actor")return "Schauspiel";
+    if(role=="director")return "Regie";
+    if(role=="writer")return "Drehbuch";
+    if(role=="producer")return "Produktion";
+    return role;
+}
 // Clip at UTF-8 character boundaries, never through a glyph or a byte sequence.
 template<class Measure> inline std::string EllipsizeUtf8(std::string value,int maxWidth,Measure measure)
 {
@@ -59,10 +85,11 @@ inline std::string HeroFacts(const DetailMetadata &data)
     auto add=[&](const std::string &value) {
         if (!value.empty()) result += (result.empty() ? "" : "  ·  ") + value;
     };
-    if (data.release.size() >= 4 &&
-        std::all_of(data.release.begin(),data.release.begin()+4,[](char c){return c>='0'&&c<='9';}))
-        add(data.release.substr(0,4));
-    else add(data.release);
+    const auto &date=data.release.empty()?data.firstAired:data.release;
+    if (date.size() >= 4 &&
+        std::all_of(date.begin(),date.begin()+4,[](char c){return c>='0'&&c<='9';}))
+        add(date.substr(0,4));
+    else add(date);
     if (data.runtime > 0) add(std::to_string(data.runtime)+" Min.");
     for (const auto &genre:data.genres) add(genre);
     if (data.season>0) {
@@ -105,6 +132,7 @@ struct CreditNavigation {
     static constexpr int visible = 6;
     void Open() { active = true; selected = first = 0; }
     void Close() { active = false; selected = first = 0; }
+    void Reconcile(int count) { if(count<=0)Close();else Move(0,count); }
     void Move(int delta, int count)
     {
         selected = std::clamp(selected + delta, 0, std::max(0, count - 1));

@@ -19,6 +19,20 @@ int main()
     }
 
     using namespace suiteosd;
+    DetailMetadata pending;
+    pending.loading=true;
+    assert(MetadataStatus(pending)=="Suite-Metadaten werden geladen …");
+    assert(EmptyCreditsText(pending)=="Mitwirkende werden geladen …");
+    pending.loading=false;pending.state="absent";pending.settlementKnown=true;
+    assert(MetadataStatus(pending)=="Metadaten noch nicht abschließend ermittelt");
+    assert(EmptyCreditsText(pending)=="Mitwirkende noch nicht ermittelt");
+    pending.settled=true;
+    assert(MetadataStatus(pending)=="Keine erweiterten Metadaten vorhanden");
+    pending.state="partial";assert(MetadataStatus(pending)=="Metadaten teilweise verfügbar");
+    pending.state="available";assert(MetadataStatus(pending).empty());
+    pending.firstAired="2005-01-02";assert(HeroFacts(pending)=="2005");
+    assert(CreditRoleLabel("actor")=="Schauspiel"&&CreditRoleLabel("director")=="Regie");
+    assert(CreditRoleLabel("Gast")=="Gast");
     DetailMetadata data;
     AddCredit(data, {"Will Smith", "Schauspiel", "Del Spooner", ""});
     AddCredit(data, {"Will Smith", "Schauspiel", "Del Spooner", "portrait.png"});
@@ -31,6 +45,9 @@ int main()
     nav.Open();
     for (int i = 0; i < 20; ++i) nav.Move(1, 12);
     assert(nav.selected == 11 && nav.first == 6);
+    nav.Reconcile(2);assert(nav.selected==1&&nav.first==0);
+    nav.Reconcile(0);assert(!nav.active&&nav.selected==0);
+    nav.Open();nav.Move(11,12);
     nav.Move(-10, 12);
     assert(nav.selected == 1 && nav.first == 1);
     nav.Close();
