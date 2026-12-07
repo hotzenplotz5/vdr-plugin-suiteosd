@@ -95,6 +95,19 @@ std::atomic<unsigned long> gProfileRevision{1};
 // The main-loop plugin handoff consumes this one-shot selection.
 enum class NativeEpgsearchMenu { None, Search, Conflicts };
 NativeEpgsearchMenu pendingEpgsearchMenu=NativeEpgsearchMenu::None;
+std::string pendingNativeRecording;
+bool nativeRecordingPresent(const std::string &path)
+{
+    if(path.empty())return false;
+    LOCK_RECORDINGS_READ;
+    return Recordings&&Recordings->GetByName(path.c_str());
+}
+bool queueNativeRecordingMenu(const std::string &path)
+{
+    if(!nativeRecordingPresent(path)||!cRemote::CallPlugin("suiteosd"))return false;
+    pendingNativeRecording=path;
+    return true;
+}
 const char *epgsearchMenuService(NativeEpgsearchMenu menu)
 {
     return menu==NativeEpgsearchMenu::Search?"Epgsearch-searchmenu-v1.0":
@@ -2010,6 +2023,16 @@ private:
         return osEnd;
     }
 
+    eOSState manageNativeRecording(const Recording &rec,std::string &message)
+    {
+        if(queueNativeRecordingMenu(rec.fileName)){
+            restoreLivePreview();
+            return osEnd;
+        }
+        message="Lokale Aufnahme oder VDR-Verwaltung nicht verfügbar";
+        return osContinue;
+    }
+
     eOSState deleteBrowserRecording()
     {
         const Recording *rec = browserSelectedRecording();
@@ -2021,11 +2044,7 @@ private:
         if (cRecordControls::GetRecordControl(fileName.c_str()) ||
             RecordingsHandler.GetUsage(fileName.c_str())) {
             browserNotice = "Laufende/Bearbeitete Aufnahme: VDR-Verwaltung öffnen";
-            if (cRemote::Put(kRecordings, true)) {
-                restoreLivePreview();
-                return osEnd;
-            }
-            return osContinue;
+            return manageNativeRecording(*rec,browserNotice);
         }
         RecordingsHandler.Del(fileName.c_str()); // never while holding list locks
         bool removed = false;
@@ -2087,8 +2106,10 @@ private:
                 const eOSState result = playBrowserRecording();
                 if (result != osContinue) return result;
             } else if (base == kYellow) {
-                browserDetails = false;
-                browserDeleteConfirm = browserSelectedRecording() != nullptr;
+                if(const auto *rec=browserSelectedRecording()){
+                    const auto result=manageNativeRecording(*rec,browserNotice);
+                    if(result!=osContinue)return result;
+                }
             } else if (base == kBack || base == kInfo || base == kBlue) {
                 browserDetails = false;
             } else return osContinue;
@@ -2912,7 +2933,7 @@ private:
             true,detail.loading||(image.canonical&&!image.artworkComplete));
         fill(18,822,1580,892,kSurface);
         print(52,838,detailCastNav.active ?
-              "OK: Person suchen · Links/Rechts: Auswahl" : "OK / Rot: Wiedergabe",
+              "OK: Person suchen · Links/Rechts: Auswahl" : "OK / Rot: Wiedergabe · Gelb: Verwalten",
               fontBody,kFocus,810);
         print(900,838,detailCastNav.active ? "Hoch / Zurück: Details" :
               "Runter / Blau: Personen",fontBody,kText,640);
@@ -2956,7 +2977,7 @@ private:
             drawRecordingDetailPage(homeDetailRecording);
             if(homeResumeDetail&&!detailCastNav.active){
                 fill(20,822,1580,892,kSurface);
-                print(52,837,"OK / Rot: Fortsetzen · Grün: Von vorn",fontBody,kFocus,850);
+                print(52,837,"OK / Rot: Fortsetzen · Grün: Von vorn · Gelb: Verwalten",fontSmall,kFocus,850);
                 print(900,837,"Runter / Blau: Personen",fontBody,kText,640);
             }
             if(!notice.empty())print(55,785,notice,fontSmall,kFocus,1470);
@@ -2973,7 +2994,10 @@ private:
     void drawBrowserDetails()
     {
         const Recording *rec = browserSelectedRecording();
-        if (rec && browserDetails) drawRecordingDetailPage(*rec);
+        if (rec && browserDetails) {
+            drawRecordingDetailPage(*rec);
+            if(!browserNotice.empty())print(55,785,browserNotice,fontSmall,kFocus,1470);
+        }
     }
 
     void drawBrowserDeleteConfirm()
@@ -4858,7 +4882,10 @@ private:
             else if (base >= k0 && base <= k9) searchNav.query += char('0' + int(base-k0));
         } else if (searchNav.page == SearchPage::Recording) {
             if (handleDetailCast(base, &searchRecording)) return osContinue;
-            if (base == kBack || base == kInfo) searchNav.page = SearchPage::Results;
+            if(base==kYellow){
+                const auto result=manageNativeRecording(searchRecording,searchNotice);
+                if(result!=osContinue)return result;
+            }else if (base == kBack || base == kInfo) searchNav.page = SearchPage::Results;
             else if (base == kOk || base == kRed || base == kPlay) {
                 bool present = false;
                 {
@@ -6258,6 +6285,9 @@ public:
             if(base==kOk||base==kPlay||base==kRed||(base==kGreen&&homeResumeDetail)){
                 const auto result=playHomeRecording(base==kGreen);
                 if(result!=osContinue)return result;
+            }else if(base==kYellow){
+                const auto result=manageNativeRecording(homeDetailRecording,notice);
+                if(result!=osContinue)return result;
             }else if(base==kInfo||base==kBack){recordingDetails=false;notice.clear();}
             draw();return osContinue;
         }
@@ -6670,6 +6700,17 @@ public:
     const char *Description() override { return tr(DESCRIPTION); }
     const char *MainMenuEntry() override { return tr("VDR Suite"); }
     cOsdObject *MainMenuAction() override {
+        const auto recording=std::exchange(pendingNativeRecording,std::string{});
+        if(!recording.empty()){
+            // VDR has destroyed SuiteHome before calling MainMenuAction.
+            // Revalidate the exact native path; never select by title and
+            // never enqueue a destructive key against a changed selection.
+            if(nativeRecordingPresent(recording)){
+                cMenuRecordings::SetRecording(recording.c_str());
+                return new cMenuMain(osRecordings,true);
+            }
+            Skins.QueueMessage(mtWarning,"Aufnahme nicht mehr vorhanden");
+        }
         const auto requested=std::exchange(pendingEpgsearchMenu,NativeEpgsearchMenu::None);
         if(requested!=NativeEpgsearchMenu::None){
             auto *owner=cPluginManager::GetPlugin("epgsearch");

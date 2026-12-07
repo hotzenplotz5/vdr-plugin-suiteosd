@@ -21,7 +21,7 @@ Quellcode-Stand, keine pauschale Hardwareabnahme. Web-Owner-Dateien der ursprün
 | Aufnahmedetails | Kanonische Public-v1-Details, Poster/Fanart, Cast-Portraits, nativer Fallback/Replay | Vollständige verfügbare Fakten/Bilder, einheitliche Darstellung, Cast- und Replay-Einstiege, reale Ladezeit |
 | Personen / Suche | Public-v1-Aufnahme-/EPG-Suche, Personenprojektion, Bildschirmtastatur und Paging | Vollständige Treffer-/Personenbildparität, lokale Wiedergabezuordnung; native EPG-Timeraktion implementiert, Abnahme offen |
 | Serien / Filmreihen | Public-v1-Serien-/Staffelgruppen mit manueller Hierarchie und neuem Seriencover-Vertrag | Reale Cover-Abdeckung, Filmreihen, manuelle Metadaten-/Genre-/Serien-/Cover-Editoren |
-| Aufnahmebearbeitung | Lokaler VDR, Löschdialog, native Replay-Keys | Umbenennen/Verschieben, Ordnerwahl, Schnittmarken/Schnitt, Mehrfachaktionen, Readback; keine Public-v1-Migration |
+| Aufnahmebearbeitung | Lokaler VDR, Löschdialog, native Replay-Keys; Gelb in lokalen Aufnahmedetails öffnet die native VDR-Verwaltung mit positionierter Aufnahme und vorhandenem Editor | Native Bearbeitung/Ordnerwahl/Schnittmarken/Schnitt und Readback am Gerät prüfen, Mehrfachaktionen offen; keine Public-v1-Migration |
 | Wiedergabe / Historie | Lokaler VDR-Replay, Public-v1-Continue/Recent lesend, explizite lokale Resume-Übernahme | Tatsächlich beobachteten lokalen Fortschritt an den bestehenden Core-Historienowner zurückmelden, native Replay-Bedienung und Rückkehr prüfen |
 | Media Tools | Zurückgestellt; keine OSD-Bedienung | Kein Bestandteil der aktuellen Paritätsabnahme; Core/Web unverändert |
 | Bilder / Musik | image_next-Galerie und mp3-Handoff über Sidebar | Reale Galerie-/Diashow-/Menüabnahme; ausdrücklich keine Musik-/Bilder-Home-Rails |
