@@ -2760,7 +2760,7 @@ private:
                     if(!visible.count(it->first)){detailCastCache.erase(it);break;}
             }
             const auto serial=detailCastSerial;
-            const auto origin=gCoreUrl,profile=deviceProfilePath();
+            const std::string origin=gCoreUrl,profile=deviceProfilePath();
             const auto cancel=detailCancel;
             const int w=std::min(1024,X(88)),h=std::min(1024,Y(126));
             portraitJob=suiteosd::dispatchAsync("portrait_submit",[serial,key,id,recording=row->second,origin,profile,cancel,w,h]{
