@@ -18,6 +18,14 @@ int main()
     privateImages.put("scope-b",{"asset",{{3,4}},now+std::chrono::seconds(1)},now);
     assert(privateImages.get("scope-a",now).asset.empty()&&privateImages.pixelBytes()==8);
     static_assert(kHomePosterWorkers==4);
+    assert(RetryHomePoster(false,0,"Core-HTTP-Verbindung fehlgeschlagen",0));
+    assert(RetryHomePoster(false,502,"",0));
+    assert(RetryHomePoster(false,504,"",0));
+    assert(!RetryHomePoster(false,0,"Core-HTTP-Verbindung fehlgeschlagen",1));
+    for(long code:{400L,401L,403L,404L,503L})
+        assert(!RetryHomePoster(false,code,"",0));
+    assert(!RetryHomePoster(true,200,"",0));
+    assert(!RetryHomePoster(false,0,"Ungültige Artwork-ID",0));
     HomeLru<int,int> cache;
     cache.emplace(1,10);cache.emplace(2,20);cache.emplace(3,30);
     const auto *retained=&cache.find(1)->second;

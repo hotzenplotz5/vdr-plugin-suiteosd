@@ -733,6 +733,8 @@ class NativeHomeCache {
     std::vector<std::function<bool()>> retiredReads;
     std::future<void> publicPrime;
     std::atomic<bool> publicPrimeCancel{false};
+    // Remember the profile whose successful preview cannot be retained.
+    std::atomic<unsigned long> publicPrimeUncacheableProfile{0};
     bool publicPrimeRequested=true;
     std::atomic<bool> eventStop{false},recordingEvent{false},progressEvent{false};
     std::future<void> recordingStream,progressStream;
@@ -1100,11 +1102,13 @@ public:
     void startPublicPrime(){
         if(menu||stopped||publicPrime.valid()||!publicPrimeRequested||width<=0||height<=0)return;
         publicPrimeRequested=false;
+        if(profileRevision && publicPrimeUncacheableProfile.load()==profileRevision)return;
+        const auto primeProfile=profileRevision;
         publicPrimeCancel.store(false);
         const std::string origin=gCoreUrl,profile=deviceProfilePath();
         const int w=HL::posterW*width/1600,h=HL::posterH*height/900;
         const auto now=time(nullptr);tm t{};const int year=localtime_r(&now,&t)?1900+t.tm_year:2026;
-        publicPrime=std::async(std::launch::async,[this,origin,profile,w,h,year]{
+        publicPrime=std::async(std::launch::async,[this,origin,profile,w,h,year,primeProfile]{
             suiteosd::CoreAdminClient client(origin);
             suiteosd::DeviceCredential credential;
             if(!suiteosd::loadDeviceProfile(profile,origin,credential)||!client.setDeviceCredential(credential))return;
@@ -1129,7 +1133,13 @@ public:
                         cached.pixels.valid()&&began<cached.expires)continue;
                     auto status=client.publicRecordingArtwork(row,bytes,&asset,cached.asset,&maxAge,{},true,row.preferredArtworkId);
                     if(publicPrimeCancel.load())return;
-                    if(!status.ok||maxAge<=0||bytes.empty()||asset.empty())continue;
+                    if(!status.ok||bytes.empty()||asset.empty())continue;
+                    if(maxAge<=0){
+                        // No background working set can be populated for
+                        // this profile's current uncacheable preview policy.
+                        publicPrimeUncacheableProfile.store(primeProfile);
+                        return;
+                    }
                     auto pixels=suiteosd::CoverHomePoster(suiteosd::LoadArtworkBytes(bytes,std::min(1024,w*2),std::min(1024,h*2)),w,h,0);
                     if(!publicPrimeCancel.load())privateArtwork.put(key,{asset,std::move(pixels),began+std::chrono::seconds(maxAge)});
                 }
@@ -1266,6 +1276,7 @@ private:
         suiteosd::CoreStatus detailStatus,artStatus;
         std::chrono::steady_clock::time_point fetched{};
         unsigned long generation=0,revision=0;
+        unsigned retries=0;
         bool reused=false;
     };
     std::map<std::string,suiteosd::DispatchFuture<HomePosterRead>> homePosterJobs;
@@ -6263,7 +6274,7 @@ private:
         if(searchActive||photosActive||settingsActive||recordingsActive||
            timelineActive||recordingDetails||homeProgrammeDetails)return;
         while(homePosterJobs.size()<suiteosd::kHomePosterWorkers){
-        const suiteosd::CoreSearchRecording *candidate=nullptr,*stale=nullptr;
+        const suiteosd::CoreSearchRecording *candidate=nullptr,*stale=nullptr,*retry=nullptr;
         auto scan=[&](const HomeRail &rail,int first){
             if(!rail.status.ok||candidate)return;
             for(int i=first;i<first+HL::visibleColumns(nav.sideFocused)&&i<int(rail.page.cards.size());++i){
@@ -6283,6 +6294,10 @@ private:
                 const bool currentProjection=rail.attempted&&!rail.loading&&!rail.stale;
                 const bool unseenExact=!wanted.empty()&&wanted!=cached->assetId&&
                     !cached->attemptedArtworkIds.count(wanted);
+                if(!retry&&currentProjection&&cached->revision==homePosterRevision&&!unseenExact&&
+                   !cached->poster.valid()&&suiteosd::RetryHomePoster(
+                       cached->artStatus.ok,cached->artStatus.http,cached->artStatus.message,cached->retries))
+                    retry=&card.recording;
                 if(!stale&&currentProjection&&(cached->revision!=homePosterRevision||unseenExact))stale=&card.recording;
             }
         };
@@ -6296,12 +6311,14 @@ private:
             // Prioritize never-loaded posters over refreshing still-visible
             // cached pixels. Adjacent rails are only considered after visible
             // misses, and one slot remains free when only prefetching.
-            if(!candidate&&homePosterJobs.size()<suiteosd::kHomePosterWorkers-1)for(int section:{first+HL::rows,first-1}){
+            if(!candidate&&!retry&&homePosterJobs.size()<suiteosd::kHomePosterWorkers-1)for(int section:{first+HL::rows,first-1}){
                 auto it=homeRails.find(section);
                 if(it!=homeRails.end())scan(it->second,nav.firstCard[section]);
                 if(candidate)break;
             }
         }
+        const bool retrying=!candidate&&retry;
+        if(retrying)candidate=retry;
         if(!candidate)candidate=stale;
         if(!candidate)return;
         const auto row=*candidate;
@@ -6311,8 +6328,9 @@ private:
         auto *privateArtwork=&nativeHome.privateArtwork;
         std::vector<std::string> names;
         if(row.backendId=="default"&&row.preferredArtworkId.empty())for(const auto &rec:data.recordings)names.push_back(rec.fileName);
-        homePosterJobs.emplace(homePosterKey(row),suiteosd::dispatchAsync("poster_submit",[row,origin,profile,generation,revision,w,h,privateArtwork,names=std::move(names)]{
+        homePosterJobs.emplace(homePosterKey(row),suiteosd::dispatchAsync("poster_submit",[row,origin,profile,generation,revision,w,h,privateArtwork,retrying,names=std::move(names)]{
             HomePosterRead result;result.key=homePosterKey(row);result.generation=generation;result.revision=revision;
+            result.retries=retrying?1:0;
             result.requestedArtworkId=row.preferredArtworkId;
             if(!row.preferredArtworkId.empty())result.attemptedArtworkIds.insert(row.preferredArtworkId);
             try {
@@ -6396,6 +6414,7 @@ private:
         auto &cached=old->second;
         if(cached.revision!=result.revision)cached.attemptedArtworkIds.clear();
         cached.revision=result.revision;cached.requestedArtworkId=std::move(result.requestedArtworkId);
+        cached.retries=result.retries;cached.artStatus=result.artStatus;
         cached.attemptedArtworkIds.insert(result.attemptedArtworkIds.begin(),result.attemptedArtworkIds.end());
         bool changed=false;
         if(denied){

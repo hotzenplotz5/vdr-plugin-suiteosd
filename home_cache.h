@@ -10,6 +10,13 @@
 namespace suiteosd {
 // Small bounded concurrent working set; not a server-side request gate.
 inline constexpr std::size_t kHomePosterWorkers=4;
+// Only retry a transport failure or gateway failure once, never a denial,
+// missing image, invalid request or arbitrary server error.
+inline bool RetryHomePoster(bool ok,long http,const std::string &message,unsigned retries){
+    return !ok && retries==0 &&
+        (http==502 || http==504 ||
+         (http==0 && message=="Core-HTTP-Verbindung fehlgeschlagen"));
+}
 // A bounded Home working set with stable node addresses. Evict individual
 // least-recently used entries, never the entire cache on a capacity miss.
 template<class Key,class Value> class HomeLru {

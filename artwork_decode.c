@@ -38,72 +38,66 @@ void JpegFail(j_common_ptr info)
     longjmp(error->jump, 1);
 }
 
-bool LoadJpeg(const std::string &path, int maxWidth, int maxHeight, RawImage &result)
-{
-    FILE *fp = fopen(path.c_str(), "rb");
-    if (!fp) return false;
-
+// Keep mutable libjpeg state on the heap: longjmp must not inspect
+// changed non-volatile automatic variables after a decoder error.
+struct JpegDecodeState {
     jpeg_decompress_struct decoder{};
     JpegError error{};
-    decoder.err = jpeg_std_error(&error.base);
-    error.base.error_exit = JpegFail;
     unsigned char *buffer = nullptr;
     bool created = false;
-    if (setjmp(error.jump)) {
-        if (created) jpeg_destroy_decompress(&decoder);
+    ~JpegDecodeState(){
+        if(created) jpeg_destroy_decompress(&decoder);
         free(buffer);
-        fclose(fp);
-        return false;
     }
+};
 
+bool DecodeJpeg(FILE *fp, const std::string *memory, int maxWidth, int maxHeight, RawImage &result)
+{
+    auto state = std::make_unique<JpegDecodeState>();
+    auto &decoder = state->decoder;
+    decoder.err = jpeg_std_error(&state->error.base);
+    state->error.base.error_exit = JpegFail;
+    if (setjmp(state->error.jump)) return false;
+
+    state->created = true;
     jpeg_create_decompress(&decoder);
-    created = true;
-    jpeg_stdio_src(&decoder, fp);
-    if (jpeg_read_header(&decoder, TRUE) != JPEG_HEADER_OK) {
-        jpeg_destroy_decompress(&decoder);
-        fclose(fp);
-        return false;
-    }
-    // Decode at 1/8, 1/4, 1/2, or full resolution as necessary.
-    // Avoid allocating full-size movie poster bitmaps.
-    decoder.scale_num = 1;
-    decoder.scale_denom = 1;
-    while (decoder.scale_denom < 8 &&
-           (decoder.image_width / decoder.scale_denom > unsigned(maxWidth * 2) ||
-            decoder.image_height / decoder.scale_denom > unsigned(maxHeight * 2)))
-        decoder.scale_denom *= 2;
-    decoder.out_color_space = JCS_RGB;
-    jpeg_start_decompress(&decoder);
+    if(memory)
+        jpeg_mem_src(&decoder,reinterpret_cast<const unsigned char *>(memory->data()),memory->size());
+    else
+        jpeg_stdio_src(&decoder,fp);
+    if(jpeg_read_header(&decoder,TRUE)!=JPEG_HEADER_OK) return false;
 
-    const size_t width = decoder.output_width;
-    const size_t height = decoder.output_height;
-    const size_t channels = decoder.output_components;
-    if (!width || !height || channels != 3 ||
-        width > kMaxDecodeBytes / channels ||
-        height > kMaxDecodeBytes / (width * channels)) {
-        jpeg_destroy_decompress(&decoder);
-        fclose(fp);
-        return false;
+    decoder.scale_num=1;
+    decoder.scale_denom=1;
+    while(decoder.scale_denom<8 &&
+          (decoder.image_width/decoder.scale_denom>unsigned(maxWidth*2) ||
+           decoder.image_height/decoder.scale_denom>unsigned(maxHeight*2)))
+        decoder.scale_denom*=2;
+    decoder.out_color_space=JCS_RGB;
+    jpeg_calc_output_dimensions(&decoder);
+    const size_t width=decoder.output_width,height=decoder.output_height;
+    if(!width||!height||width>kMaxDecodeBytes/3||
+       height>kMaxDecodeBytes/(width*3)) return false;
+    if(!jpeg_start_decompress(&decoder)||decoder.output_components!=3||
+       decoder.output_width!=width||decoder.output_height!=height) return false;
+    state->buffer=static_cast<unsigned char *>(malloc(width*height*3));
+    if(!state->buffer) return false;
+    while(decoder.output_scanline<decoder.output_height){
+        JSAMPROW line=state->buffer+size_t(decoder.output_scanline)*width*3;
+        if(jpeg_read_scanlines(&decoder,&line,1)!=1) return false;
     }
-    const size_t bytes = width * height * channels;
-    buffer = static_cast<unsigned char *>(malloc(bytes));
-    if (!buffer) {
-        jpeg_destroy_decompress(&decoder);
-        fclose(fp);
-        return false;
-    }
-    while (decoder.output_scanline < decoder.output_height) {
-        JSAMPROW line = buffer + size_t(decoder.output_scanline) * width * channels;
-        jpeg_read_scanlines(&decoder, &line, 1);
-    }
-    jpeg_finish_decompress(&decoder);
-    jpeg_destroy_decompress(&decoder);
-    fclose(fp);
-    result.width = int(width);
-    result.height = int(height);
-    result.channels = int(channels);
-    result.pixels = buffer;
+    if(!jpeg_finish_decompress(&decoder)) return false;
+    // Do not publish a partial HTTP JPEG synthesized after a truncated input.
+    if(memory && state->error.base.num_warnings) return false;
+    result={int(width),int(height),3,state->buffer};
+    state->buffer=nullptr;
     return true;
+}
+
+bool LoadJpeg(const std::string &path, int maxWidth, int maxHeight, RawImage &result)
+{
+    std::unique_ptr<FILE,decltype(&fclose)> fp(fopen(path.c_str(),"rb"),fclose);
+    return fp && DecodeJpeg(fp.get(),nullptr,maxWidth,maxHeight,result);
 }
 
 bool LoadPng(const std::string &path, RawImage &result)
@@ -297,8 +291,15 @@ Artwork LoadArtworkBytes(const std::string &bytes,int maxWidth,int maxHeight)
         RawImage raw{w,h,4,rgba.data()};
         return ScaleToFit(raw,w,h);
     }
-    const char *type=png_sig_cmp(p,0,8)==0?"png":
-        p[0]==0xff&&p[1]==0xd8?"jpeg":nullptr;
+    // The local JPEG path also works under VDR's service sandbox. Avoid
+    // GdkPixbuf's distribution-specific JPEG loader for HTTP images.
+    if(p[0]==0xff&&p[1]==0xd8){
+        RawImage raw;
+        if(!DecodeJpeg(nullptr,&bytes,maxWidth,maxHeight,raw)) return {};
+        std::unique_ptr<unsigned char,decltype(&free)> pixels(raw.pixels,free);
+        return ScaleToFit(raw,maxWidth,maxHeight);
+    }
+    const char *type=png_sig_cmp(p,0,8)==0?"png":nullptr;
     if(!type)return {};
     GError *error=nullptr;
     auto *loader=gdk_pixbuf_loader_new_with_type(type,&error);

@@ -1,3 +1,4 @@
+#include <future>
 #include "../artwork_decode.h"
 #include "../cinematic_home.h"
 #include "../home_layout.h"
@@ -266,6 +267,17 @@ int main()
     auto jpegBytes=suiteosd::LoadArtworkBytes(readBytes(jpegPath),2,2);
     assert(jpegBytes.valid()&&jpegBytes.width==2&&jpegBytes.height==2);
     assert((jpegBytes.argb[0]>>24)==255);
+    assert(jpegBytes.argb==jpeg.argb);
+    const auto jpegPayload=readBytes(jpegPath);
+    assert(suiteosd::LoadArtworkBytes(jpegPayload,1,1).valid());
+    assert(!suiteosd::LoadArtworkBytes(jpegPayload.substr(0,jpegPayload.size()-2),2,2).valid());
+    assert(!suiteosd::LoadArtworkBytes(jpegPayload.substr(0,20),2,2).valid());
+    // Concurrent memory reads use independent native decoder state.
+    std::vector<std::future<bool>> jpegJobs;
+    for(int i=0;i<4;++i) jpegJobs.push_back(std::async(std::launch::async,[&]{
+        return suiteosd::LoadArtworkBytes(jpegPayload,2,2).argb==jpeg.argb;
+    }));
+    for(auto &job:jpegJobs) assert(job.get());
     assert(jpeg.valid() && jpeg.width == 2 && jpeg.height == 2);
     assert((jpeg.argb[0] & 0xFF000000u) == 0xFF000000u);
     assert(!suiteosd::LoadArtwork("/nonexistent/suiteosd-artwork.jpg", 3, 3).valid());
