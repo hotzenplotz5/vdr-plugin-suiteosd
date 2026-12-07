@@ -2739,7 +2739,17 @@ private:
             }else suiteosd::homeTrace("recording_detail_native");
             recordingDetailImages[result.fileName]=std::move(result.image);
         }catch(const std::exception &){
-            recordingDetailImages.clear();
+            // Only the in-flight selection can have a loading placeholder.
+            // Keep its native title/overview and settle it until the existing
+            // revision invalidation. Do not retry on every OSD redraw or
+            // discard successfully resolved details for other selections.
+            for(auto &entry:recordingDetailImages){
+                auto &image=entry.second;
+                if(image.metadata.loading&&!image.canonical){
+                    image.metadata.loading=false;
+                    image.status="VDR-Aufnahmedaten · Suite-Metadaten nicht verfügbar";
+                }
+            }
             esyslog("suiteosd: canonical recording detail read failed");
         }
         return true;
