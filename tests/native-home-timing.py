@@ -62,6 +62,7 @@ class Core(http.server.ThreadingHTTPServer):
         self.offline = False
         self.metadata_title = "Papillon"
         self.corrected_details = 0
+        self.timer_fixture = None
     def update_recordings(self):
         assert self.recording_stream_ready.wait(15), "no recording SSE subscription"
         with self.lock:
@@ -145,6 +146,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.server.hold:
             self.server.blocked.set()
             self.server.release.wait(12)
+        if path=="/api/v1/search/epg" and self.server.timer_fixture:
+            good=self.server.timer_fixture
+            stale={**good,"title":"Stale timer fixture",
+                   "startTime":str(int(good["startTime"])+1)}
+            return reply({"items":[good,stale],"page":{"offset":0,"limit":20,
+                          "totalCount":2,"hasMore":False}})
         if path.startswith("/api/v1/recordings/"):
             fields=path.split("/")
             rid=fields[4]
@@ -272,18 +279,22 @@ def measure(mode):
             assert ok and predicate(traces),(mode,label,process.poll(),traces[-20:])
     def stage(name,start=0):
         until(name,lambda t:any(s==name for _,s,_ in t[start:]))
-    def svdrp(line):
+    def svdrp_reply(line):
         with socket.create_connection(("127.0.0.1",port),timeout=5) as sock:
             sock.settimeout(10)
             with sock.makefile("rwb") as stream:
                 def response():
+                    rows=[]
                     while True:
                         raw=stream.readline()
                         assert raw, "SVDRP disconnected"
-                        if len(raw)>=4 and raw[3:4]==b" ": return int(raw[:3])
-                assert response()==220
+                        rows.append(raw[4:].decode(errors="replace").strip())
+                        if len(raw)>=4 and raw[3:4]==b" ": return int(raw[:3]),rows
+                assert response()[0]==220
                 stream.write((line+"\r\n").encode());stream.flush()
                 return response()
+    def svdrp(line):
+        return svdrp_reply(line)[0]
     def key(name):
         start=cursor()
         assert svdrp("HITK "+name)==250
@@ -494,6 +505,42 @@ def measure(mode):
                   f"dispatch_p50_ms={statistics.median(r[2] for r in rows):.3f} "
                   f"dispatch_p95_ms={sorted(r[2] for r in rows)[(95*len(rows)+99)//100-1]:.3f} "
                   f"dispatch_max_ms={max(r[2] for r in rows):.3f}",flush=True)
+        if mode=="fast" and args.recordings and args.size=="1280x720":
+            # Use only the disposable VDR, real EPG event, remote keys and
+            # authoritative native LSTT readback. This is outside the timings.
+            core.hold=False
+            channel="S19.2E-1-1089-12003" # first channel in VDR 2.8.4 channels.conf
+            start_time=int(time.time())+7200
+            epg_file=folder/"search-timer-fixture.epg"
+            epg_file.write_text(f"C {channel} RTL Television\nE 12345 {start_time} 1800 50 FF\n"
+                                "T Suite timer fixture\nD Native search timer test\ne\nc\n")
+            assert svdrp("PUTE "+str(epg_file))==250
+            core.timer_fixture={"kind":"epg","backendId":"default","channelId":channel,
+                "eventId":"12345","title":"Suite timer fixture","channelName":"RTL",
+                "startTime":str(start_time),"endTime":str(start_time+1800)}
+            assert svdrp("LSTT ID")==550
+            open_home()
+            key("Up")
+            for _ in range(12): key("Down")
+            key("Ok");key("Ok");key("Red")
+            start=cursor()
+            key("Green");stage("fixture_timer_search_result",start)
+            start=cursor()
+            key("Ok");stage("fixture_timer_detail",start)
+            key("Red");key("Back")
+            assert svdrp("LSTT ID")==550,"cancelled timer was created"
+            start=cursor()
+            key("Red");key("Ok");stage("fixture_timer_created",start)
+            code,rows=svdrp_reply("LSTT ID")
+            assert code==250 and len(rows)==1 and channel in rows[0] and "Suite timer fixture" in rows[0],rows
+            start=cursor()
+            key("Red");key("Ok");stage("fixture_timer_duplicate",start)
+            assert svdrp_reply("LSTT ID")== (code,rows)
+            key("Back");key("Down");key("Ok");key("Red")
+            start=cursor()
+            key("Ok");stage("fixture_timer_stale",start)
+            assert svdrp_reply("LSTT ID")== (code,rows)
+            print("NATIVE_SEARCH_TIMER PASS cancel, create, duplicate, stale event, native LSTT readback",flush=True)
     except Exception:
         # Preserve evidence in CI even if a non-gating scenario fails.
         with core.lock:

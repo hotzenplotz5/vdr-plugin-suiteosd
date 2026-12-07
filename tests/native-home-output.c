@@ -23,6 +23,7 @@ public:
 };
 class TestOsd final : public cOsd {
     const char *fixtureTitle=nullptr;
+    const char *fixtureSearch=nullptr;
     // Sample actual composited dirty rectangles from RenderPixmaps(), not
     // draw calls or HTTP/worker counters. Keep the last displayed pixels.
     std::array<tColor,6> moviePixels{};
@@ -33,6 +34,18 @@ public:
     void DrawText(int x,int y,const char *s,tColor fg,tColor bg,const cFont *font,
                   int w=0,int h=0,int alignment=taDefault) override {
         cOsd::DrawText(x,y,s,fg,bg,font,w,h,alignment);
+        // Search timer markers are emitted only after the actual OSD flush.
+        if(s){
+            if(std::strcmp(s,"Suite timer fixture")==0){
+                if(y==260*Height()/900)fixtureSearch="fixture_timer_search_result";
+                else if(y==120*Height()/900)fixtureSearch="fixture_timer_detail";
+            }else if(std::strcmp(s,"Aufnahme programmiert")==0)fixtureSearch="fixture_timer_created";
+            else if(std::strcmp(s,"Ein Timer für diese Sendung ist bereits vorhanden")==0||
+                    std::strcmp(s,"Ein entsprechender Timer ist bereits vorhanden")==0)
+                fixtureSearch="fixture_timer_duplicate";
+            else if(std::strcmp(s,"Sendung nicht mehr im lokalen EPG vorhanden")==0)
+                fixtureSearch="fixture_timer_stale";
+        }
         // Fixed fixture-only title markers, never log arbitrary strings.
         // Match the detail hero title row, not Home/genre labels.
         if(s&&y==149*Height()/900&&x==350*Width()/1600){
@@ -79,15 +92,15 @@ public:
                 movieReported=true;
             }
         }
-        if(fixtureTitle){
+        for(const auto *marker:{fixtureTitle,fixtureSearch})if(marker){
             if(const char *mode=std::getenv("VDR_SUITEOSD_TIMING")){
                 const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
                     std::chrono::steady_clock::now().time_since_epoch()).count();
                 std::fprintf(stderr,"HOME_TRACE mode=%s id=0 stage=%s ns=%lld\n",
-                             mode,fixtureTitle,static_cast<long long>(ns));
+                             mode,marker,static_cast<long long>(ns));
             }
-            fixtureTitle=nullptr;
         }
+        fixtureTitle=nullptr;fixtureSearch=nullptr;
     }
 };
 class TestProvider final : public cOsdProvider {
