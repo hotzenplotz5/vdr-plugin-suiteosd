@@ -192,6 +192,9 @@ int main()
     assert(!direct.sideFocused);
     assert(direct.section == 0); // Suite Home stays unchanged
 
+    static_assert(Navigation::kMusicItem!=Navigation::kPicturesItem&&Navigation::kMusicItem+1==Navigation::kSearchItem);
+    static_assert(98+(Navigation::kSidebarItems-1)*Navigation::kSidebarStep+48<=816);
+    static_assert(112+(Navigation::kSidebarItems-1)*Navigation::kSidebarStep+48<=850);
     // Every non-Home icon calls its own native menu/plug-in adapter,
     // not another location of the Home carousel.
     for (int index = 1; index < Navigation::kSidebarItems; ++index) {

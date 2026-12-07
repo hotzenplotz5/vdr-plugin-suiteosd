@@ -394,10 +394,10 @@ suiteosd::Timeline ReadNativeTimeline()
     return timeline;
 }
 
-const std::array<const char *, 13> kSidebar = {{
+const std::array<const char *, suiteosd::Navigation::kSidebarItems> kSidebar = {{
     "Home", "Live-TV", "EPG", "Aufnahmen", "Timer",
     "Suchtimer", "HbbTV", "Teletext", "Bilder", "Media Tools",
-    "Einstellungen", "Suche", "VDR-Menü"
+    "Einstellungen", "Musik", "Suche", "VDR-Menü"
 }};
 
 
@@ -5526,12 +5526,12 @@ private:
         const int right = nav.sideFocused ? 270 : 99;
         panel(18, 90, right - 18, 726, false, kSurface);
         for (int i = 0; i < int(kSidebar.size()); ++i) {
-            const int y = 98 + i * 54;
+            const int y = 98 + i * suiteosd::Navigation::kSidebarStep;
             const bool selected = nav.sideFocused && nav.sideIndex == i;
             if (selected)
                 panel(31, y, right - 51, 48, true, kHighlight);
             else if (!nav.sideFocused && i ==
-                     (searchActive ? 11 : photosActive ? 8 : settingsActive ? 10 : timelineActive ? 2 : recordingsActive ? 3 : 0))
+                     (searchActive ? suiteosd::Navigation::kSearchItem : photosActive ? suiteosd::Navigation::kPicturesItem : settingsActive ? 10 : timelineActive ? 2 : recordingsActive ? 3 : 0))
                 panel(31, y, 52, 48, false, kHighlight);
             suiteosd::DrawSidebarIcon(i,[&](int px,int py){
                 fill(42+px,y+12+py,43+px,y+13+py,kText);
@@ -5545,7 +5545,7 @@ private:
     {
         const int right=cinematicSidebarWidth();
         for(int i=0;i<int(kSidebar.size());++i){
-            const int y=112+i*55;
+            const int y=112+i*suiteosd::Navigation::kSidebarStep;
             const bool selected=nav.sideFocused&&nav.sideIndex==i;
             const bool active=selected||(!nav.sideFocused&&i==0);
             const suiteosd::CinemaPatch *frame=nullptr;
@@ -5798,10 +5798,10 @@ private:
             case 1: return osEnd;       // Live-TV: return to current broadcast
             case 2: openTimeline(); break; // Native VDR schedule, Suite Web timeline design
             case 3: openRecordingBrowser(); return osContinue; // Native Suite recording grid
-            case 8: openPhotoGallery(); return osContinue; // image_next VDR service
+            case suiteosd::Navigation::kPicturesItem: openPhotoGallery(); return osContinue; // image_next VDR service
             case 4: nativeKey = kTimers; break;     // Timers
-            case 11: openSearch(); return osContinue;
-            case 12: nativeKey = kMenu; break; // classic VDR menu remains accessible
+            case suiteosd::Navigation::kSearchItem: openSearch(); return osContinue;
+            case suiteosd::Navigation::kClassicMenuItem: nativeKey = kMenu; break; // classic VDR menu remains accessible
             case 10: openSettings(); return osContinue; // Unified VDR+Suite settings
             default: break;
             }
@@ -5821,6 +5821,14 @@ private:
                     return osEnd;
                 notice = plugin ? "Epgsearch-Menü konnte nicht geöffnet werden"
                                 : "Epgsearch-Plugin nicht installiert";
+            } else if (nav.sideIndex == suiteosd::Navigation::kMusicItem) {
+                // Native MP3 owns browsing, queue, replay and its own menu.
+                // VDR processes the queued plugin action after Home closes.
+                if (cPluginManager::GetPlugin("mp3") && cRemote::CallPlugin("mp3"))
+                    return osEnd;
+                notice = cPluginManager::GetPlugin("mp3")
+                    ? "Musik-Menü konnte nicht geöffnet werden"
+                    : "MP3-Plugin nicht verfügbar";
             } else if (nav.sideIndex == 6 || nav.sideIndex == 7) {
                 // Keep HbbTV and teletext owned by their installed VDR plugins.
                 const char *plugin = nav.sideIndex == 6 ? "web" : "osdteletext";

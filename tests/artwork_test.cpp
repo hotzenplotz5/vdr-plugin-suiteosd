@@ -161,6 +161,9 @@ int main()
     suiteosd::CinematicArtwork(focused,fixture,cx+1,cy+1,cx,cy,66,99,8,2);
     assert(focused.image.argb[size_t(cy+30-focused.y)*focused.image.width+cx+30-focused.x]==0xFFFF0000u);
     for(auto px:focused.image.argb)assert((px>>24)==255);
+    const auto musicGlyph=suiteosd::CinematicSidebarGlyph(11,30);
+    const auto searchGlyph=suiteosd::CinematicSidebarGlyph(12,30);
+    assert(musicGlyph.valid()&&searchGlyph.valid()&&musicGlyph.argb!=searchGlyph.argb);
     const auto glyph=suiteosd::CinematicSidebarGlyph(0,30);
     assert(glyph.valid()&&std::any_of(glyph.argb.begin(),glyph.argb.end(),[](uint32_t p){return (p>>24)>0&&(p>>24)<255;}));
     const auto glyphPatch=suiteosd::CinematicGlyphPatch(bg,nullptr,20,60,30,0);

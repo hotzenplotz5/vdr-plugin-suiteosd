@@ -23,8 +23,9 @@ template<class Pixel> void DrawSidebarIcon(int id,Pixel pixel) {
  case 8:rect(2,3,22,21);circle(7,8,2);line(3,18,10,11);line(10,11,14,16);line(14,16,18,12);line(18,12,22,17);break;
  case 9:rect(2,4,22,20);line(8,7,8,17);line(16,7,16,17);line(2,9,8,9);line(16,9,22,9);line(2,15,8,15);line(16,15,22,15);break;
  case 10:circle(12,12,8);circle(12,12,3);line(12,1,12,4);line(12,20,12,23);line(1,12,4,12);line(20,12,23,12);break;
- case 11:circle(9,9,7);line(14,14,22,22);break;
- case 12:line(3,5,21,5);line(3,12,21,12);line(3,19,21,19);break;
+ case 11:circle(7,18,3);circle(18,15,3);line(10,18,10,5);line(21,15,21,2);line(10,5,21,2);line(10,9,21,6);break;
+ case 12:circle(9,9,7);line(14,14,22,22);break;
+ case 13:line(3,5,21,5);line(3,12,21,12);line(3,19,21,19);break;
  }
 }
 }

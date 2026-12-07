@@ -173,3 +173,7 @@ Links/Rechts blättert über die vollständige vorhandene VDR-Kanalliste mit Wra
 ## Maintainer-Bestätigung 07.12.2026
 
 Die vorhandene linke einklappbare Icon-Sidebar einschließlich Fokus, Beschriftungen und Bedienpfaden bleibt verbindlich erhalten. Webfrontend-Parität betrifft die Inhalte, Reihenfolge, Daten und mediengerechte Darstellung der Rails; keine Ablösung der nativen Sidebar durch Web-Navigation. Das bestehende 16:9-Layout und die native Live-TV-Vorschau bleiben Grundlage.
+
+## Maintainer-Entscheidung 07.12.2026 – Musik und Bilder
+
+Musik und Bilder gehören ausschließlich als eigene Einstiege in die linke Sidebar, nicht als Home-Rails. Keine Album-, Favoriten-, Playlist-, Musikgenre-, Hörverlaufs- oder Bilder-entdecken-Rail in SuiteOSD. Musik startet das installierte native `mp3`-Plugin über den vorhandenen VDR-Plugin-Menü-Handoff; Bilder behalten die bereits freigegebene native Galerie auf Basis der bestehenden `image_next`-Services. Kein zweiter Player, Katalog, Decoder oder API-Readback für diese Home-Inhalte. Die Webfrontend-Rails bleiben davon unberührt. Die Sidebar enthält alle bisherigen Einträge, ergänzt um Musik; die Zeilenabstände werden an 14 Einträge angepasst. Reale Menüübergabe und Rückkehr am TV noch zu prüfen.

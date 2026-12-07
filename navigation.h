@@ -16,9 +16,12 @@ struct Navigation {
     static constexpr int kHomeVisibleCards = HomeLayout::columns;
     static constexpr int kSections = 11; // hero, now, next, continue, new, recommendation, movies, series, genres, folders, recent
     static constexpr int kContinue = 3, kNew = 4, kRecommendation=5, kMovies=6, kSeries=7, kGenres = 8, kFolders = 9, kRecent = 10;
-    static constexpr int kSidebarItems = 13;
-    static constexpr int kClassicMenuItem = 12;
-    static constexpr int kSearchItem = 11;
+    static constexpr int kSidebarItems = 14;
+    static constexpr int kClassicMenuItem = 13;
+    static constexpr int kSearchItem = 12;
+    static constexpr int kMusicItem = 11;
+    static constexpr int kPicturesItem = 8;
+    static constexpr int kSidebarStep = 50; // all fourteen entries fit in both 900-unit layouts
     bool sideFocused = false;
     int sideIndex = 0;
     int section = 0;

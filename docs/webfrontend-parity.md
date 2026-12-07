@@ -140,3 +140,7 @@ Die bestehende Public-v1-Detail-/Artwork-Kette wird nicht mehr vollständig seri
 ## Live-TV-Karussell 0.9.22
 
 Geprüfter Web-Owner `web/frontend/home-live-hero.js`: `selectOffset`, `neighborChannel`, `render`, `bindHeroInteractions`; Auswahl startet keine Wiedergabe, Nachbarn zirkulär, Watch separat. Native Umsetzung verwendet die vollständige bestehende VDR-Kanalliste und EPG-Projektion, stabilisiert Auswahl über Snapshot-Refresh per Kanalnummer, nutzt OK für den bestehenden VDR-Senderwechsel und schaltet nie beim Browsen um. Hoch auf Hero erreicht Sidebar; unten unveränderte Rails. Keine zusätzliche API, Rechte oder Player. Unit-Navigation deckt Mehrfachschritte, Wrap, leere/einzelne Liste, Rückkehr und Sidebar ab; echte Video-/Fernbedienungsabnahme und Konkurrenzmessung offen.
+
+## Umfangskorrektur des Maintainers (07.12.2026)
+
+Home-Rail-Parität gilt für Live-TV, EPG und Recording-Discovery/Historie; Musik- und Bilder-Home-Rails sind ausdrücklich nicht Teil der TV-Abnahme. Eigene Sidebar-Einstiege erhalten: Musik über natives `mp3`-MainMenuAction (VDR `cRemote::CallPlugin`), Bilder über die vorhandene native `image_next`-Galerie. Die bisherige Galerie-/Karussellansicht bleibt erhalten. Keine Änderung der Webfrontend-Funktionen. Keine Home-Katalogabfragen dieser Addons. Abnahme: beide Einstiege per D-Pad/OK; bei nicht geladenem optionalem Plugin verständlicher Hinweis, bei vorhandenem Plugin dessen bestehender Menü-/Player-Owner; keine Duplizierung. Reale VDR-/TV-Abnahme offen.
