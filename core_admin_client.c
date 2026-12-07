@@ -229,6 +229,9 @@ std::string searchImage(json_object *entry, const char *key) {
     auto *image = field(entry, key);
     return boolOf(image, "available") ? stringOf(image, "url") : "";
 }
+bool validPublicArtworkId(const std::string &id) {
+    return id.size()==32&&id.find_first_not_of("0123456789abcdef")==std::string::npos;
+}
 CoreSearchRecording readSearchRecording(json_object *entry) {
     CoreSearchRecording row;
     row.id = stringOf(entry, "id");
@@ -243,6 +246,9 @@ CoreSearchRecording readSearchRecording(json_object *entry) {
     row.matchReason = stringOf(entry, "matchReason");
     row.personKey = stringOf(entry, "personKey");
     row.artworkUrl = searchImage(entry, "artwork");
+    row.description=stringOf(entry,"description");
+    const auto id=stringOf(entry,"preferredArtworkId");
+    if(validPublicArtworkId(id))row.preferredArtworkId=id;
     auto *metadata = field(entry, "metadata");
     auto *presentation = field(metadata, "presentation");
     const auto title = stringOf(presentation, "title");
@@ -251,6 +257,12 @@ CoreSearchRecording readSearchRecording(json_object *entry) {
     if (!subtitle.empty()) row.subtitle = subtitle;
     if (row.artworkUrl.empty())
         row.artworkUrl = stringOf(field(metadata, "artwork"), "preferredUrl");
+    // Public-v1 compact card presentation is the Core's canonical title.
+    auto *card=field(entry,"cardMetadata");
+    const auto cardTitle=stringOf(card,"title");
+    const auto episode=stringOf(card,"episodeName");
+    if(!cardTitle.empty())row.title=cardTitle;
+    if(!episode.empty())row.subtitle=episode;
     return row;
 }
 bool parsePersonSearch(const std::string &body, CorePersonSearch &output) {
@@ -1155,6 +1167,30 @@ CoreStatus CoreAdminClient::publicRecordingDetail(const CoreSearchRecording &row
             auto *p=json_object_array_get_idx(people,i);
             AddCredit(d,{stringOf(p,"name"),stringOf(p,"role"),stringOf(p,"characterName"),{}});
         }
+    // The final detail contract carries authenticated opaque image IDs. URLs
+    // are presentation-only: never follow arbitrary URLs or local paths.
+    const auto imageId=[](json_object *image){
+        const auto id=stringOf(image,"artworkId");
+        return boolOf(image,"available")&&validPublicArtworkId(id)?id:std::string{};
+    };
+    if(auto *images=field(meta,"images");json_object_is_type(images,json_type_array))
+        for(size_t i=0;i<json_object_array_length(images);++i){
+            auto *item=json_object_array_get_idx(images,i);
+            const auto orientation=stringOf(item,"orientation");
+            const auto id=imageId(field(item,"image"));
+            if(id.empty())continue;
+            if(orientation=="portrait"&&next.posterArtworkId.empty())next.posterArtworkId=id;
+            if(orientation=="landscape"&&next.fanartArtworkId.empty())next.fanartArtworkId=id;
+        }
+    auto *preferred=field(meta,"preferredArtwork");
+    const auto id=imageId(preferred);
+    if(!id.empty()){
+        const auto w=integerOf(preferred,"width",0),h=integerOf(preferred,"height",0);
+        if(w>h&&h>0)next.fanartArtworkId=id;
+        else if((h>w&&w>0)||stringOf(meta,"source")=="manual"){
+            if(next.posterArtworkId.empty()||stringOf(meta,"source")=="manual")next.posterArtworkId=id;
+        }
+    }
     detail=std::move(next);return last_;
 }
 std::string CoreAdminClient::artworkCredentialScope() const {
@@ -1167,31 +1203,37 @@ std::string CoreAdminClient::artworkCredentialScope() const {
     return std::string(reinterpret_cast<const char*>(digest),length);
 }
 CoreStatus CoreAdminClient::publicRecordingArtwork(const CoreSearchRecording &row,std::string &bytes,
-    std::string *assetId,const std::string &knownAsset,int *privateMaxAge,const std::string &requestedKind,bool homePreview) {
+    std::string *assetId,const std::string &knownAsset,int *privateMaxAge,const std::string &requestedKind,bool homePreview,const std::string &exactArtworkId) {
     bytes.clear();if(assetId)assetId->clear();if(privateMaxAge)*privateMaxAge=0;
     if(!safeId(row.id)||row.id.rfind("rec_",0)!=0||!safeId(row.backendId))
         return (last_={false,0,"Ungültige Aufnahme-ID"});
     const auto base="/api/v1/recordings/"+row.id+"/artwork";
     const auto scope="?backendId="+queryEncode(row.backendId);
-    const auto list=request("GET",base+scope);
-    if(!status(list).ok)return last_;
-    const auto root=parse(list.body);
-    auto *items=field(root.get(),"items");
-    if(stringOf(root.get(),"recordingId")!=row.id||stringOf(root.get(),"backendId")!=row.backendId||
-       !json_object_is_type(items,json_type_array))
-        return (last_={false,list.http,"Ungültige Artwork-Liste"});
-    std::string id;int rank=99;
-    for(size_t i=0;i<json_object_array_length(items);++i){
-        auto *item=json_object_array_get_idx(items,i);
-        const auto kind=stringOf(item,"kind"),candidate=stringOf(item,"artworkId");
-        const int priority=!requestedKind.empty()?(kind==requestedKind?0:99):
-            kind=="poster"?0:kind=="fanart"?1:kind=="still"?2:kind=="banner"?3:99;
-        if(priority<rank&&candidate.size()==32&&candidate.find_first_not_of("0123456789abcdef")==std::string::npos){
-            rank=priority;id=candidate;
+    std::string id=exactArtworkId;
+    if(!id.empty()){
+        if(!validPublicArtworkId(id))return (last_={false,0,"Ungültige Artwork-ID"});
+        if(assetId)*assetId=id;
+    }else{
+        const auto list=request("GET",base+scope);
+        if(!status(list).ok)return last_;
+        const auto root=parse(list.body);
+        auto *items=field(root.get(),"items");
+        if(stringOf(root.get(),"recordingId")!=row.id||stringOf(root.get(),"backendId")!=row.backendId||
+           !json_object_is_type(items,json_type_array))
+            return (last_={false,list.http,"Ungültige Artwork-Liste"});
+        int rank=99;
+        for(size_t i=0;i<json_object_array_length(items);++i){
+            auto *item=json_object_array_get_idx(items,i);
+            const auto kind=stringOf(item,"kind"),candidate=stringOf(item,"artworkId");
+            const int priority=!requestedKind.empty()?(kind==requestedKind?0:99):
+                kind=="poster"?0:kind=="fanart"?1:kind=="still"?2:kind=="banner"?3:99;
+            if(priority<rank&&validPublicArtworkId(candidate)){
+                rank=priority;id=candidate;
+            }
         }
+        if(assetId)*assetId=id;
+        if(id.empty()||id==knownAsset)return (last_={true,list.http,""});
     }
-    if(assetId)*assetId=id;
-    if(id.empty()||id==knownAsset)return (last_={true,list.http,""});
     // Construct only the documented same-origin opaque-ID route. Never
     // follow a server-provided arbitrary URL or attach credentials to it.
     const auto imagePath=base+"/"+id+scope;
@@ -1294,6 +1336,12 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
             card.title=stringOf(item,"name");card.count=integerOf(item,"recordingCount");
             card.subtitle=std::to_string(card.count)+" Aufnahmen";
             if(card.count<0)return invalid();
+            // Folder artwork is a representative recording selected by Core,
+            // not a locally guessed child or a new metadata lookup.
+            auto representative=readSearchRecording(field(item,"representativeRecording"));
+            if(representative.backendId==backend&&safeId(representative.id)&&
+                representative.id.rfind("rec_",0)==0&&!representative.preferredArtworkId.empty())
+                card.recording=std::move(representative);
         }else{
             if(!history&&stringOf(item,"backendId")!=backend)return invalid();
             card.recording=readSearchRecording(item);

@@ -199,12 +199,12 @@ RecordingDetailReadback readCanonicalRecording(const Recording &rec,
     result.row=matched;
     std::string bytes;
     if(pw>0&&ph>0&&!cancel->load()){
-        const auto status=client.publicRecordingArtwork(matched,bytes,nullptr,{},nullptr,"poster",preview);
+        const auto status=client.publicRecordingArtwork(matched,bytes,nullptr,{},nullptr,"poster",preview,detail.posterArtworkId);
         if(status.ok)image.poster=suiteosd::LoadArtworkBytes(bytes,pw,ph);
         if(status.http==401||status.http==403)denied=true;
     }
     if(fw>0&&fh>0&&!denied&&!cancel->load()){
-        const auto status=client.publicRecordingArtwork(matched,bytes,nullptr,{},nullptr,"fanart",preview);
+        const auto status=client.publicRecordingArtwork(matched,bytes,nullptr,{},nullptr,"fanart",preview,detail.fanartArtworkId);
         if(status.ok){
             image.fanart=suiteosd::LoadArtworkBytes(bytes,fw,fh);
             if(preview)image.fanart=suiteosd::CoverHomePoster(std::move(image.fanart),fw,fh,0,0xFF061626u);
@@ -1008,7 +1008,9 @@ public:
                     const auto cached=privateArtwork.get(key);
                     std::string bytes,asset;int maxAge=0;
                     const auto began=Clock::now();
-                    auto status=client.publicRecordingArtwork(row,bytes,&asset,cached.asset,&maxAge,{},true);
+                    if(!row.preferredArtworkId.empty()&&cached.asset==row.preferredArtworkId&&
+                        cached.pixels.valid()&&began<cached.expires)continue;
+                    auto status=client.publicRecordingArtwork(row,bytes,&asset,cached.asset,&maxAge,{},true,row.preferredArtworkId);
                     if(publicPrimeCancel.load())return;
                     if(!status.ok||maxAge<=0||bytes.empty()||asset.empty())continue;
                     auto pixels=suiteosd::CoverHomePoster(suiteosd::LoadArtworkBytes(bytes,std::min(1024,w*2),std::min(1024,h*2)),w,h,0);
@@ -3073,14 +3075,16 @@ private:
             title=p->title;description=p->description;facts=p->channel;
         }else if(publicCard){
             key="public-focus:"+homePosterKey(card->recording);
-            title=loaded&&!loaded->detail.title.empty()?loaded->detail.title:card->title;
-            if(loaded&&loaded->detailStatus.ok)description=loaded->detail.description;
+            title=card->title;description=card->recording.description;
+            if(card->recording.preferredArtworkId.empty()&&loaded&&loaded->detailStatus.ok){
+                if(!loaded->detail.title.empty())title=loaded->detail.title;
+                if(!loaded->detail.description.empty())description=loaded->detail.description;
+            }
             facts=card->subtitle;
         }else if(rec){
             key="native-focus:"+rec->fileName;title=rec->baseName;description=rec->description;
         }else if(card){
-            key="card:"+card->key;title=loaded&&!loaded->detail.title.empty()?loaded->detail.title:card->title;facts=card->subtitle;
-            if(loaded)description=loaded->detail.description;
+            key="card:"+card->key;title=card->title;facts=card->subtitle;
         }
         auto &cache=p?focusPreviews:publicFocusPreviews;
         if(key!=focusKey){focusKey=key;focusSince=std::chrono::steady_clock::now();focusPending=!key.empty()&&(p||rec||publicCard);}
@@ -5040,7 +5044,8 @@ private:
             if(!rail.status.ok||candidate)return;
             for(int i=first;i<first+HL::visibleColumns(nav.sideFocused)&&i<int(rail.page.cards.size());++i){
                 const auto &card=rail.page.cards[i];
-                if(card.kind!=suiteosd::CoreHomeCard::Kind::Recording||
+                if((card.kind!=suiteosd::CoreHomeCard::Kind::Recording&&
+                    (card.kind!=suiteosd::CoreHomeCard::Kind::Folder||card.recording.preferredArtworkId.empty()))||
                    card.recording.id.rfind("rec_",0)!=0||
                    homePosterJobs.count(homePosterKey(card.recording)))continue;
                 const auto *cached=publicHomePoster(card.recording);
@@ -5072,15 +5077,20 @@ private:
         const int w=X(HL::posterW),h=Y(HL::posterH);
         auto *privateArtwork=&nativeHome.privateArtwork;
         std::vector<std::string> names;
-        if(row.backendId=="default")for(const auto &rec:data.recordings)names.push_back(rec.fileName);
+        if(row.backendId=="default"&&row.preferredArtworkId.empty())for(const auto &rec:data.recordings)names.push_back(rec.fileName);
         homePosterJobs.emplace(homePosterKey(row),suiteosd::dispatchAsync("poster_submit",[row,origin,profile,generation,revision,w,h,privateArtwork,names=std::move(names)]{
             HomePosterRead result;result.key=homePosterKey(row);result.generation=generation;result.revision=revision;
             try {
             suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
             if(!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved))return result;
-            result.detailStatus=client.publicRecordingDetail(row,result.detail,!names.empty());
-            if(result.detailStatus.ok)
-                result.nativeId=suiteosd::matchNativeRecording(row,result.detail.nativeMatchProof,names);
+            // Compact rail cards already contain the canonical artwork and
+            // title. Resolve rich detail/native identity only when needed;
+            // focus and selection have their own existing exact readers.
+            if(row.preferredArtworkId.empty()){
+                result.detailStatus=client.publicRecordingDetail(row,result.detail,!names.empty());
+                if(result.detailStatus.ok)
+                    result.nativeId=suiteosd::matchNativeRecording(row,result.detail.nativeMatchProof,names);
+            }
             const auto scope=client.artworkCredentialScope();
             const NativeHomeCache::PrivateKey key{scope,row.backendId,row.id,w,h};
             if(result.detailStatus.http==401||result.detailStatus.http==403){
@@ -5089,14 +5099,20 @@ private:
             const auto cached=scope.empty()?decltype(privateArtwork->get(key)){}:privateArtwork->get(key);
             std::string bytes;int maxAge=0;
             auto began=std::chrono::steady_clock::now();
-            result.artStatus=client.publicRecordingArtwork(row,bytes,&result.assetId,cached.asset,&maxAge,{},true);
+            const auto exact=row.preferredArtworkId.empty()?result.detail.posterArtworkId:row.preferredArtworkId;
+            if(!exact.empty()&&cached.asset==exact&&cached.pixels.valid()&&began<cached.expires){
+                result.assetId=exact;result.poster=cached.pixels;result.fetched=began;
+                result.artStatus={true,0,"Privater Artwork-Cache"};
+                return result;
+            }
+            result.artStatus=client.publicRecordingArtwork(row,bytes,&result.assetId,cached.asset,&maxAge,{},true,exact);
             if(result.artStatus.ok&&!cached.asset.empty()&&result.assetId==cached.asset&&bytes.empty()){
                 if(std::chrono::steady_clock::now()<cached.expires){
                     result.poster=cached.pixels;result.fetched=began;
                     return result;
                 }
                 began=std::chrono::steady_clock::now();
-                result.artStatus=client.publicRecordingArtwork(row,bytes,&result.assetId,{},&maxAge,{},true);
+                result.artStatus=client.publicRecordingArtwork(row,bytes,&result.assetId,{},&maxAge,{},true,exact);
             }
             if(result.artStatus.ok&&!bytes.empty()){
                 result.poster=suiteosd::CoverHomePoster(suiteosd::LoadArtworkBytes(bytes,std::min(1024,w*2),std::min(1024,h*2)),w,h,0);
@@ -5200,17 +5216,24 @@ private:
                     native&&card.recording.id.empty()?&recordingPoster(*local,HL::posterW,HL::posterH):nullptr;
                 portraitCard(x,top,focus&&index==selected,poster);
                 const std::string subtitle=card.completed?"Angesehen":card.position>=0?playbackClock(card.position):std::string{};
-                const std::string title=loaded&&!loaded->detail.title.empty()?loaded->detail.title:
+                const bool compact=!card.recording.preferredArtworkId.empty();
+                const std::string title=!compact&&loaded&&!loaded->detail.title.empty()?loaded->detail.title:
                     native&&card.recording.id.empty()?homeRecordingTitle(*local,card.title):card.title;
-                portraitTitle(x,top,title,subtitle,loaded&&!loaded->detail.subtitle.empty()?loaded->detail.subtitle:
-                              native&&card.recording.id.empty()?homeRecordingEpisode(*local):std::string{});
+                portraitTitle(x,top,title,subtitle,!compact&&loaded&&!loaded->detail.subtitle.empty()?loaded->detail.subtitle:
+                              native&&card.recording.id.empty()?homeRecordingEpisode(*local):card.subtitle);
                 if(card.duration>0&&card.position>=0){
                     cinemaProgress(x+9,top+HL::cardHeight-9,HL::cardWidth-18,int(100*std::clamp(double(card.position)/card.duration,0.0,1.0)));
                 }
             }else{
-                portraitCard(x,top,focus&&index==selected);
-                printFit(x+12,top+60,card.title,fontBody,kText,HL::cardWidth-24);
-                printFit(x+12,top+98,card.subtitle,fontSmall,kMuted,HL::cardWidth-24);
+                const auto *loaded=card.kind==suiteosd::CoreHomeCard::Kind::Folder?publicHomePoster(card.recording):nullptr;
+                if(loaded&&loaded->poster.valid()){
+                    portraitCard(x,top,focus&&index==selected,&loaded->poster);
+                    portraitTitle(x,top,card.title,card.subtitle);
+                }else{
+                    portraitCard(x,top,focus&&index==selected);
+                    printFit(x+12,top+60,card.title,fontBody,kText,HL::cardWidth-24);
+                    printFit(x+12,top+98,card.subtitle,fontSmall,kMuted,HL::cardWidth-24);
+                }
             }
         }
     }

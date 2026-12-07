@@ -158,7 +158,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         self.server.corrected_details+=1
                 return reply({"recordingId":rid,"backendId":"default","title":"Fixture",
                               "nativeMatchProof":proof,
-                              "metadata":{"providerTitle":title,"releaseDate":"1973-12-16","overview":"Native OSD test"}})
+                              "metadata":{"providerTitle":title,"releaseDate":"1973-12-16","overview":"Native OSD test",
+                                  "preferredArtwork":{"available":True,"artworkId":"b"*32,"width":1920,"height":1080},
+                                  "images":[{"orientation":"portrait","image":{"available":True,"artworkId":"a"*32,"width":400,"height":600}}]}})
             if len(fields)==6 and fields[5]=="artwork":
                 return reply({"recordingId":rid,"backendId":"default","items":[
                     {"artworkId":"a"*32,"kind":"poster"},{"artworkId":"b"*32,"kind":"fanart"}]})
@@ -183,7 +185,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # every offset: the client must detect the lack of new identities.
             ids=range(101,113) if q.get("view")==["movies"] else range(1,13)
             items=[{"kind":"recording","recordingId":f"rec_{i:032x}","backendId":"default",
-                    "title":f"Fixture {i}","durationSeconds":600} for i in ids]
+                    "title":f"Fixture {i}","durationSeconds":600,"preferredArtworkId":"a"*32} for i in ids]
         if "recording-playback-sessions" in path:
             return reply({"backendId":"default","items":items})
         return reply({"items":items,"page":{"totalCount":100002,"offset":int(q.get("offset",["0"])[0]),
@@ -299,6 +301,7 @@ def measure(mode):
                   lambda t:any(s=="fixture_movie_posters_flushed" for _,s,_ in t[start:]),60)
             with core.lock:
                 assert any(f"rec_{103:032x}/artwork/" in path for path in core.requests),"failed artwork was not requested"
+                assert not any(path==f"/api/v1/recordings/rec_{i:032x}/artwork" for i in range(101,107) for path in core.requests),"compact artwork unexpectedly needed a manifest"
             print("NATIVE_MOVIE_POSTERS PASS five different visible pixels with one failed artwork",flush=True)
         start=cursor()
         key("Back")

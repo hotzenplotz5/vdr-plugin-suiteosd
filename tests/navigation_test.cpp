@@ -57,10 +57,11 @@ int main()
     assert(n.section == 2);
     assert(n.firstCard[1] == 4);
     n.Move(Direction::Down, 6, 4);
-    assert(n.section == Navigation::kNew && n.firstVisibleSection == 1);
-    assert(n.Move(Direction::Select, 6, 4) == Activation::Recording);
+    assert(n.section == Navigation::kContinue && n.firstVisibleSection == 1);
+    assert(n.Move(Direction::Select, 6, 4) == Activation::HomeCard);
     n.Move(Direction::Down,6,4);
-    assert(n.section==Navigation::kContinue && n.firstVisibleSection==2 && n.Move(Direction::Select,6,4)==Activation::HomeCard);
+    assert(n.section==Navigation::kNew && n.firstVisibleSection==2 && n.Move(Direction::Select,6,4)==Activation::Recording);
+    static_assert(Navigation::kRecommendation==Navigation::kNew+1);
     n.Move(Direction::Left, 6, 4);
     assert(n.sideFocused);
     n.Move(Direction::Up, 6, 4);
@@ -92,9 +93,9 @@ int main()
     }
     posterRails.Move(Direction::Down,12,Navigation::kHomeVisibleCards);
     posterRails.Move(Direction::Down,12,Navigation::kHomeVisibleCards);
-    assert(posterRails.section==Navigation::kNew && posterRails.firstVisibleSection==1);
+    assert(posterRails.section==Navigation::kContinue && posterRails.firstVisibleSection==1);
     posterRails.Move(Direction::Down,12,Navigation::kHomeVisibleCards);
-    assert(posterRails.section==Navigation::kContinue && posterRails.firstVisibleSection==2);
+    assert(posterRails.section==Navigation::kNew && posterRails.firstVisibleSection==2);
     posterRails.Move(Direction::Up,12,Navigation::kHomeVisibleCards);
     assert(posterRails.firstVisibleSection==2); // focus stays inside the viewport
     posterRails.Move(Direction::Up,12,Navigation::kHomeVisibleCards);

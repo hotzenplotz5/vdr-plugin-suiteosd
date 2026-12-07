@@ -42,12 +42,14 @@ struct CoreEncoding {
 struct CoreSearchRecording {
     std::string id, backendId, nativeId, title, subtitle, startTime;
     std::string person, role, character, matchReason, artworkUrl, personKey;
+    std::string preferredArtworkId, description;
 };
 struct CoreSearchEvent {
     std::string eventId, backendId, channelId, channelName, title, subtitle;
     std::string description, startTime, endTime, person, role, matchReason, artworkUrl, personKey;
     std::string nativeMatchProof;
     DetailMetadata recordingMetadata;
+    std::string posterArtworkId, fanartArtworkId;
 };
 struct CoreSearchPerson {
     std::string name, role, imageUrl;
@@ -97,7 +99,7 @@ inline bool SameHomePage(const CoreHomePage &a,const CoreHomePage &b){
         auto projection=[](const CoreHomeCard &c){
             return std::tie(c.kind,c.key,c.title,c.subtitle,c.posterUrl,c.count,c.position,c.duration,c.completed,
                 c.recording.id,c.recording.backendId,c.recording.nativeId,c.recording.title,c.recording.subtitle,
-                c.recording.startTime,c.recording.artworkUrl);
+                c.recording.startTime,c.recording.artworkUrl,c.recording.preferredArtworkId,c.recording.description);
         };
         if(projection(x)!=projection(y))return false;
     }
@@ -186,7 +188,7 @@ public:
                                      bool nativeMatch = false);
     CoreStatus publicRecordingArtwork(const CoreSearchRecording &row, std::string &bytes,
         std::string *assetId=nullptr,const std::string &knownAsset={},int *privateMaxAge=nullptr,
-        const std::string &kind={},bool homePreview=false);
+        const std::string &kind={},bool homePreview=false,const std::string &exactArtworkId={});
     CoreStatus publicHomePage(const std::string &backend, HomeKind kind, const std::string &key,
                         int limit, int offset, int year, CoreHomePage &page);
     CoreStatus homePage(const std::string &backend, HomeKind kind, const std::string &key,

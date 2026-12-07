@@ -321,7 +321,7 @@ int main() {
     len=sizeof(bindTo);
     assert(getsockname(pairFd,reinterpret_cast<sockaddr*>(&bindTo),&len)==0);
     std::thread pairMock([&]{
-        for(int i=0;i<32;++i){
+        for(int i=0;i<35;++i){
             const int fd=accept(pairFd,nullptr,nullptr);assert(fd>=0);
             const auto req=readRequest(fd);
             assert(!req.headers.count("cookie")&&!req.headers.count("x-csrf-token"));
@@ -352,7 +352,7 @@ int main() {
                     answer(fd,R"({"items":[{"kind":"recording","backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","title":"I, Robot"}],"page":{"offset":0,"limit":20,"totalCount":11,"hasMore":false}})");
                 }else if(i==8){
                     assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef?backendId=default");
-                    answer(fd,R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","description":"Film","metadata":{"source":"manual","providerTitle":"Papillon","releaseDate":"1973-12-16","providerRuntimeMinutes":151,"genres":["Drama"],"people":[{"name":"Steve McQueen","role":"Schauspiel","characterName":"Henri Charrière"}]}})");
+                    answer(fd,R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","description":"Film","metadata":{"source":"manual","providerTitle":"Papillon","releaseDate":"1973-12-16","providerRuntimeMinutes":151,"genres":["Drama"],"people":[{"name":"Steve McQueen","role":"actor","characterName":"Henri Charrière"}],"preferredArtwork":{"available":true,"artworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","width":720,"height":1080,"url":"https://ignored.invalid/poster"},"images":[{"orientation":"landscape","image":{"available":true,"artworkId":"cccccccccccccccccccccccccccccccc","width":1920,"height":1080}},{"orientation":"portrait","image":{"available":true,"artworkId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]}})");
                 }else if(i==9){
                     assert(req.path=="/api/v1/search/epg?backendId=default&query=Hobbit&limit=20&offset=20");
                     answer(fd,R"({"items":[{"kind":"epg","backendId":"default","eventId":"evt-a","channelId":"channel-a","title":"Young Sheldon","subtitle":"Hobbit","startTime":"2026-11-26T20:00:00Z","endTime":"2026-11-26T20:30:00Z"}],"page":{"offset":20,"limit":20,"totalCount":21,"hasMore":false}})");
@@ -393,6 +393,13 @@ int main() {
                     }
                     const std::string response="HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"+updated;
                     assert(send(fd,response.data(),response.size(),MSG_NOSIGNAL)==ssize_t(response.size()));
+                }else if(i==32||i==33){
+                    const std::string asset(32,i==32?'b':'c');
+                    assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef/artwork/"+asset+"?backendId=default");
+                    answer(fd,i==32?"direct poster":"direct fanart","",200,"private, max-age=300");
+                }else if(i==34){
+                    assert(req.path=="/api/v1/recordings?backendId=default&view=folders&limit=6&offset=0");
+                    answer(fd,R"({"items":[{"kind":"folder","folderId":"folder-a","name":"Action","recordingCount":5,"representativeRecording":{"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},{"kind":"folder","folderId":"folder-b","name":"Other","recordingCount":2,"representativeRecording":{"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"other","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}],"page":{"offset":0,"limit":6,"totalCount":2,"hasMore":false}})");
                 }else{
                     const std::string base="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef/artwork";
                     const std::string backend=i>=25&&i<=28?"backend-b":"default";
@@ -447,6 +454,7 @@ int main() {
     assert(detail.recordingMetadata.title=="Papillon"&&detail.recordingMetadata.release=="1973-12-16");
     assert(detail.recordingMetadata.runtime==151&&detail.recordingMetadata.genres.size()==1);
     assert(detail.recordingMetadata.people.size()==1&&detail.recordingMetadata.people.front().name=="Steve McQueen");
+    assert(detail.posterArtworkId==std::string(32,'b')&&detail.fanartArtworkId==std::string(32,'c'));
     assert(reopened.publicSearch("default","Hobbit",true,20,20,publicResults).ok);
     assert(publicResults.epgTotal==21&&publicResults.epg[0].subtitle=="Hobbit");
     const auto denied=reopened.publicSearch("default","Ewan McGregor",false,20,0,publicResults);
@@ -482,6 +490,16 @@ int main() {
     reopened.recordingEvents("default",stop,changed);
     assert(changed.load());
     assert(reopened.publicRecordingArtwork(imageRow,imageBytes,nullptr,{},&maxAge,{},true).ok&&imageBytes=="preview"&&maxAge==0);
+    assert(!reopened.publicRecordingArtwork(imageRow,imageBytes,nullptr,{},nullptr,{},false,"https://ignored.invalid").ok);
+    assert(reopened.publicRecordingArtwork(imageRow,imageBytes,nullptr,{},nullptr,"poster",false,detail.posterArtworkId).ok&&imageBytes=="direct poster");
+    assert(reopened.publicRecordingArtwork(imageRow,imageBytes,nullptr,{},nullptr,"fanart",false,detail.fanartArtworkId).ok&&imageBytes=="direct fanart");
+    suiteosd::CoreHomePage folders;
+    assert(reopened.publicHomePage("default",suiteosd::HomeKind::Folders,"",6,0,2026,folders).ok);
+    assert(folders.cards.size()==2&&folders.cards[0].recording.preferredArtworkId==std::string(32,'b'));
+    assert(folders.cards[1].recording.preferredArtworkId.empty());
+    auto updatedFolders=folders;
+    updatedFolders.cards[0].recording.preferredArtworkId=std::string(32,'c');
+    assert(!suiteosd::SameHomePage(folders,updatedFolders));
     pairMock.join();
     assert(suiteosd::loadDeviceProfile(vault,issuedCopy.origin,credential)&&credential.secret==issuedCopy.secret);
     pairingClient.setOrigin("https://other.invalid");
