@@ -241,7 +241,7 @@ class SuiteMenu final : public cSkinDisplayMenu {
     std::vector<std::string> contentLines() const
     {
         if (mode == Body::Recording)
-            return HeroLines(rawText,bodyFont,X(kHeroTextWidth));
+            return HeroLines(RecordingDetailText(preview.detail,rawText),bodyFont,X(kHeroTextWidth));
         if (!fixedText) {
             return wrap(rawText, X(preview.picture.empty() ? 1406 : 921), bodyFont);
         }

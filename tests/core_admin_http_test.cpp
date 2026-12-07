@@ -352,7 +352,7 @@ int main() {
                     answer(fd,R"({"items":[{"kind":"recording","backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","title":"I, Robot"}],"page":{"offset":0,"limit":20,"totalCount":11,"hasMore":false}})");
                 }else if(i==8){
                     assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef?backendId=default");
-                    answer(fd,R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","description":"Film","metadata":{"state":"available","settled":true,"source":"manual","providerTitle":"Papillon","releaseDate":"1973-12-16","originalTitle":"Papillon original","tagline":"Fixture tagline","providerRuntimeMinutes":151,"genres":["Drama"],"people":[{"name":"Steve McQueen","role":"actor","characterName":"Henri Charrière","image":{"available":true,"artworkId":"dddddddddddddddddddddddddddddddd","url":"https://ignored.invalid/person"}}],"preferredArtwork":{"available":true,"artworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","width":720,"height":1080,"url":"https://ignored.invalid/poster"},"images":[{"orientation":"landscape","image":{"available":true,"artworkId":"cccccccccccccccccccccccccccccccc","width":1920,"height":1080}},{"orientation":"portrait","image":{"available":true,"artworkId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]}})");
+                    answer(fd,R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","description":"Film","durationKnown":true,"durationSeconds":9120,"sizeMb":4096,"metadata":{"state":"available","settled":true,"source":"manual","providerTitle":"Papillon","collectionName":"Papillon-Reihe","statusText":"Released","absoluteEpisodeNumber":7,"voteCount":123,"productionCountries":["Frankreich"],"networks":["Arte"],"releaseDate":"1973-12-16","originalTitle":"Papillon original","tagline":"Fixture tagline","providerRuntimeMinutes":151,"genres":["Drama"],"people":[{"name":"Steve McQueen","role":"actor","characterName":"Henri Charrière","image":{"available":true,"artworkId":"dddddddddddddddddddddddddddddddd","url":"https://ignored.invalid/person"}}],"preferredArtwork":{"available":true,"artworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","width":720,"height":1080,"url":"https://ignored.invalid/poster"},"images":[{"orientation":"landscape","image":{"available":true,"artworkId":"cccccccccccccccccccccccccccccccc","width":1920,"height":1080}},{"orientation":"portrait","image":{"available":true,"artworkId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]}})");
                 }else if(i==9){
                     assert(req.path=="/api/v1/search/epg?backendId=default&query=Hobbit&limit=20&offset=20");
                     answer(fd,R"({"items":[{"kind":"epg","backendId":"default","eventId":"evt-a","channelId":"channel-a","title":"Young Sheldon","subtitle":"Hobbit","startTime":"2026-11-26T20:00:00Z","endTime":"2026-11-26T20:30:00Z"}],"page":{"offset":20,"limit":20,"totalCount":21,"hasMore":false}})");
@@ -477,6 +477,11 @@ int main() {
     assert(reopened.publicRecordingDetail(publicResults.recordings[0],detail).ok&&detail.description=="Film");
     assert(detail.recordingMetadata.title=="Papillon"&&detail.recordingMetadata.release=="1973-12-16");
     assert(detail.recordingMetadata.runtime==151&&detail.recordingMetadata.genres.size()==1);
+    assert(detail.recordingMetadata.recordingDurationSeconds==9120&&detail.recordingMetadata.sizeMb==4096);
+    assert(detail.recordingMetadata.collectionName=="Papillon-Reihe"&&detail.recordingMetadata.statusText=="Released");
+    assert(detail.recordingMetadata.voteCount==123&&detail.recordingMetadata.absoluteEpisodeNumber==7);
+    assert(detail.recordingMetadata.productionCountries==std::vector<std::string>{"Frankreich"});
+    assert(detail.recordingMetadata.networks==std::vector<std::string>{"Arte"});
     assert(detail.recordingMetadata.settlementKnown&&detail.recordingMetadata.settled&&detail.recordingMetadata.state=="available");
     assert(detail.recordingMetadata.originalTitle=="Papillon original"&&detail.recordingMetadata.tagline=="Fixture tagline");
     assert(detail.recordingMetadata.people.size()==1&&detail.recordingMetadata.people.front().name=="Steve McQueen");
@@ -560,6 +565,8 @@ int main() {
     suiteosd::CoreSearchEvent pendingDetail;
     assert(reopened.publicRecordingDetail(imageRow,pendingDetail).ok);
     assert(pendingDetail.title=="Aktueller Titel"&&pendingDetail.recordingMetadata.runtime==0);
+    assert(pendingDetail.recordingMetadata.recordingDurationSeconds==0&&pendingDetail.recordingMetadata.voteCount==0);
+    assert(pendingDetail.recordingMetadata.collectionName.empty());
     assert(pendingDetail.recordingMetadata.settlementKnown&&!pendingDetail.recordingMetadata.settled);
     assert(reopened.publicRecordingDetail(imageRow,pendingDetail).ok);
     assert(pendingDetail.recordingMetadata.runtime==61&&pendingDetail.recordingMetadata.settled);

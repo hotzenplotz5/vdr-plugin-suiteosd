@@ -2,6 +2,7 @@
 #define SUITEOSD_DETAIL_MODEL_H
 
 #include <algorithm>
+#include <cstdint>
 #include <set>
 #include <string>
 #include <tuple>
@@ -24,6 +25,9 @@ struct DetailMetadata {
     float rating = 0;
     std::string state, source, firstAired, originalTitle, tagline;
     bool settlementKnown=false, settled=false, loading=false;
+    std::string collectionName, statusText;
+    std::vector<std::string> productionCountries, networks;
+    std::int64_t voteCount=0, recordingDurationSeconds=0, sizeMb=0, absoluteEpisodeNumber=0;
 };
 
 // Source evidence, not a local enrichment job or an invented provider state.
@@ -97,6 +101,43 @@ inline std::string HeroFacts(const DetailMetadata &data)
         if (data.episodeNumber>0) episode+=", Folge "+std::to_string(data.episodeNumber);
         add(episode);
     }
+    return result;
+}
+
+// Additional canonical facts share the existing scrollable text area. Keep
+// provider runtime and measured recording duration distinct, and omit unknowns.
+inline std::string RecordingDetailText(const DetailMetadata &data,const std::string &description)
+{
+    std::string result=description.empty()?"Keine Beschreibung vorhanden.":description;
+    std::string facts;
+    auto add=[&](const std::string &label,const std::string &value){
+        if(!value.empty())facts+="\n"+label+": "+value;
+    };
+    auto join=[](const std::vector<std::string> &values){
+        std::string out;
+        for(const auto &value:values)if(!value.empty())out+=(out.empty()?"":", ")+value;
+        return out;
+    };
+    add("Filmreihe",data.collectionName);
+    add("Originaltitel",data.originalTitle!=data.title?data.originalTitle:std::string{});
+    add("Tagline",data.tagline);
+    add("Veröffentlichung",data.release);
+    add("Erstausstrahlung",data.firstAired!=data.release?data.firstAired:std::string{});
+    add("Produktionsländer",join(data.productionCountries));
+    add("Sendernetzwerke",join(data.networks));
+    add("Status",data.statusText);
+    if(data.absoluteEpisodeNumber>0)add("Absolute Episodennummer",std::to_string(data.absoluteEpisodeNumber));
+    if(data.voteCount>0)add("Anzahl Bewertungen",std::to_string(data.voteCount));
+    if(data.recordingDurationSeconds>0){
+        const auto seconds=data.recordingDurationSeconds;
+        std::string duration;
+        if(seconds>=3600)duration=std::to_string(seconds/3600)+" Std. ";
+        duration+=std::to_string(seconds/60%60)+" Min.";
+        if(seconds%60)duration+=" "+std::to_string(seconds%60)+" Sek.";
+        add("Aufnahmedauer",duration);
+    }
+    if(data.sizeMb>0)add("Aufnahmegröße",std::to_string(data.sizeMb)+" MB");
+    if(!facts.empty())result+="\n\nWEITERE INFORMATIONEN"+facts;
     return result;
 }
 

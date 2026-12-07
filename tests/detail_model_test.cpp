@@ -57,6 +57,18 @@ int main()
     assert(nav.selected == 0 && nav.first == 0);
     data.release="2004-07-15"; data.runtime=115; data.genres={"Action","Science-Fiction"};
     assert(HeroFacts(data)=="2004  ·  115 Min.  ·  Action  ·  Science-Fiction");
+    assert(RecordingDetailText({}, "Beschreibung")=="Beschreibung");
+    assert(RecordingDetailText({}, "")=="Keine Beschreibung vorhanden.");
+    data.collectionName="Filmreihe";data.productionCountries={"Deutschland","Frankreich"};
+    data.networks={"Arte"};data.voteCount=42;data.recordingDurationSeconds=3661;data.sizeMb=2048;
+    const auto rich=RecordingDetailText(data,"Inhalt");
+    assert(rich.find("Inhalt\n\nWEITERE INFORMATIONEN")==0);
+    assert(rich.find("Filmreihe: Filmreihe")!=std::string::npos);
+    assert(rich.find("Produktionsländer: Deutschland, Frankreich")!=std::string::npos);
+    assert(rich.find("Sendernetzwerke: Arte")!=std::string::npos);
+    assert(rich.find("Anzahl Bewertungen: 42")!=std::string::npos);
+    assert(rich.find("Aufnahmedauer: 1 Std. 1 Min. 1 Sek.")!=std::string::npos);
+    assert(rich.find("Aufnahmegröße: 2048 MB")!=std::string::npos);
     SearchNavigation search;
     search.Open("Will Smith");
     assert(search.person && search.page == SearchPage::Results);

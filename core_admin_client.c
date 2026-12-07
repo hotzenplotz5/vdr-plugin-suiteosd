@@ -1143,6 +1143,25 @@ CoreStatus CoreAdminClient::publicRecordingDetail(const CoreSearchRecording &row
     d.firstAired=stringOf(meta,"firstAired");
     d.originalTitle=stringOf(meta,"originalTitle");
     d.tagline=stringOf(meta,"tagline");
+    d.collectionName=stringOf(meta,"collectionName");
+    d.statusText=stringOf(meta,"statusText");
+    d.absoluteEpisodeNumber=std::max<std::int64_t>(0,integerOf(meta,"absoluteEpisodeNumber"));
+    d.voteCount=std::max<std::int64_t>(0,integerOf(meta,"voteCount"));
+    d.sizeMb=std::max<std::int64_t>(0,integerOf(root.get(),"sizeMb"));
+    if(boolOf(root.get(),"durationKnown"))
+        d.recordingDurationSeconds=std::max<std::int64_t>(0,integerOf(root.get(),"durationSeconds"));
+    const auto readStrings=[&](const char *name,std::vector<std::string> &out){
+        if(auto *items=field(meta,name);json_object_is_type(items,json_type_array))
+            for(size_t i=0;i<json_object_array_length(items);++i){
+                auto *item=json_object_array_get_idx(items,i);
+                if(json_object_is_type(item,json_type_string)){
+                    std::string value=json_object_get_string(item);
+                    if(!value.empty())out.push_back(std::move(value));
+                }
+            }
+    };
+    readStrings("productionCountries",d.productionCountries);
+    readStrings("networks",d.networks);
     d.state=stringOf(meta,"state");d.source=stringOf(meta,"source");
     d.settlementKnown=json_object_is_type(field(meta,"settled"),json_type_boolean);
     d.settled=d.settlementKnown&&boolOf(meta,"settled");

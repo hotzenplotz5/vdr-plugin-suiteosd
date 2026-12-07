@@ -674,7 +674,7 @@ public:
             castNav.Open(); Render(); return osContinue;
         }
         if (base == kLeft || base == kRight) {
-            const auto lines = suiteosd::HeroLines(overview,bodyFont,X(suiteosd::kHeroTextWidth));
+            const auto lines = suiteosd::HeroLines(suiteosd::RecordingDetailText(detail,overview),bodyFont,X(suiteosd::kHeroTextWidth));
             descriptionScroll=std::clamp(descriptionScroll+(base==kLeft?-1:1),0,
                 std::max(0,int(lines.size())-suiteosd::kHeroTextRows));
             Render();
@@ -3009,7 +3009,7 @@ private:
         }
         if (base == kLeft || base == kRight) {
             const auto &meta=detailImageFor(*rec).metadata;
-            const auto lines=suiteosd::HeroLines(meta.overview.empty()?rec->description:meta.overview,
+            const auto lines=suiteosd::HeroLines(suiteosd::RecordingDetailText(meta,meta.overview.empty()?rec->description:meta.overview),
                           fontBody,X(suiteosd::kHeroTextWidth));
             detailScroll=std::clamp(detailScroll+(base==kLeft?-1:1),0,
                           std::max(0,int(lines.size())-suiteosd::kHeroTextRows));

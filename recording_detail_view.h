@@ -102,7 +102,7 @@ inline void DrawRecordingHero(cOsd *osd, int width, int height,
         text(tx,290,rating,bodyFont,gold,220);
     }
     text(tx+(detail.rating>0?228:0),296,recorded,smallFont,muted,850);
-    const auto lines = HeroLines(description,bodyFont,X(kHeroTextWidth));
+    const auto lines = HeroLines(RecordingDetailText(detail,description),bodyFont,X(kHeroTextWidth));
     const int first = std::clamp(scroll,0,std::max(0,int(lines.size())-kHeroTextRows));
     for (int i=0;i<kHeroTextRows && first+i<int(lines.size());++i)
         text(tx,338+i*34,lines[first+i],bodyFont,white,kHeroTextWidth+8);

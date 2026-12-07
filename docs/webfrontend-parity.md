@@ -81,6 +81,10 @@ Quellenbasis: [VDR-Suite main 52c67da](https://github.com/hotzenplotz5/vdr-suite
 
 Die interaktive native Replay-Info lädt die sichtbaren kanonischen Porträts asynchron über denselben vorhandenen Artwork-Owner wie die Aufnahmeinfo (Web-Vorlage: `recordings2-hero-detail.js`, Cast-Leiste). Namen, Rollen, Auswahl und Personensuche bleiben unverändert. Erwartete Abnahme: erste sechs und nach Scrollen weitere Porträts, fehlende Bilder, 401/403, Schließen während Abruf und native Replay-Rückkehr. Implementiert; BUILD, PRODUCTION-INTEGRATION und REAL-VDR/TV NOT_VERIFIED. Kodi/Plex-Vergleich nicht erneut verifiziert.
 
+## Erweiterte Detailfakten (07.12.2026)
+
+Referenz: Public-v1 Recording-Metadatenvertrag (`api/public-recording-metadata-detail.md`), Web `recordings2-hero-detail.js` (Dauer, Größe, Bewertung, Veröffentlichung) und `platform/helpers.js` (kanonische Metadatenprojektion). Gemeinsames OSD-Textmodell zeigt zusätzliche bekannte Fakten einschließlich Filmreihennamen; keine neue Zuordnungslogik. Lesende Akzeptanz: bekannte/fehlende Werte, gemessene Dauer getrennt von Providerlaufzeit, vollständige Scrollbarkeit im interaktiven Detail, Replay und passiven VDR-Renderer. IDs, Grants, Sortierung und Aktionen unverändert. Modell-/HTTP-Fixtures ergänzt, nicht ausgeführt; BUILD, PRODUCTION-INTEGRATION und REAL-VDR/TV NOT_VERIFIED. Filmreihenbrowser und Editoren bleiben offen. Kodi/Plex-Vergleich nicht erneut verifiziert.
+
 ## Akzeptanzmatrix OSD.8–11
 
 | Aspekt | Referenz / Prüfung |
