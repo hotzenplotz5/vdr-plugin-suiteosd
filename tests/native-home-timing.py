@@ -48,6 +48,9 @@ class Core(http.server.ThreadingHTTPServer):
         self.hold = False
         self.blocked = threading.Event()
         self.release = threading.Event()
+        self.hold_detail_artwork = False
+        self.detail_artwork_blocked = threading.Event()
+        self.detail_artwork_release = threading.Event()
         self.requests = collections.Counter()
         self.response_bytes = collections.Counter()
         self.native_file = ""
@@ -166,6 +169,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return reply({"recordingId":rid,"backendId":"default","items":[
                     {"artworkId":"a"*32,"kind":"poster"},{"artworkId":"b"*32,"kind":"fanart"}]})
             if len(fields)==7:
+                if self.server.hold_detail_artwork and fields[6] in ("a"*32,"b"*32) and "variant" not in q:
+                    self.server.detail_artwork_blocked.set()
+                    self.server.detail_artwork_release.wait(12)
                 # Final Public API accepts the home variant on the binary
                 # route; this fixture returns the same image bytes as Core.
                 number=int(rid[4:],16)
@@ -354,11 +360,17 @@ def measure(mode):
             key("Ok")
             stage("genre_members_published",start)
             stage("genre_unmatched",start)
+
             start=cursor()
+            core.hold_detail_artwork=True
             key("Ok")
             stage("recording_detail_canonical",start)
-            stage("recording_detail_artwork_ready",start)
+            assert core.detail_artwork_blocked.wait(3),"detail image request not started"
             stage("fixture_original_title_flushed",start)
+            core.hold_detail_artwork=False
+            core.detail_artwork_release.set()
+            stage("recording_detail_artwork_ready",start)
+            print("NATIVE_DETAIL_FIRST PASS canonical title flushed while image request was held",flush=True)
             stage("recording_portrait_ready",start)
             print("NATIVE_GENRE_DETAIL PASS exact identity, rejected mismatched same title, poster, fanart and decoded person portrait",flush=True)
             # A manual metadata correction is represented by a new Core detail
@@ -486,7 +498,7 @@ def measure(mode):
             print(f"NATIVE_DIAGNOSTIC_FAILED {mode} {args.size} requests={dict(core.requests)}",flush=True)
         raise
     finally:
-        core.release.set()
+        core.release.set();core.detail_artwork_release.set()
         core.close_streams()
         if process.poll() is None:
             process.terminate()

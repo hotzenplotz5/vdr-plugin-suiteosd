@@ -139,8 +139,8 @@ struct RecordingDetailImage {
     suiteosd::DetailMetadata metadata;
     suiteosd::Artwork fanart;
     suiteosd::Artwork poster;
-    std::string status;
-    bool canonical=false;
+    std::string status,posterArtworkId,fanartArtworkId;
+    bool canonical=false,artworkAttempted=false;
 };
 struct RecordingDetailReadback {
     std::string fileName;
@@ -148,6 +148,31 @@ struct RecordingDetailReadback {
     RecordingDetailImage image;
     suiteosd::CoreSearchRecording row;
 };
+
+// Shared authenticated image transport. The interactive detail owner can
+// present the validated metadata before this optional binary work completes.
+bool readCanonicalImages(suiteosd::CoreAdminClient &client,const suiteosd::CoreSearchRecording &row,
+        RecordingDetailImage &image,int pw,int ph,int fw,int fh,bool preview,
+        const std::shared_ptr<std::atomic<bool>> &cancel)
+{
+    bool denied=false;image.artworkAttempted=true;
+    std::string bytes;
+    if(pw>0&&ph>0&&!cancel->load()){
+        const auto status=client.publicRecordingArtwork(row,bytes,nullptr,{},nullptr,"poster",preview,image.posterArtworkId);
+        if(status.ok)image.poster=suiteosd::LoadArtworkBytes(bytes,pw,ph);
+        if(status.http==401||status.http==403)denied=true;
+    }
+    if(fw>0&&fh>0&&!denied&&!cancel->load()){
+        const auto status=client.publicRecordingArtwork(row,bytes,nullptr,{},nullptr,"fanart",preview,image.fanartArtworkId);
+        if(status.ok){
+            image.fanart=suiteosd::LoadArtworkBytes(bytes,fw,fh);
+            if(preview)image.fanart=suiteosd::CoverHomePoster(std::move(image.fanart),fw,fh,0,0xFF061626u);
+            else{suiteosd::ExpandArtwork(image.fanart,fw,fh);suiteosd::FadeArtwork(image.fanart,kBackground);}
+        }
+        if(status.http==401||status.http==403)denied=true;
+    }
+    return denied;
+}
 
 // One canonical reader for local recording cards, details and replay Info.
 // Search discovers candidates; the backend-qualified equality proof is the
@@ -198,21 +223,9 @@ RecordingDetailReadback readCanonicalRecording(const Recording &rec,
     image.canonical=true;image.metadata=std::move(detail.recordingMetadata);
     image.status=suiteosd::MetadataStatus(image.metadata);
     result.row=matched;
-    std::string bytes;
-    if(pw>0&&ph>0&&!cancel->load()){
-        const auto status=client.publicRecordingArtwork(matched,bytes,nullptr,{},nullptr,"poster",preview,detail.posterArtworkId);
-        if(status.ok)image.poster=suiteosd::LoadArtworkBytes(bytes,pw,ph);
-        if(status.http==401||status.http==403)denied=true;
-    }
-    if(fw>0&&fh>0&&!denied&&!cancel->load()){
-        const auto status=client.publicRecordingArtwork(matched,bytes,nullptr,{},nullptr,"fanart",preview,detail.fanartArtworkId);
-        if(status.ok){
-            image.fanart=suiteosd::LoadArtworkBytes(bytes,fw,fh);
-            if(preview)image.fanart=suiteosd::CoverHomePoster(std::move(image.fanart),fw,fh,0,0xFF061626u);
-            else{suiteosd::ExpandArtwork(image.fanart,fw,fh);suiteosd::FadeArtwork(image.fanart,kBackground);}
-        }
-        if(status.http==401||status.http==403)denied=true;
-    }
+    image.posterArtworkId=detail.posterArtworkId;image.fanartArtworkId=detail.fanartArtworkId;
+    if((pw>0&&ph>0)||(fw>0&&fh>0))
+        denied=readCanonicalImages(client,matched,image,pw,ph,fw,fh,preview,cancel);
     if(denied){
         image={};result.row={};image.metadata.title=rec.baseName;image.metadata.overview=rec.description;
         image.status="VDR-Aufnahmedaten · Suite-Metadaten nicht verfügbar";
@@ -1211,7 +1224,7 @@ private:
     suiteosd::HomeLru<std::string,NativeFocusPreview> publicFocusPreviews;
     std::map<std::string, RecordingDetailImage> recordingDetailImages;
     std::map<std::string,suiteosd::CoreSearchRecording> detailRows;
-    suiteosd::DispatchFuture<RecordingDetailReadback> detailJob;
+    suiteosd::DispatchFuture<RecordingDetailReadback> detailJob,detailArtworkJob;
     std::shared_ptr<std::atomic<bool>> detailCancel=std::make_shared<std::atomic<bool>>(false);
     unsigned long detailGeneration=0;
     suiteosd::CreditNavigation detailCastNav;
@@ -2696,12 +2709,11 @@ private:
             suiteosd::CoreSearchRecording known;
             if(auto it=detailRows.find(rec.fileName);it!=detailRows.end())known=it->second;
             const std::string origin=gCoreUrl,profile=deviceProfilePath();
-            const int fw=std::min(1024,X(1050)),fh=std::min(1024,Y(500));
-            const int pw=std::min(1024,X(262)),ph=std::min(1024,Y(402));
+
             const auto generation=detailGeneration;
             auto cancel=detailCancel;
-            detailJob=suiteosd::dispatchAsync("detail_submit",[rec,known,origin,profile,fw,fh,pw,ph,generation,cancel]{
-                return readCanonicalRecording(rec,known,origin,profile,pw,ph,fw,fh,false,generation,cancel);
+            detailJob=suiteosd::dispatchAsync("detail_submit",[rec,known,origin,profile,generation,cancel]{
+                return readCanonicalRecording(rec,known,origin,profile,0,0,0,0,false,generation,cancel);
             },cancel);
         }else{
             // Do not cache a placeholder for a second selection until its
@@ -2729,6 +2741,59 @@ private:
             recordingDetailImages.clear();
             esyslog("suiteosd: canonical recording detail read failed");
         }
+        return true;
+    }
+
+
+    void requestRecordingArtwork(const Recording &rec){
+        if(detailArtworkJob.valid())return;
+        auto found=recordingDetailImages.find(rec.fileName);
+        if(found==recordingDetailImages.end()||!found->second.canonical||found->second.artworkAttempted)return;
+        auto row=detailRows.find(rec.fileName);
+        if(row==detailRows.end()||row->second.id.empty())return;
+        auto &image=found->second;
+        image.artworkAttempted=true;
+        const std::string origin=gCoreUrl,profile=deviceProfilePath();
+        const auto generation=detailGeneration;
+        const auto cancel=detailCancel;
+        const int pw=std::min(1024,X(262)),ph=std::min(1024,Y(402));
+        const int fw=std::min(1024,X(1050)),fh=std::min(1024,Y(500));
+        detailArtworkJob=suiteosd::dispatchAsync("detail_artwork_submit",
+            [rec,row=row->second,origin,profile,generation,cancel,pw,ph,fw,fh,
+             posterId=image.posterArtworkId,fanartId=image.fanartArtworkId]{
+                RecordingDetailReadback result;result.fileName=rec.fileName;result.row=row;result.generation=generation;
+                auto &pixels=result.image;
+                pixels.posterArtworkId=posterId;pixels.fanartArtworkId=fanartId;
+                suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
+                if(cancel->load())return result;
+                if(!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved)||
+                   readCanonicalImages(client,row,pixels,pw,ph,fw,fh,false,cancel)){
+                    pixels={};pixels.metadata.title=rec.baseName;pixels.metadata.overview=rec.description;
+                    pixels.status="VDR-Aufnahmedaten · Suite-Metadaten nicht verfügbar";
+                }else pixels.canonical=true;
+                return result;
+            },cancel);
+    }
+    bool finishRecordingArtwork(){
+        if(!detailArtworkJob.valid()||detailArtworkJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+        try{
+            auto result=detailArtworkJob.get();
+            if(result.generation!=detailGeneration)return true;
+            auto found=recordingDetailImages.find(result.fileName);
+            auto row=detailRows.find(result.fileName);
+            if(found==recordingDetailImages.end()||row==detailRows.end()||
+               row->second.id!=result.row.id||row->second.backendId!=result.row.backendId||
+               !found->second.canonical)return true;
+            if(!result.image.canonical){
+                found->second=std::move(result.image);
+                detailRows.erase(row);detailCastCache.clear();++detailCastSerial;detailPortraitDenied=true;
+            }else{
+                found->second.poster=std::move(result.image.poster);
+                found->second.fanart=std::move(result.image.fanart);
+                if(found->second.poster.valid()&&found->second.fanart.valid())
+                    suiteosd::homeTrace("recording_detail_artwork_ready");
+            }
+        }catch(const std::exception &){esyslog("suiteosd: recording detail artwork read failed");}
         return true;
     }
 
@@ -2784,10 +2849,12 @@ private:
 
     void drawRecordingDetailPage(const Recording &rec)
     {
+
         const auto &image = detailImageFor(rec);
-        requestRecordingPortrait(rec,image);
         const auto &detail = image.metadata;
         if(!detail.loading)detailCastNav.Reconcile(int(detail.people.size()));
+        requestRecordingArtwork(rec);
+        requestRecordingPortrait(rec,image);
         fill(0,0,1599,899,kBackground);
         fill(0,0,1599,78,kSurface);
         print(35,22,"VDR Suite",fontLarge,kText,226);
@@ -5859,7 +5926,7 @@ public:
         const bool dashboard=!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
         const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
         const bool pending=(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
-            ((dashboard||searchActive)&&searchJob.valid())||(recordingDetail&&(detailJob.valid()||portraitJob.valid()))||
+            ((dashboard||searchActive)&&searchJob.valid())||(recordingDetail&&(detailJob.valid()||detailArtworkJob.valid()||portraitJob.valid()))||
             (recordingsActive&&!browserDetails&&!browserDeleteConfirm&&(cardJob.valid()||genreJob.valid()))||
             (timelineActive&&timelineDetails&&timelineArtworkJob.valid());
         return suiteosd::fastDispatch(pending);
@@ -5887,6 +5954,7 @@ public:
         detailCancel->store(true);
         genreCancel->store(true);nativeHome.retireDetail(std::move(genreJob));
         nativeHome.retireDetail(std::move(detailJob));
+        nativeHome.retireDetail(std::move(detailArtworkJob));
         nativeHome.retireDetail(std::move(portraitJob));
         nativeHome.retireDetail(std::move(timelineArtworkJob));
         nativeHome.retireDetail(std::move(cardJob));nativeHome.retireDetail(std::move(publicFocusJob));
@@ -6021,8 +6089,9 @@ public:
         if(homePosterJobs.size()<posterJobsBefore)scheduleVisibleHomePoster();
         const bool searchChanged=finishSearchRead();
         const bool canonicalDetailChanged=finishRecordingDetail();
+        const bool artworkChanged=finishRecordingArtwork();
         const bool portraitChanged=finishRecordingPortrait();
-        const bool detailChanged=canonicalDetailChanged||portraitChanged;
+        const bool detailChanged=canonicalDetailChanged||artworkChanged||portraitChanged;
         const bool cardChanged=finishRecordingCard();
         if(recordingsActive&&!browserDetails&&!browserDeleteConfirm){
             if(seenNativeRevision!=nativeHome.snapshotRevision()){
