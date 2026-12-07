@@ -62,7 +62,7 @@ int main()
     n.Move(Direction::Down,6,4);
     assert(n.section==Navigation::kNew && n.firstVisibleSection==2 && n.Move(Direction::Select,6,4)==Activation::Recording);
     static_assert(Navigation::kRecommendation==Navigation::kNew+1);
-    static_assert(Navigation::kSeries==Navigation::kRecommendation+1&&Navigation::kGenres==Navigation::kSeries+1);
+    static_assert(Navigation::kMovies==Navigation::kRecommendation+1&&Navigation::kSeries==Navigation::kMovies+1&&Navigation::kGenres==Navigation::kSeries+1);
     n.Move(Direction::Left, 6, 4);
     assert(n.sideFocused);
     n.Move(Direction::Up, 6, 4);

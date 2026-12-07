@@ -304,16 +304,7 @@ def measure(mode):
                   {i for i,s,_ in t if s=="take"})>=6,60)
         for k in ("Right","Right","Left"): key(k)
         if mode=="fast":
-            # Series is section 6. The existing collection navigation must
-            # open the canonical group and its season without another query.
-            for _ in range(3): key("Down")
-            stage("series_rail_ready")
-            start=cursor()
-            key("Ok");stage("series_collection_open",start)
-            key("Ok");stage("series_season_open",start)
-            key("Back");key("Back")
-            print("NATIVE_SERIES_NAV PASS canonical group and season opened by remote keys",flush=True)
-            # Movies are now section 9. One artwork returns 503.
+            # Movies precede series at section 6, as in Web Home. One artwork returns 503.
             start=cursor()
             for _ in range(3): key("Down")
             until("five movie posters in actual composed frame",
@@ -322,6 +313,15 @@ def measure(mode):
                 assert any(f"rec_{103:032x}/artwork/" in path for path in core.requests),"failed artwork was not requested"
                 assert not any(path==f"/api/v1/recordings/rec_{i:032x}/artwork" for i in range(101,107) for path in core.requests),"compact artwork unexpectedly needed a manifest"
             print("NATIVE_MOVIE_POSTERS PASS five different visible pixels with one failed artwork",flush=True)
+            # Series is section 7. The existing collection navigation must
+            # open the canonical group and its season without another query.
+            key("Down")
+            stage("series_rail_ready")
+            start=cursor()
+            key("Ok");stage("series_collection_open",start)
+            key("Ok");stage("series_season_open",start)
+            key("Back");key("Back")
+            print("NATIVE_SERIES_NAV PASS canonical group and season opened by remote keys",flush=True)
         start=cursor()
         key("Back")
         stage("close_end",start)

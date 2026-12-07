@@ -1142,7 +1142,7 @@ private:
     suiteosd::DispatchFuture<HomeReadback> homeReadJob,homeSeriesJob;
     std::deque<HomeRead> homeReadQueue;
     struct HomePosterRead {
-        std::string key,nativeId,assetId;
+        std::string key,nativeId,assetId,requestedArtworkId;
         suiteosd::Artwork poster;
         suiteosd::CoreSearchEvent detail;
         suiteosd::CoreStatus detailStatus,artStatus;
@@ -4970,9 +4970,17 @@ private:
         // queue independent of its single cancellable worker.
         auto launch=[&](auto &job,bool series){
         if(job.valid())return;
-        auto it=std::find_if(homeReadQueue.begin(),homeReadQueue.end(),[&](const auto &req){
-            return (req.kind==suiteosd::HomeKind::Series)==series;
-        });
+        auto eligible=[&](const auto &req){return (req.kind==suiteosd::HomeKind::Series)==series;};
+        const int first=nav.firstVisibleSection;
+        auto priority=[&](const auto &req){
+            if(req.section<0)return 0; // explicitly opened collection
+            if(req.section==nav.section)return 1;
+            if(req.section>=first&&req.section<first+HL::rows)return 2;
+            return 3;
+        };
+        auto it=homeReadQueue.end();
+        for(auto candidate=homeReadQueue.begin();candidate!=homeReadQueue.end();++candidate)
+            if(eligible(*candidate)&&(it==homeReadQueue.end()||priority(*candidate)<priority(*it)))it=candidate;
         if(it==homeReadQueue.end())return;
         auto request=std::move(*it);homeReadQueue.erase(it);
         const auto cancel=detailCancel;
@@ -5005,7 +5013,7 @@ private:
         homeReadQueue.push_back(std::move(request));launchHomeRead();
     }
     void loadHomeRail(int section,bool force=false) {
-        if(section<3)return;
+        if(section<3||section>=suiteosd::Navigation::kSections)return;
         auto &rail=homeRails[section];
         if(rail.loading||(rail.attempted&&!force))return;
         std::string key;
@@ -5041,6 +5049,17 @@ private:
             }
         }
         return changed;
+    }
+    // One-shot lookahead within the open Home. Existing attempted/loading
+    // state and SSE invalidation own the lifetime of each request.
+    void prepareAdjacentHomeRails(){
+        if(!homeCollections.empty()||homeReadJob.valid()||!homeReadQueue.empty())return;
+        const int first=nav.firstVisibleSection;
+        for(int section:{first+HL::rows,first+HL::rows+1,first-1}){
+            if(section<3||section>=suiteosd::Navigation::kSections)continue;
+            loadHomeRail(section);
+            if(homeReadJob.valid()||!homeReadQueue.empty())break;
+        }
     }
     void loadHomeCollection(HomeCollection &collection) {
         collection.rail.page={};collection.rail.status={};
@@ -5135,7 +5154,7 @@ private:
                    homePosterJobs.count(homePosterKey(card.recording)))continue;
                 const auto *cached=publicHomePoster(card.recording);
                 if(!cached){candidate=&card.recording;return;}
-                if(!stale&&cached->revision!=homePosterRevision)stale=&card.recording;
+                if(!stale&&(cached->revision!=homePosterRevision||cached->requestedArtworkId!=card.recording.preferredArtworkId))stale=&card.recording;
             }
         };
         if(!homeCollections.empty())scan(homeCollections.back().rail,homeCollections.back().first);
@@ -5165,6 +5184,7 @@ private:
         if(row.backendId=="default"&&row.preferredArtworkId.empty())for(const auto &rec:data.recordings)names.push_back(rec.fileName);
         homePosterJobs.emplace(homePosterKey(row),suiteosd::dispatchAsync("poster_submit",[row,origin,profile,generation,revision,w,h,privateArtwork,names=std::move(names)]{
             HomePosterRead result;result.key=homePosterKey(row);result.generation=generation;result.revision=revision;
+            result.requestedArtworkId=row.preferredArtworkId;
             try {
             suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
             if(!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved))return result;
@@ -5244,7 +5264,7 @@ private:
             publicHomePosters.emplace(key,std::move(result));return key;
         }
         auto &cached=old->second;
-        cached.revision=result.revision;
+        cached.revision=result.revision;cached.requestedArtworkId=std::move(result.requestedArtworkId);
         bool changed=false;
         if(denied){
             forgetComposite(cached.poster);cached.poster={};cached.detail={};
@@ -5709,6 +5729,7 @@ private:
         drawHomeProgrammeInfo();
         scheduleVisibleHomePoster();
         flushHomeOsd();
+        prepareAdjacentHomeRails();
     }
 
     eOSState action(suiteosd::Activation a)
@@ -6101,15 +6122,7 @@ public:
                     draw();
                 }
                 if(loadVisibleHomeRails(true)){drawHomeFocusPanel();flushHomeOsd();}
-                // Warm the next/previous rail using the existing read queue.
-                // Only do this after current visible reads have completed.
-                if(!homeReadJob.valid()&&homeReadQueue.empty()){
-                    const int first=nav.firstVisibleSection;
-                    for(int section:{first+HL::rows,first-1})
-                        if(section>=3&&section<suiteosd::Navigation::kSections){
-                            loadHomeRail(section);if(homeReadJob.valid()||homeSeriesJob.valid())break;
-                        }
-                }
+                prepareAdjacentHomeRails();
                 scheduleVisibleHomePoster();
             }
             if(osd&&focusPending&&(!publicFocusJob.valid()||selectedHomeProgramme())&&std::chrono::steady_clock::now()-focusSince>=std::chrono::milliseconds(220)){
