@@ -9,6 +9,7 @@ VDR_API_VERSION = $(shell $(PKG_CONFIG) --variable=apiversion vdr)
 
 SOFILE = libvdr-$(PLUGIN).so
 OBJECTS = suiteosd.o suite_skin.o suite_menu.o artwork_decode.o core_admin_client.o
+DEPS = $(OBJECTS:.o=.d)
 # VDR_SOURCE_PARENT may point to the parent of a VDR 2.8.x source tree
 # named "vdr". Example: VDR_SOURCE_PARENT=upstream with upstream/vdr/plugin.h.
 SOURCE_FLAGS = $(if $(VDR_SOURCE_PARENT),-I$(VDR_SOURCE_PARENT))
@@ -25,19 +26,24 @@ $(SOFILE): $(OBJECTS)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -shared -o $@ $^ $(ARTWORK_LIBS) $(CORE_LIBS)
 
 suiteosd.o: suiteosd.c vendor/epgsearch/conflict-info.h home_perf.h pairing_dialog.h cinematic_home.h home_layout.h home_cache.h web_palette.h sidebar_icons.h navigation.h core_admin_client.h core_admin_navigation.h settings_navigation.h recording_browser.h vendor/vdr-suite/CanonicalGenreRegistry.h vendor/vdr-suite/GenreClassification.h photo_gallery.h photo_carousel.h image-next-service-v1.h epg_timeline.h logo_locator.h artwork_decode.h scraper_detail.h detail_model.h recording_detail_view.h search_navigation.h vendor/tvscraper/services.h canonical_recording_skin.h
-	$(CXX) $(CXXFLAGS) $(CPPFLAGS) $(DEFINES) -c -o $@ $<
+	$(CXX) $(CXXFLAGS) $(CPPFLAGS) $(DEFINES) -MMD -MP -c -o $@ $<
 
 suite_menu.o: suite_menu.c timer_menu_view.h vendor/epgsearch/conflict-info.h home_perf.h pairing_dialog.h web_palette.h artwork_decode.h scraper_detail.h detail_model.h recording_detail_view.h vendor/vdr-suite/CanonicalGenreRegistry.h vendor/vdr-suite/GenreClassification.h vendor/tvscraper/services.h canonical_recording_skin.h
-	$(CXX) $(CXXFLAGS) $(CPPFLAGS) $(DEFINES) -c -o $@ $<
+	$(CXX) $(CXXFLAGS) $(CPPFLAGS) $(DEFINES) -MMD -MP -c -o $@ $<
 
 suite_skin.o: suite_skin.c home_perf.h web_palette.h artwork_decode.h logo_locator.h skin_registration.h vendor/tvscraper/services.h canonical_recording_skin.h
-	$(CXX) $(CXXFLAGS) $(CPPFLAGS) $(DEFINES) -c -o $@ $<
+	$(CXX) $(CXXFLAGS) $(CPPFLAGS) $(DEFINES) -MMD -MP -c -o $@ $<
 
 core_admin_client.o: core_admin_client.c home_perf.h core_admin_client.h detail_model.h
-	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -c -o $@ $<
+	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -MMD -MP -c -o $@ $<
 
 artwork_decode.o: artwork_decode.c home_perf.h artwork_decode.h
-	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -c -o $@ $<
+	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -MMD -MP -c -o $@ $<
+
+# Rebuild legacy objects once when this Makefile is updated; subsequent
+# compiles track transitive includes without hand-maintained header lists.
+$(OBJECTS): Makefile
+-include $(DEPS)
 
 check-artwork:
 	$(CXX) -std=c++17 -Wall -Wextra -pedantic $(shell $(PKG_CONFIG) --cflags libpng librsvg-2.0 gdk-pixbuf-2.0 libwebp) -o artwork-test tests/artwork_test.cpp artwork_decode.c $(ARTWORK_LIBS)
@@ -105,4 +111,4 @@ show-vdr-api:
 	@printf 'VDR_API_VERSION=%s\n' '$(VDR_API_VERSION)'
 
 clean:
-	rm -f $(OBJECTS) $(SOFILE) artwork-test navigation-test epg-timeline-test logo-locator-test recording-browser-test photo-gallery-test photo-carousel-test
+	rm -f $(OBJECTS) $(DEPS) $(SOFILE) artwork-test navigation-test epg-timeline-test logo-locator-test recording-browser-test photo-gallery-test photo-carousel-test

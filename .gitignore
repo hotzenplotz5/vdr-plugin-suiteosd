@@ -1,4 +1,5 @@
 *.o
+*.d
 libvdr-suiteosd.so
 navigation-test
 artwork-test
