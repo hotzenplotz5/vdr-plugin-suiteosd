@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <charconv>
+#include <chrono>
+#include <utility>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -87,7 +89,10 @@ inline bool decode(std::string_view payload, Observation& out)
 // No persistent history, network I/O, or authorization decision here.
 class EvidenceStore final {
 public:
-    bool publish(const ServiceData& data)
+    using Clock = std::chrono::steady_clock;
+    static constexpr auto Lifetime = std::chrono::seconds(15);
+    // Injected monotonic time only for deterministic tests; never client time.
+    bool publish(const ServiceData& data, Clock::time_point now = Clock::now())
     {
         if (data.structSize!=sizeof(data)||!data.payload||
             data.payloadBytes>MaximumPayloadBytes) return false;
@@ -97,14 +102,16 @@ public:
         if (!encode(o,canonical)) return false;
         std::lock_guard<std::mutex> lock(mutex_);
         pending_=std::move(canonical);
+        expiresAt_=now+Lifetime;
         return true;
     }
-    bool consume(const std::string& payload)
+    bool consume(const std::string& payload, Clock::time_point now = Clock::now())
     {
         Observation o;
         std::string canonical;
         if (!decode(payload,o)||!encode(o,canonical)||canonical!=payload) return false;
         std::lock_guard<std::mutex> lock(mutex_);
+        if (now>=expiresAt_) pending_.clear();
         if (pending_.empty()||pending_!=canonical) return false;
         pending_.clear();
         return true;
@@ -117,5 +124,6 @@ public:
 private:
     std::mutex mutex_;
     std::string pending_;
+    Clock::time_point expiresAt_{};
 };
 } // namespace vdrsuite::agent::native_replay

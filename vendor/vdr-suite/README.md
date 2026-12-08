@@ -10,8 +10,8 @@ Unknown provider labels remain available. The OSD keeps its existing
 "Ohne Genre" label for unclassified recordings.
 
 `SuiteBridgeNativeReplayEvidence.h` is an unmodified copy of the GPL-3.0
-VDR-Suite header at commit `25ef18cb9073da50583f173cb3fb2d6572143080`,
+VDR-Suite header at commit `661003abd36f7292ce1997b230753e5fe477a9e8`,
 `core/agent/include/SuiteBridgeNativeReplayEvidence.h`. Source and license:
-https://github.com/hotzenplotz5/vdr-suite/blob/25ef18cb9073da50583f173cb3fb2d6572143080/LICENSE
+https://github.com/hotzenplotz5/vdr-suite/blob/661003abd36f7292ce1997b230753e5fe477a9e8/LICENSE
 The OSD uses only the native Service envelope and encoder, not the evidence
 store. Keep the service ABI synchronized with SuiteBridge.
