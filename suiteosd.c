@@ -893,12 +893,9 @@ class cSuiteReplayControl final : public cReplayControl {
         if(position)suiteosd::homeTrace("native_replay_sample");
         return position;
     }
-    void observeTerminal()
+    void observeTerminal(const std::optional<suiteosd::NativeReplayPosition> &finalPosition)
     {
         if(terminalObserved)return;
-        // The base kStop/kBack path destroys its player synchronously.
-        // Capture before delegating, never substitute a stale sample as final.
-        const auto finalPosition=observe(true);
         terminalObserved=true;
         suiteosd::homeTrace(finalPosition?"native_replay_terminal_sample":"native_replay_terminal_unavailable");
         commitHistory(finalPosition);
@@ -907,14 +904,18 @@ public:
     explicit cSuiteReplayControl(NativeHomeCache &cache,const Recording &recording,
         const suiteosd::CoreSearchRecording &known):owner(&cache),nativePath(recording.fileName),
         historyProfileRevision(gProfileRevision.load()){startHistory(recording,known);}
-    ~cSuiteReplayControl() override {observeTerminal();}
+    ~cSuiteReplayControl() override {if(!terminalObserved)observeTerminal(observe(true));}
     eOSState ProcessKey(eKeys key) override
     {
         const auto base=static_cast<eKeys>(key&~(k_Repeat|k_Release));
-        if(key==kStop||key==kBack||key==kBlue)observeTerminal();
+        // VDR 2.8.x intercepts keys in TimeSearchProcess before Stop().
+        // Capture while the player exists, but do not finish the history
+        // merely because a key that could stop was pressed.
+        const bool mayEnd=key==kStop||key==kBack||key==kBlue||!Active();
+        const auto before=mayEnd?observe(true):std::optional<suiteosd::NativeReplayPosition>{};
         const auto result=cReplayControl::ProcessKey(key);
-        if(result==osEnd||result==osRecordings)observeTerminal();
-        else if(!terminalObserved)observe(base==kPause||base==kPlayPause);
+        if(result==osEnd||result==osRecordings)observeTerminal(before);
+        else if(!terminalObserved&&!mayEnd)observe(base==kPause||base==kPlayPause);
         return result;
     }
     cOsdObject *GetInfo() override

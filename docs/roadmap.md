@@ -485,3 +485,9 @@ Profilwechsel verhindert nur die Suite-Historienmeldung, nicht Replay. Das
 Core-SSE liefert den bestehenden History-Readback. Automatisches EOF bzw.
 Remote-Agent-Transport sind nicht als abgenommen ausgewiesen. Reale
 VDR-/TV-Abnahme und neuer Build/CI noch separat.
+
+VDR 2.8.4 `menu.c` (cReplayControl::ProcessKey) dispatches active time search
+before the stop-key switch. A Stop/Back/Blue key therefore only supplies a
+pre-dispatch sample; the native terminal result osEnd/osRecordings confirms
+when to write it. Inactive replay is sampled before the base callback, if
+available, without claiming verified EOF or substituting an old sample.
