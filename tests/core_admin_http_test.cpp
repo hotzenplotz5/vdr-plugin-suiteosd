@@ -341,7 +341,7 @@ int main() {
                     answer(fd,R"({"deviceId":"device-a","credentialId":"cred-a","credentialSecret":"secret-a"})","",201);
                 }
             }else{
-                assert(req.method==((i==44||i==45||i==46||i==48||i==49||i==50||i==51||i==53||i==56||i==57)?"POST":"GET"));
+                assert(req.method==((i==44||i==45||i==46||i==48||i==49||i==50||i==51||i==53||i==56||i==57||(i>=74&&i<=76))?"POST":"GET"));
                 assert(req.headers.at("authorization")=="VDR-Suite-Device cred-a.secret-a");
                 assert(!req.headers.count("x-vdr-suite-pairing-token"));
                 if(i<7){
