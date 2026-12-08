@@ -19,6 +19,8 @@ int main()
     }
 
     using namespace suiteosd;
+    assert(std::string(MissingArtworkLabel())=="No Artwork");
+    assert(std::string(MissingArtworkLabel(true))=="Artwork wird geladen …");
     DetailMetadata pending;
     pending.loading=true;
     assert(MetadataStatus(pending)=="Suite-Metadaten werden geladen …");

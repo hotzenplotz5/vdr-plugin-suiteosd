@@ -86,7 +86,13 @@ inline void DrawRecordingHero(cOsd *osd, int width, int height,
     if (poster.valid()||reservePoster) {
         rect(44,116,274,414,card);
         if(poster.valid())picture(poster,50,122,262,402);
-        else text(56,307,loadingPoster?"Poster wird geladen …":"Kein Poster verfügbar",smallFont,muted,250);
+        else {
+            // Same neutral film symbol as the Home/browser fallback.
+            rect(166,266,30,36,0xFF324257u);
+            rect(170,270,22,28,0xFF142335u);
+            for(int j=0;j<3;++j){rect(167,273+j*8,3,2,muted);rect(193,273+j*8,3,2,muted);}
+            text(56,307,MissingArtworkLabel(loadingPoster),smallFont,muted,250);
+        }
     }
     const int tx = (poster.valid()||reservePoster) ? 350 : 54;
     text(tx,112,"AUFNAHME",smallFont,accent,990);

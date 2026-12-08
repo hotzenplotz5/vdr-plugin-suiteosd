@@ -11,6 +11,12 @@
 
 namespace suiteosd {
 
+// A neutral presentation fallback, not an artwork asset or metadata claim.
+inline const char* MissingArtworkLabel(bool loading=false)
+{
+    return loading ? "Artwork wird geladen …" : "No Artwork";
+}
+
 struct PersonCredit {
     std::string name, role, character, portraitPath;
     std::string portraitArtworkId{};

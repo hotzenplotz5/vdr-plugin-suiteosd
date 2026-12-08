@@ -2728,20 +2728,22 @@ private:
         const auto &f=cinemaFrame(x,y,w,h,radius,style);
         drawCinemaImage(f.image,f.x,f.y);
     }
-    void portraitCard(int x,int y,bool focused,const suiteosd::Artwork *art=nullptr)
+    // Draw only a neutral local symbol; no synthetic cover or network request.
+    void missingArtwork(int x,int y,int w,int cy,bool loading=false)
+    {
+        const int cx=x+w/2;
+        fill(cx-15,cy-18,cx+15,cy+18,0xFF324257u);
+        fill(cx-11,cy-14,cx+11,cy+14,0xFF142335u);
+        for(int j=-11;j<=11;j+=8){fill(cx-14,cy+j,cx-11,cy+j+2,kMuted);fill(cx+11,cy+j,cx+14,cy+j+2,kMuted);}
+        printFit(x+8,cy+26,suiteosd::MissingArtworkLabel(loading),fontCinemaMeta?fontCinemaMeta:fontSmall,kMuted,w-16);
+    }
+    void portraitCard(int x,int y,bool focused,const suiteosd::Artwork *art=nullptr,bool loading=false)
     {
         const int w=HL::cardWidth,h=HL::cardHeight,r=HL::radius;
         const auto &frame=cinemaFrame(x,y,w,h,r,focused?suiteosd::CinemaStyle::Focus:suiteosd::CinemaStyle::Poster);
         if(!art||!art->valid()){
             drawCinemaImage(frame.image,frame.x,frame.y);
-            if(art) {
-                // A deliberately neutral image placeholder, no invented poster or metadata.
-                const int cx=x+w/2,cy=y+55;
-                fill(cx-15,cy-18,cx+15,cy+18,0xFF324257u);
-                fill(cx-11,cy-14,cx+11,cy+14,0xFF142335u);
-                for(int j=-11;j<=11;j+=8){fill(cx-14,cy+j,cx-11,cy+j+2,kMuted);fill(cx+11,cy+j,cx+14,cy+j+2,kMuted);}
-                print(x+8,cy+26,"Kein Poster",fontCinemaMeta,kMuted,w-16);
-            }
+            if(art)missingArtwork(x,y,w,y+55,loading);
             return;
         }
         const std::array<int,7> geom{{x,y,w,h,r,int(focused),int(nav.sideFocused)}};
@@ -4130,7 +4132,8 @@ private:
             const Recording *rec = findRecording(entry.fileName);
             if (!rec) continue;
             const RecordingMeta &meta = metaFor(*rec);
-            homePicture(recordingPoster(*rec,204,194),x+10,y+8,204,194);
+            if(meta.artwork.valid())homePicture(meta.artwork,x+10,y+8,204,194);
+            else missingArtwork(x+10,y+8,204,y+82,recordingMeta.find(rec->fileName)==recordingMeta.end());
             const auto lines=suiteosd::HeroLines(meta.title.empty()?entry.title:meta.title,fontBody,X(192));
             for(int row=0;row<2 && row<int(lines.size());++row)
                 print(x+15,y+201+row*24,lines[row],fontBody,kText,192);
@@ -6887,7 +6890,9 @@ private:
                 const bool native=local&&card.recording.backendId=="default";
                 const auto *poster=loaded&&loaded->poster.valid()?&loaded->poster:
                     native&&card.recording.id.empty()?&recordingPoster(*local,HL::posterW,HL::posterH):nullptr;
-                portraitCard(x,top,focus&&index==selected,poster);
+                static const suiteosd::Artwork emptyPoster;
+                const bool loading=!loaded&&!card.recording.id.empty();
+                portraitCard(x,top,focus&&index==selected,poster?poster:&emptyPoster,loading);
                 const std::string subtitle=!card.seriesKey.empty()?card.subtitle:card.completed?"Angesehen":card.position>=0?playbackClock(card.position):std::string{};
                 const bool compact=!card.recording.preferredArtworkId.empty()||!card.seriesKey.empty();
                 const std::string title=!compact&&loaded&&!loaded->detail.title.empty()?loaded->detail.title:
@@ -6901,6 +6906,13 @@ private:
                 const auto *loaded=!card.recording.preferredArtworkId.empty()?publicHomePoster(card.recording):nullptr;
                 if(loaded&&loaded->poster.valid()){
                     portraitCard(x,top,focus&&index==selected,&loaded->poster);
+                    portraitTitle(x,top,card.title,card.subtitle);
+                }else if(card.kind==suiteosd::CoreHomeCard::Kind::Series||
+                         card.kind==suiteosd::CoreHomeCard::Kind::Season||
+                         card.kind==suiteosd::CoreHomeCard::Kind::MovieCollection){
+                    static const suiteosd::Artwork emptyPoster;
+                    portraitCard(x,top,focus&&index==selected,&emptyPoster,
+                        !loaded&&!card.recording.preferredArtworkId.empty());
                     portraitTitle(x,top,card.title,card.subtitle);
                 }else{
                     portraitCard(x,top,focus&&index==selected);
