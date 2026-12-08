@@ -1357,9 +1357,15 @@ private:
     std::string timelineTimerNotice;
     std::map<std::string, suiteosd::Artwork> channelLogos;
     suiteosd::HomeLru<std::string, suiteosd::Artwork> &homeArtwork=nativeHome.artwork;
-    std::map<std::string, suiteosd::Artwork> timelineArtwork;
-    suiteosd::DispatchFuture<suiteosd::Artwork> timelineArtworkJob;
-    std::string timelineArtworkKey;
+    // EPG details reuse NativeHomeCache's exact native event metadata.
+    std::string epgDetailViewKey,epgDetailFocusKey,searchEpgNativeKey,searchEpgArtKey;
+    Programme searchEpgNative;
+    int epgDetailScroll=0;
+    suiteosd::CreditNavigation epgDetailCast;
+    std::vector<suiteosd::PersonCredit> epgDetailCredits;
+    suiteosd::DispatchFuture<suiteosd::Artwork> searchEpgArtJob;
+    std::shared_ptr<std::atomic<bool>> searchEpgArtCancel=std::make_shared<std::atomic<bool>>(false);
+    suiteosd::Artwork searchEpgArt;
     Snapshot data;
     unsigned long seenNativeRevision=0,seenGraphicsRevision=0;
     suiteosd::HomeLru<std::string,RecordingMeta> recordingMeta;
@@ -1544,7 +1550,7 @@ private:
         total+=recordingMeta.totalWeight([&](const auto &v){return bytes(v.artwork);});
         for(const auto &v:recordingDetailImages)total+=bytes(v.second.poster)+bytes(v.second.fanart);
         for(const auto &v:channelLogos)total+=bytes(v.second);
-        for(const auto &v:timelineArtwork)total+=bytes(v.second);
+        total+=bytes(searchEpgArt);
         for(const auto &v:detailCastCache)total+=bytes(v.second);
         total+=bytes(searchPublicArt.poster)+bytes(searchPublicArt.fanart)+bytes(detailGalleryImage);
         for(const auto &v:searchPublicPortraits)total+=bytes(v.second);
@@ -1888,69 +1894,142 @@ private:
         return index >= 0 ? &row.events[index] : nullptr;
     }
 
-    const suiteosd::Artwork &selectedEventArtwork()
+    Programme timelineDetailProgramme() const
     {
-        static const suiteosd::Artwork empty;
-        if (timeline.channel < 0 || timeline.channel >= int(timeline.channels.size()))
-            return empty;
-        const suiteosd::TimelineEvent *selected = timelineSelectedEvent();
-        if (!selected) return empty;
+        Programme p;
+        const auto *e=timelineSelectedEvent();
+        if(!e||timeline.channel<0||timeline.channel>=int(timeline.channels.size()))return p;
+        const auto &ch=timeline.channels[timeline.channel];
+        p.channelNumber=ch.number;p.channel=ch.name;p.eventId=e->id;
+        p.start=e->start;p.end=e->end;p.title=e->title;p.subtitle=e->subtitle;p.description=e->description;
+        return p;
+    }
 
-        const int number = timeline.channels[timeline.channel].number;
-        const std::string key = std::to_string(number) + ":" +
-            std::to_string(selected->id) + ":" + std::to_string(selected->start);
-        auto it = timelineArtwork.find(key);
-        if (it != timelineArtwork.end()) return it->second;
-        if(timelineArtworkJob.valid())return empty; // one bounded local decode at a time
-        if (timelineArtwork.size() >= 12) timelineArtwork.clear();
+    static std::string epgSearchKey(const suiteosd::CoreSearchEvent &event)
+    {
+        return "public-epg:"+event.backendId+"\n"+event.channelId+"\n"+event.eventId+"\n"+event.startTime+"\n"+event.endTime;
+    }
+    const Programme &searchDetailProgramme()
+    {
+        const auto key=epgSearchKey(searchEvent);
+        if(searchEpgNativeKey==key)return searchEpgNative;
+        searchEpgNativeKey=key;searchEpgNative={};
+        tEventID id{};
+        if(!suiteosd::ParseNativeSearchEventId(searchEvent.backendId,searchEvent.channelId,searchEvent.eventId,id))
+            return searchEpgNative;
+        LOCK_CHANNELS_READ;
+        LOCK_SCHEDULES_READ;
+        if(!Channels||!Schedules)return searchEpgNative;
+        for(const cChannel *ch=Channels->First();ch;ch=Channels->Next(ch)){
+            if(ch->GroupSep())continue;
+            const cString channelId=ch->GetChannelID().ToString();
+            if(!*channelId||searchEvent.channelId!=*channelId)continue;
+            const auto *schedule=Schedules->GetSchedule(ch);
+            const auto *event=schedule?schedule->GetEventById(id):nullptr;
+            if(event&&suiteosd::MatchNativeSearchEventTime(searchEvent.startTime,searchEvent.endTime,event->StartTime(),event->EndTime())){
+                searchEpgNative.channelNumber=ch->Number();searchEpgNative.channel=ch->Name();
+                searchEpgNative.eventId=id;searchEpgNative.start=event->StartTime();searchEpgNative.end=event->EndTime();
+            }
+            break;
+        }
+        return searchEpgNative;
+    }
+    void clearSearchEpgArtwork()
+    {
+        searchEpgArtCancel->store(true);nativeHome.retireDetail(std::move(searchEpgArtJob));
+        searchEpgArtCancel=std::make_shared<std::atomic<bool>>(false);
+        searchEpgArt={};searchEpgArtKey.clear();searchEpgNativeKey.clear();searchEpgNative={};
+    }
+    void requestSearchEpgArtwork()
+    {
+        const auto key=epgSearchKey(searchEvent);
+        if(searchEpgArtKey==key)return;
+        // The native correlation is independent of the public image lifetime.
+        searchEpgArtCancel->store(true);nativeHome.retireDetail(std::move(searchEpgArtJob));
+        searchEpgArtCancel=std::make_shared<std::atomic<bool>>(false);
+        searchEpgArt={};searchEpgArtKey=key;
+        const auto event=searchEvent;const auto cancel=searchEpgArtCancel;
+        const std::string origin=gCoreUrl,profile=deviceProfilePath();
+        const int w=std::min(1024,X(430)),h=std::min(1024,Y(210));
+        try{
+            searchEpgArtJob=suiteosd::dispatchAsync("epg_detail_art",[event,cancel,origin,profile,w,h]{
+                suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
+                if(cancel->load()||!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved))
+                    return suiteosd::Artwork{};
+                std::string bytes;
+                auto status=client.publicEpgArtwork(event,bytes,true,true);
+                if(status.http==404&&!cancel->load())status=client.publicEpgArtwork(event,bytes,true);
+                return status.ok&&!cancel->load()?suiteosd::LoadArtworkBytes(bytes,w,h):suiteosd::Artwork{};
+            },cancel);
+        }catch(const std::exception &){}
+    }
+    bool finishSearchEpgArtwork()
+    {
+        if(!searchEpgArtJob.valid()||searchEpgArtJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+        try{searchEpgArt=searchEpgArtJob.get();}catch(const std::exception &){searchEpgArt={};}
+        return searchActive&&searchNav.page==suiteosd::SearchPage::Event&&searchEpgArtKey==epgSearchKey(searchEvent);
+    }
 
-        std::string imagePath;
-        cPlugin *scraper = cPluginManager::GetPlugin("tvscraper");
-        if (scraper) {
-            // TVScraper borrows cEvent. Keep VDR schedule/channel locks only
-            // while calling its service and copying the returned image path.
-            suiteosd::PerfStage locks("scraper_lock_scope_begin","scraper_lock_scope_end");
-            suiteosd::SlowLockScope timing("timeline_scraper_acquire","timeline_scraper_held");
-            LOCK_CHANNELS_READ;
-            LOCK_SCHEDULES_READ;
-            timing.acquired();
-            const cChannel *channel = Channels ? Channels->GetByNumber(number) : nullptr;
-            const cSchedule *schedule = channel && Schedules ?
-                Schedules->GetSchedule(channel) : nullptr;
-            const cEvent *event = schedule ? schedule->GetEventById(selected->id) : nullptr;
-            if (event && event->StartTime() == selected->start) {
-                cGetScraperVideo request(event, nullptr);
-                if (suiteosd::measureScraperService([&]{return scraper->Service("GetScraperVideo",&request);},&timing) && request.m_scraperVideo) {
-                    cTvMedia picture = request.m_scraperVideo->getImage(
-                        cImageLevels(eImageLevel::episodeMovie,
-                                     eImageLevel::seasonMovie,
-                                     eImageLevel::tvShowCollection),
-                        cOrientations(eOrientation::landscape,
-                                      eOrientation::banner,
-                                      eOrientation::portrait), true);
-                    imagePath = picture.path;
-                }
+    void resetEpgDetail()
+    {
+        epgDetailViewKey.clear();epgDetailFocusKey.clear();epgDetailCast.Close();epgDetailCredits.clear();epgDetailScroll=0;
+    }
+    // Same native metadata owner as the Home focus preview; no second scraper
+    // service call or file decode is needed for an already prepared event.
+    void drawEpgDetailBody(const Programme &p,const std::string &identity,const std::string &description,
+                           int x,int y,int w,int rows,int &scroll,
+                           const suiteosd::Artwork *publicArt=nullptr,const suiteosd::CoreSearchEvent *search=nullptr)
+    {
+        if(epgDetailViewKey!=identity){resetEpgDetail();epgDetailViewKey=identity;scroll=0;}
+        suiteosd::DetailMetadata meta;
+        const suiteosd::Artwork *art=publicArt&&publicArt->valid()?publicArt:nullptr;
+        if(p.channelNumber>0&&p.eventId&&p.start){
+            epgDetailFocusKey=NativeHomeCache::focusProgrammeKey(p);
+            nativeHome.requestFocus(p);
+            auto it=focusPreviews.find(epgDetailFocusKey);
+            if(it!=focusPreviews.end()){
+                meta=it->second.metadata;
+                if(!art&&it->second.fanart.valid()&&!meta.fanartPath.empty())art=&it->second.fanart;
             }
         }
-        // Copy the path and dimensions only. Never borrow cEvent on a worker.
-        if(imagePath.empty())return timelineArtwork.emplace(key,suiteosd::Artwork{}).first->second;
-        timelineArtworkKey=key;
-        const int w=X(310),h=Y(210);
-        timelineArtworkJob=suiteosd::dispatchAsync("timeline_art_submit",[path=std::move(imagePath),w,h]{
-            return suiteosd::LoadArtwork(path,w,h);
-        });
-        return empty;
-    }
-    bool finishTimelineArtwork(){
-        if(!timelineArtworkJob.valid()||timelineArtworkJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
-        suiteosd::Artwork art;
-        try{art=timelineArtworkJob.get();}catch(const std::exception &){}
-        if(timelineActive){
-            if(timelineArtwork.size()>=12)timelineArtwork.clear();
-            timelineArtwork.insert_or_assign(timelineArtworkKey,std::move(art));
+        if(search&&!search->person.empty()&&
+           std::none_of(meta.people.begin(),meta.people.end(),[&](const auto &credit){return credit.name==search->person;}))
+            suiteosd::AddCredit(meta,{search->person,suiteosd::CreditRoleLabel(search->role),"",""});
+        epgDetailCredits=meta.people;epgDetailCast.Reconcile(int(epgDetailCredits.size()));
+        const int textWidth=w-450;
+        fill(x+w-435,y,x+w-5,y+210,kCardAlt);
+        if(art)homePicture(*art,x+w-435,y,430,210);
+        else print(x+w-405,y+85,"Kein Bild verfügbar",fontSmall,kMuted,380);
+        if(epgDetailCast.active){
+            const int count=std::min(int(epgDetailCredits.size()),epgDetailCast.first+suiteosd::CreditNavigation::visible);
+            for(int i=epgDetailCast.first;i<count;++i){
+                const int top=y+(i-epgDetailCast.first)*38;
+                const auto &credit=epgDetailCredits[i];
+                panel(x,top,textWidth,34,i==epgDetailCast.selected,kCardAlt);
+                print(x+8,top+3,credit.name+" · "+credit.role+(credit.character.empty()?"":" · "+credit.character),
+                    fontSmall,kText,textWidth-16);
+            }
+            return;
         }
-        timelineArtworkKey.clear();
-        return timelineActive&&timelineDetails;
+        const auto lines=suiteosd::HeroLines(suiteosd::EpgDetailText(meta,description),fontBody,X(textWidth));
+        scroll=std::clamp(scroll,0,std::max(0,int(lines.size())-rows));
+        for(int i=scroll;i<std::min(int(lines.size()),scroll+rows);++i)
+            print(x,y+(i-scroll)*34,lines[i],fontBody,kText,textWidth);
+    }
+    bool epgDetailCastKey(eKeys base)
+    {
+        if(epgDetailCast.active){
+            if(base==kBack||base==kInfo||base==kBlue)epgDetailCast.Close();
+            else if(base==kUp||base==kDown||base==kLeft||base==kRight)
+                epgDetailCast.Move(base==kUp||base==kLeft?-1:1,int(epgDetailCredits.size()));
+            else if(base==kOk&&epgDetailCast.selected<int(epgDetailCredits.size())){
+                const auto name=epgDetailCredits[epgDetailCast.selected].name;
+                openSearch(name);
+            }
+            return true;
+        }
+        if(base==kBlue&&!epgDetailCredits.empty()){epgDetailCast.Open();return true;}
+        return false;
     }
 
     std::string createSelectedVdrTimer()
@@ -2041,39 +2120,13 @@ private:
               fontBody, kFocus, 1010);
         if (!e->subtitle.empty())
             print(293, 296, e->subtitle, fontBody, kText, 1000);
-        const suiteosd::Artwork &art = selectedEventArtwork();
-        const bool hasImage = art.valid();
-        if (hasImage && osd) {
-            fill(998, 339, 1320, 566, kCardAlt);
-            cImage image(cSize(art.width, art.height), art.argb.data());
-            const int px = X(1005) + (X(307) - art.width) / 2;
-            const int py = Y(348) + (Y(204) - art.height) / 2;
-            osd->DrawImage(cPoint(px, py), image);
-        }
-        std::string description = e->description.empty() ?
-            "Keine Beschreibung vorhanden." : e->description;
-        std::replace(description.begin(), description.end(), '\n', ' ');
-        std::istringstream words(description);
-        std::string line, word;
-        const int textWidth = hasImage ? 670 : 1000;
-        int y = 347;
-        while (words >> word && y < 635) {
-            const std::string candidate = line.empty() ? word : line + " " + word;
-            if (!line.empty() && fontBody && fontBody->Width(candidate.c_str()) > X(textWidth)) {
-                print(292, y, line, fontBody, kText, textWidth + 10);
-                line = word;
-                y += 36;
-            } else
-                line = candidate;
-        }
-        if (!line.empty() && y < 660)
-            print(292, y, line, fontBody, kText, textWidth + 10);
-        if (timelineTimerConfirm)
-            print(294, 640, "Timer erstellen? OK: Bestätigen  ·  Zurück: Abbrechen",
-                  fontBody, kFocus, 1000);
+        const auto p=timelineDetailProgramme();
+        drawEpgDetailBody(p,NativeHomeCache::focusProgrammeKey(p),e->description,293,339,1010,8,epgDetailScroll);
+        if(timelineTimerConfirm)
+            print(294,640,"Timer erstellen? OK: Bestätigen · Zurück: Abbrechen",fontBody,kFocus,1000);
         else
-            print(294, 640, "Rot: Aufnahme programmieren  ·  Info/Zurück: Schließen",
-                  fontSmall, kFocus, 1000);
+            print(294,640,epgDetailCast.active?"OK: Person suchen · Pfeile: Auswahl · Zurück":
+                "Rot: Timer · Pfeile: Text · Blau: Mitwirkende · Zurück",fontSmall,kFocus,1000);
         if (!timelineTimerNotice.empty())
             print(294, 681, timelineTimerNotice, fontSmall, kFocus, 1000);
     }
@@ -2110,8 +2163,7 @@ private:
         timelineDetails = false;
         timelineTimerConfirm = false;
         timelineTimerNotice.clear();
-        nativeHome.retireDetail(std::move(timelineArtworkJob));timelineArtworkKey.clear();
-        timelineArtwork.clear();
+        resetEpgDetail();
         channelLogos.clear();
         notice.clear();
     }
@@ -2126,12 +2178,16 @@ private:
                 } else if (base == kBack || base == kInfo) {
                     timelineTimerConfirm = false;
                 }
+            } else if(epgDetailCastKey(base)){
+                // Cast selection owns navigation until it closes.
+            } else if(base==kUp||base==kDown||base==kLeft||base==kRight){
+                epgDetailScroll=std::max(0,epgDetailScroll+(base==kUp||base==kLeft?-1:1));
             } else if (base == kRed || base == kRecord) {
                 timelineTimerConfirm = true;
                 timelineTimerNotice.clear();
             } else if (base == kBack || base == kInfo || base == kOk) {
                 timelineDetails = false;
-                timelineTimerNotice.clear();
+                resetEpgDetail();timelineTimerNotice.clear();
             } else {
                 return osContinue;
             }
@@ -2192,7 +2248,7 @@ private:
         case kOk:
             if (timelineSelectedEvent()) {
                 timelineDetails = true;
-                timelineTimerConfirm = false;
+                resetEpgDetail();timelineTimerConfirm = false;
                 timelineTimerNotice.clear();
             }
             break;
@@ -4276,25 +4332,11 @@ private:
         panel(266, 163, 1087, 550, true, kSurface);
         print(301, 190, p->title, fontTitle, kText, 980);
         print(301, 256, p->channel + "  ·  " + p->time, fontBody, kFocus, 950);
-        std::string synopsis = p->description.empty() ?
-            "Keine EPG-Beschreibung vorhanden." : p->description;
-        std::replace(synopsis.begin(), synopsis.end(), '\n', ' ');
-        std::istringstream words(synopsis);
-        std::string line, word;
-        int y = 317;
-        while (words >> word && y < 655) {
-            const std::string candidate = line.empty() ? word : line + " " + word;
-            if (!line.empty() && fontBody && fontBody->Width(candidate.c_str()) > X(972)) {
-                print(301, y, line, fontBody, kText, 988);
-                line = word;
-                y += 33;
-            } else
-                line = candidate;
-        }
-        if (!line.empty() && y <= 671)
-            print(301, y, line, fontBody, kText, 988);
+        drawEpgDetailBody(*p,NativeHomeCache::focusProgrammeKey(*p),p->description,301,317,1000,9,epgDetailScroll);
         fill(290,638,1328,704,kSurface);
-        print(301,643,homeTimerConfirm?"OK: Timer bestätigen · Zurück: Abbrechen":"Rot: Timer erstellen · Info/Zurück: Schließen",fontSmall,kFocus,1000);
+        print(301,643,homeTimerConfirm?"OK: Timer bestätigen · Zurück: Abbrechen":
+            epgDetailCast.active?"OK: Person suchen · Pfeile: Auswahl · Zurück":
+            "Rot: Timer · Pfeile: Text · Blau: Mitwirkende · Zurück",fontSmall,kFocus,1000);
         print(301,676,homeTimerNotice,fontSmall,kText,1000);
     }
 
@@ -5450,6 +5492,7 @@ private:
 
     void clearSearchPublic()
     {
+        clearSearchEpgArtwork();
         searchPublicCancel->store(true);
         nativeHome.retireDetail(std::move(searchPublicArtJob));
         nativeHome.retireDetail(std::move(searchPublicPortraitJob));
@@ -5884,17 +5927,14 @@ private:
             print(90, 120, searchEvent.title, fontTitle, kText, 1410);
             print(90, 198, (searchEvent.channelName.empty()?"":searchEvent.channelName+" · ")+searchEvent.subtitle, fontBody, kMuted, 1410);
             print(90,230,searchEvent.startTime,fontSmall,kMuted,1410);
-            const auto lines=searchDetailLines();
-            const int first=searchNav.DetailTextFirst(int(lines.size()));
-            const int end=std::min(first+suiteosd::SearchNavigation::detailVisibleLines,int(lines.size()));
-            for(int i=first;i<end;++i)
-                print(90,267+(i-first)*36,lines[i],fontBody,kText,1390);
-            if(int(lines.size())>suiteosd::SearchNavigation::detailVisibleLines)
-                print(90,733,"Text "+std::to_string(first+1)+"–"+std::to_string(end)+" / "+
-                    std::to_string(lines.size())+" · Pfeile: Scrollen",fontSmall,kMuted,1410);
+            requestSearchEpgArtwork();
+            const auto &p=searchDetailProgramme();
+            drawEpgDetailBody(p,epgSearchKey(searchEvent),searchEvent.description,90,267,1410,
+                suiteosd::SearchNavigation::detailVisibleLines,searchNav.detailTextOffset,&searchEpgArt,&searchEvent);
             print(90,768,searchNav.timerConfirm?"OK: Timer bestätigen · Zurück: Abbrechen":
-                  searchNav.person?"Rot/Record: Timer · Grün: Aufnahmen · Zurück: Suchergebnisse":
-                  "Rot/Record: Lokalen Timer erstellen · Zurück: Suchergebnisse",fontBody,kFocus,1410);
+                  epgDetailCast.active?"OK: Person suchen · Pfeile: Auswahl · Zurück":
+                  searchNav.person?"Rot: Timer · Grün: Aufnahmen · Blau: Mitwirkende · Pfeile: Text":
+                  "Rot/Record: Timer · Blau: Mitwirkende · Pfeile: Text · Zurück",fontSmall,kFocus,1410);
         } else {
             print(157, 108, searchNav.query, fontTitle, kText, 1350);
             const char *labels[] = {"Aufnahmen", "EPG", "Personen"};
@@ -6026,14 +6066,16 @@ private:
                 }else if(base==kBack||base==kInfo){
                     searchNav.BackFromEvent();searchNotice.clear();
                 }
+            }else if(epgDetailCastKey(base)){
+                // The selected credit opens the same combined person search.
             }else if(searchNav.person&&base==kGreen){
                 switchPersonSearchTab(SearchTab::Recordings);
             }else if(base==kUp||base==kDown||base==kLeft||base==kRight){
-                searchNav.ScrollDetailText(base==kUp||base==kLeft?-1:1,int(searchDetailLines().size()));
+                searchNav.detailTextOffset=std::max(0,searchNav.detailTextOffset+(base==kUp||base==kLeft?-1:1));
             }else if(base==kRed||base==kRecord){
                 if(searchNav.BeginTimer())searchNotice.clear();
             }else if(base==kBack||base==kInfo||base==kOk){
-                searchNav.BackFromEvent();searchNotice.clear();
+                searchNav.BackFromEvent();searchNotice.clear();clearSearchEpgArtwork();resetEpgDetail();
             }
         } else if (searchNav.page == SearchPage::PublicRecording) {
             if(base==k3){
@@ -6095,6 +6137,7 @@ private:
                         queueSearchRead(std::move(request));
                     }
                 } else if (searchNav.tab == SearchTab::Epg) {
+                    clearSearchEpgArtwork();resetEpgDetail();
                     searchEvent = globalSearch.epg[i]; searchNav.OpenEvent();
                 } else {
                     const std::string name = globalSearch.people[i].name;
@@ -7257,7 +7300,9 @@ public:
             (searchActive&&(searchPublicArtJob.valid()||searchPublicPortraitJob.valid()||searchThumbJob.valid()))||
             (recordingDetail&&(detailJob.valid()||detailArtworkJob.valid()||portraitJob.valid()))||
             (recordingsActive&&!browserDetails&&!browserDeleteConfirm&&(cardJob.valid()||genreJob.valid()))||
-            (timelineActive&&timelineDetails&&timelineArtworkJob.valid());
+            ((timelineActive&&timelineDetails||homeProgrammeDetails||
+              searchActive&&searchNav.page==suiteosd::SearchPage::Event)&&nativeHome.visibleWorkPending())||
+            (searchActive&&searchEpgArtJob.valid());
         return suiteosd::fastDispatch(pending);
     }
     ~cSuiteHome() override
@@ -7296,7 +7341,7 @@ public:
         nativeHome.retireDetail(std::move(detailJob));
         nativeHome.retireDetail(std::move(detailArtworkJob));
         nativeHome.retireDetail(std::move(portraitJob));
-        nativeHome.retireDetail(std::move(timelineArtworkJob));
+        clearSearchEpgArtwork();
         nativeHome.retireDetail(std::move(cardJob));nativeHome.retireDetail(std::move(publicFocusJob));
         nativeHome.closed();
         for(auto &entry:homePosterJobs)nativeHome.retireDetail(std::move(entry.second));
@@ -7479,7 +7524,7 @@ public:
             }
             ensureGenreRead();
         }
-        if(finishTimelineArtwork()&&osd)draw();
+        if(finishSearchEpgArtwork()&&osd)draw();
         const bool genreChanged=finishGenreRead();
         if(genreChanged&&osd&&recordingsActive)draw();
         const bool publicFocusChanged=finishPublicFocus();
@@ -7507,6 +7552,10 @@ public:
         if(!localEvictions.empty())cinematicComposites.eraseIf([&](const auto &key,const auto &){
             return std::find(localEvictions.begin(),localEvictions.end(),key.second)!=localEvictions.end();
         });
+        if(osd&&!epgDetailFocusKey.empty()&&
+            ((searchActive&&searchNav.page==suiteosd::SearchPage::Event)||
+             (!searchActive&&(homeProgrammeDetails||(timelineActive&&timelineDetails))))&&
+            std::find(localKeys.begin(),localKeys.end(),epgDetailFocusKey)!=localKeys.end())draw();
         if(homeDashboard){
             const bool any=homeChanged||cardChanged||graphicsChanged||publicFocusChanged||!localKeys.empty()||!posterChanged.empty();
             if(homeChanged||cardChanged||graphicsChanged||(!homeCollections.empty()&&any))draw();
@@ -7578,10 +7627,14 @@ public:
                     }
                     homeTimerConfirm=false;
                 }else if(base==kBack||base==kInfo)homeTimerConfirm=false;
+            }else if(epgDetailCastKey(base)){
+                // Cast selection stays in the event until closed.
+            }else if(base==kUp||base==kDown||base==kLeft||base==kRight){
+                epgDetailScroll=std::max(0,epgDetailScroll+(base==kUp||base==kLeft?-1:1));
             }else if(base==kRed||base==kRecord){
                 homeTimerConfirm=true;homeTimerNotice.clear();
             }else if(base==kYellow||base==kInfo||base==kBack||base==kOk){
-                homeProgrammeDetails=false;homeTimerNotice.clear();
+                homeProgrammeDetails=false;resetEpgDetail();homeTimerNotice.clear();
             }
             draw();return osContinue;
         }
@@ -7622,7 +7675,7 @@ public:
             if((base==kRecord||(homeProgrammeAction==2&&base==kOk))&&!(key&k_Repeat)){
                 if(p->timerScheduled){notice="Timer ist bereits vorhanden";draw();return osContinue;}
                 if(p->start<=0){notice="Keine Sendung ausgewählt";draw();return osContinue;}
-                homeProgrammeDetails=true;homeTimerConfirm=true;homeTimerNotice.clear();
+                resetEpgDetail();homeProgrammeDetails=true;homeTimerConfirm=true;homeTimerNotice.clear();
                 draw();return osContinue;
             }
             if(homeProgrammeAction){
@@ -7648,7 +7701,7 @@ public:
                 const auto result=action(nav.section==suiteosd::Navigation::kNew?
                     suiteosd::Activation::Recording:suiteosd::Activation::HomeCard);
                 if(result!=osContinue)return result;
-            }else if(selectedHomeProgramme())homeProgrammeDetails=true;
+            }else if(selectedHomeProgramme()){resetEpgDetail();homeProgrammeDetails=true;}
             draw();return osContinue;
         }
         if(base==kYellow&&nav.sideFocused&&(nav.sideIndex==4||nav.sideIndex==5)){

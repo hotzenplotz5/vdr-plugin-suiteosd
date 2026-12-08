@@ -243,7 +243,7 @@ public:
     CoreStatus publicRecordingArtwork(const CoreSearchRecording &row, std::string &bytes,
         std::string *assetId=nullptr,const std::string &knownAsset={},int *privateMaxAge=nullptr,
         const std::string &kind={},bool homePreview=false,const std::string &exactArtworkId={});
-    CoreStatus publicEpgArtwork(const CoreSearchEvent &event,std::string &bytes,bool homePreview=false);
+    CoreStatus publicEpgArtwork(const CoreSearchEvent &event,std::string &bytes,bool homePreview=false,bool preferred=false);
     CoreStatus publicHomePage(const std::string &backend, HomeKind kind, const std::string &key,
                         int limit, int offset, int year, CoreHomePage &page);
     CoreStatus publicSeriesPage(const std::string &backend,CoreHomePage &page,const std::atomic<bool> &cancel);

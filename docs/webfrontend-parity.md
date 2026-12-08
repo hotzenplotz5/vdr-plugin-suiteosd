@@ -121,6 +121,10 @@ Ausgewählte Person bleibt als Suchbegriff erhalten; beide getrennt autorisierte
 
 Web-Owner global-search.js; Public-v1 search card preferredArtworkId, personPortrait, artworkAvailable und bestehende GET Recording-/EPG-Artwork. Feste native Bildspalte, nur sichtbare Treffer, ein asynchroner fokussierter Bildauftrag; fehlende Bilder ändern keine Trefferzahl oder Navigation. EPG-only-Porträts ohne autorisierte Recording-Referenz und tatsächliche Bildvollständigkeit bleiben offen. HTTP-Fixture ergänzt; echte TV-Abnahme offen. Kodi/Plex-Vergleich nicht erneut verifiziert.
 
+## EPG-Detailanreicherung
+
+Bestehender TVScraper-GetScraperVideo/NativeHomeCache für lokale Home-/Timeline-Details und exakt korrelierte Suchereignisse (Backend, Kanal-ID, Event-ID, Start/Ende); bevorzugtes Public-v1 EPG-Artwork mit bestehender direkter Route als 404-Fallback im Suchdetail. Scrolltext, Mitwirkende per Blau/OK in bestehende Personensuche; native Timeranlage bleibt unverändert. Kein Rich-Cast im geprüften öffentlichen EPG-Detailvertrag, kein neuer Grant oder Provider. Modell-/HTTP-Fixture ergänzt; vollständige Remote-Metadaten- und echte TV-Abnahme offen.
+
 ## Akzeptanzmatrix OSD.8–11
 
 | Aspekt | Referenz / Prüfung |

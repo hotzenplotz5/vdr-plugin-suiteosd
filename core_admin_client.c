@@ -1461,11 +1461,11 @@ CoreStatus CoreAdminClient::publicRecordingArtwork(const CoreSearchRecording &ro
     bytes=std::move(image.body);
     return last_;
 }
-CoreStatus CoreAdminClient::publicEpgArtwork(const CoreSearchEvent &event,std::string &bytes,bool homePreview){
+CoreStatus CoreAdminClient::publicEpgArtwork(const CoreSearchEvent &event,std::string &bytes,bool homePreview,bool preferred){
     bytes.clear();
     if(!safeId(event.backendId)||event.channelId.empty()||event.eventId.empty())
         return (last_={false,0,"Ungültige EPG-Bildidentität"});
-    const auto path="/api/v1/epg/artwork?backendId="+queryEncode(event.backendId)+
+    const auto path=std::string(preferred?"/api/v1/epg/preferred-artwork?backendId=":"/api/v1/epg/artwork?backendId=")+queryEncode(event.backendId)+
         "&channelId="+queryEncode(event.channelId)+"&eventId="+queryEncode(event.eventId)+
         (homePreview?"&variant=home":"");
     const auto reply=request("GET",path,"","","","","",false,true);

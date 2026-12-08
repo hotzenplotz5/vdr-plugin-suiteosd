@@ -146,6 +146,18 @@ inline std::string RecordingDetailText(const DetailMetadata &data,const std::str
     return result;
 }
 
+// Native programme text remains available even when the optional scraper
+// returns no rich data. Do not mix Recording-only duration/size into EPG.
+inline std::string EpgDetailText(const DetailMetadata &data,const std::string &description)
+{
+    const auto facts=HeroFacts(data);
+    std::string result=facts.empty()?"":facts+"\n\n";
+    result+=data.overview.empty()?(description.empty()?"Keine EPG-Beschreibung vorhanden.":description):data.overview;
+    if(!data.overview.empty()&&!description.empty()&&description!=data.overview)
+        result+="\n\nEPG: "+description;
+    return result;
+}
+
 inline void AddCredit(DetailMetadata &data, PersonCredit credit)
 {
     if (credit.name.empty()) return;

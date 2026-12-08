@@ -59,6 +59,10 @@ int main()
     assert(HeroFacts(data)=="2004  ·  115 Min.  ·  Action  ·  Science-Fiction");
     assert(RecordingDetailText({}, "Beschreibung")=="Beschreibung");
     assert(RecordingDetailText({}, "")=="Keine Beschreibung vorhanden.");
+    assert(EpgDetailText({},"Sendungstext")=="Sendungstext");
+    DetailMetadata programme;programme.overview="Filminhalt";programme.release="2004-01-01";
+    assert(EpgDetailText(programme,"Sendungstext")=="2004\n\nFilminhalt\n\nEPG: Sendungstext");
+    assert(EpgDetailText(programme,"Filminhalt")=="2004\n\nFilminhalt");
     data.collectionName="Filmreihe";data.productionCountries={"Deutschland","Frankreich"};
     data.networks={"Arte"};data.voteCount=42;data.recordingDurationSeconds=3661;data.sizeMb=2048;
     const auto rich=RecordingDetailText(data,"Inhalt");

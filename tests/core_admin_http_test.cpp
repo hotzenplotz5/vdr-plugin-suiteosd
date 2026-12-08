@@ -321,7 +321,7 @@ int main() {
     len=sizeof(bindTo);
     assert(getsockname(pairFd,reinterpret_cast<sockaddr*>(&bindTo),&len)==0);
     std::thread pairMock([&]{
-        for(int i=0;i<63;++i){
+        for(int i=0;i<64;++i){
             const int fd=accept(pairFd,nullptr,nullptr);assert(fd>=0);
             const auto req=readRequest(fd);
             assert(!req.headers.count("cookie")&&!req.headers.count("x-csrf-token"));
@@ -479,6 +479,9 @@ int main() {
                     assert(req.headers.at("accept")=="image/png, image/jpeg, image/webp");
                     if(i==61)answer(fd,"epg preview","",200,"no-store");
                     else answer(fd,R"({"code":"permission_denied"})","",403);
+                }else if(i==63){
+                    assert(req.path=="/api/v1/epg/preferred-artwork?backendId=default&channelId=S19.2E-1-2-3&eventId=42&variant=home");
+                    answer(fd,"preferred epg preview","",200,"no-store");
                 }else if(i==40||i==41){
                     assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef?backendId=default");
                     answer(fd,i==40?R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","title":"Aktueller Titel","durationKnown":false,"durationSeconds":3600,"metadata":{"state":"absent","source":"none","settled":false}})":
@@ -687,6 +690,7 @@ int main() {
     suiteosd::CoreSearchEvent imageEvent;imageEvent.backendId="default";imageEvent.channelId="S19.2E-1-2-3";imageEvent.eventId="42";
     assert(reopened.publicEpgArtwork(imageEvent,imageBytes,true).ok&&imageBytes=="epg preview");
     assert(reopened.publicEpgArtwork(imageEvent,imageBytes,true).http==403&&imageBytes.empty());
+    assert(reopened.publicEpgArtwork(imageEvent,imageBytes,true,true).ok&&imageBytes=="preferred epg preview");
     pairMock.join();
     assert(suiteosd::loadDeviceProfile(vault,issuedCopy.origin,credential)&&credential.secret==issuedCopy.secret);
     pairingClient.setOrigin("https://other.invalid");
