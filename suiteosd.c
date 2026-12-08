@@ -481,6 +481,7 @@ PortraitReadback readRecordingPortrait(unsigned long serial,const std::string &k
 template<class T> void retireRecordingDetail(NativeHomeCache *,suiteosd::DispatchFuture<T>);
 class cSuiteReplayInfo final : public cOsdObject {
     NativeHomeCache *owner;
+    std::optional<suiteosd::NativeReplayPosition> openedReplayPosition;
     Recording recordingIdentity;
     suiteosd::DispatchFuture<RecordingDetailReadback> readJob;
     suiteosd::DispatchFuture<PortraitReadback> portraitJob;
@@ -643,7 +644,8 @@ class cSuiteReplayInfo final : public cOsdObject {
     }
 
 public:
-    explicit cSuiteReplayInfo(const cRecording *recording,NativeHomeCache *cache):owner(cache)
+    explicit cSuiteReplayInfo(const cRecording *recording,NativeHomeCache *cache,
+        std::optional<suiteosd::NativeReplayPosition> position={}):owner(cache),openedReplayPosition(position)
     {
         // Caller holds LOCK_RECORDINGS_READ. Copy everything before it ends.
         if (!recording) return;
@@ -713,7 +715,16 @@ public:
         box(0,0,1599,899,kBackground);
         box(0,0,1599,77,kSurface);
         label(36,25,"VDR Suite",bodyFont,kText,225);
-        label(286,25,sourceStatus.empty()?"WIEDERGABE / AUFNAHMEINFO":sourceStatus,bodyFont,kMuted,1100);
+        label(286,25,sourceStatus.empty()?"WIEDERGABE / AUFNAHMEINFO":sourceStatus,bodyFont,kMuted,openedReplayPosition?700:1100);
+        if(openedReplayPosition){
+            // Snapshot at Info entry, not a second playback timer.
+            const auto clock=[](int seconds){
+                char value[32];std::snprintf(value,sizeof(value),"%d:%02d:%02d",seconds/3600,(seconds/60)%60,seconds%60);
+                return std::string(value);
+            };
+            label(1010,25,clock(openedReplayPosition->positionSeconds)+" / "+
+                clock(openedReplayPosition->durationSeconds),smallFont,kText,400);
+        }
         label(1430,25,formatTime(time(nullptr)),bodyFont);
         suiteosd::DrawRecordingHero(view,width,height,titleFont,bodyFont,smallFont,
             detail,title,recorded,overview,heroFanart,heroPoster,descriptionScroll,&castNav,castCache,
@@ -783,17 +794,54 @@ public:
 
 class cSuiteReplayControl final : public cReplayControl {
     NativeHomeCache *owner;
+    using Clock=std::chrono::steady_clock;
+    Clock::time_point nextObservation{};
+    bool terminalObserved=false;
+    std::optional<suiteosd::NativeReplayPosition> observe(bool forced=false)
+    {
+        if(terminalObserved)return {};
+        const auto now=Clock::now();
+        if(!forced&&now<nextObservation)return {};
+        nextObservation=now+std::chrono::seconds(5);
+        // GetFrameNumber respects presentation order (including H264 B frames).
+        // The VDR control is used on its own main-thread callback only.
+        int current=-1,total=-1;
+        const bool measured=GetFrameNumber(current,total);
+        auto position=suiteosd::ObserveNativeReplayPosition(measured,current,total,FramesPerSecond());
+        if(position)suiteosd::homeTrace("native_replay_sample");
+        return position;
+    }
+    void observeTerminal()
+    {
+        if(terminalObserved)return;
+        // The base kStop/kBack path destroys its player synchronously.
+        // Capture before delegating, never substitute a stale sample as final.
+        const auto finalPosition=observe(true);
+        terminalObserved=true;
+        suiteosd::homeTrace(finalPosition?"native_replay_terminal_sample":"native_replay_terminal_unavailable");
+    }
 public:
     explicit cSuiteReplayControl(NativeHomeCache &cache):owner(&cache){}
+    ~cSuiteReplayControl() override {observeTerminal();}
+    eOSState ProcessKey(eKeys key) override
+    {
+        const auto base=static_cast<eKeys>(key&~(k_Repeat|k_Release));
+        if(key==kStop||key==kBack||key==kBlue)observeTerminal();
+        const auto result=cReplayControl::ProcessKey(key);
+        if(result==osEnd||result==osRecordings)observeTerminal();
+        else if(!terminalObserved)observe(base==kPause||base==kPlayPause);
+        return result;
+    }
     cOsdObject *GetInfo() override
     {
+        const auto position=observe(true);
         // As in VDR's default cReplayControl::GetInfo(), look up the
         // current replay by its canonical name, not a parallel player.
         LOCK_RECORDINGS_READ;
         const char *path = cReplayControl::LastReplayed();
         const cRecording *recording = path && Recordings ?
             Recordings->GetByName(path) : nullptr;
-        return recording ? new cSuiteReplayInfo(recording,owner) : nullptr;
+        return recording ? new cSuiteReplayInfo(recording,owner,position) : nullptr;
     }
 };
 

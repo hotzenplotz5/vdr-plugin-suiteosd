@@ -79,6 +79,12 @@ struct CoreSearchPerson {
     std::int64_t recordingCount = 0, epgCount = 0;
     std::string portraitRecordingId,portraitArtworkId;
 };
+// Existing authoritative Device progress read, including zero tombstone revision.
+struct CoreRecordingProgress {
+    std::int64_t revision=-1;
+    int positionSeconds=0, durationSeconds=-1;
+    bool hasProgress=false;
+};
 struct CorePersonSearch {
     std::vector<CoreSearchRecording> recordings;
     std::int64_t total = 0;
@@ -243,6 +249,7 @@ public:
     CoreStatus publicRecordingGenre(const CoreSearchRecording &row, CoreRecordingGenre &state);
     CoreStatus setPublicRecordingGenre(const CoreSearchRecording &row,const std::string &genreId,
                                        CoreRecordingGenre &state);
+    CoreStatus publicRecordingProgress(const CoreSearchRecording &row, CoreRecordingProgress &progress);
     CoreStatus publicRecordingDetail(const CoreSearchRecording &row, CoreSearchEvent &detail,
                                      bool nativeMatch = false);
     CoreStatus publicRecordingArtwork(const CoreSearchRecording &row, std::string &bytes,

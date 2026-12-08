@@ -2,6 +2,9 @@
 #define SUITEOSD_DETAIL_MODEL_H
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
+#include <optional>
 #include <cstdint>
 #include <set>
 #include <string>
@@ -15,6 +18,23 @@ namespace suiteosd {
 inline const char* MissingArtworkLabel(bool loading=false)
 {
     return loading ? "Artwork wird geladen …" : "No Artwork";
+}
+
+// A native player observation is neither elapsed wall time nor a saved resume
+// file. Unknown/invalid frame data must never become an explicit zero reset.
+struct NativeReplayPosition {
+    int positionSeconds=0, durationSeconds=0;
+};
+inline std::optional<NativeReplayPosition> ObserveNativeReplayPosition(
+    bool observed,int currentFrame,int totalFrame,double framesPerSecond)
+{
+    if(!observed||currentFrame<0||totalFrame<0||currentFrame>totalFrame||
+       !std::isfinite(framesPerSecond)||framesPerSecond<=0.0)return std::nullopt;
+    const double position=std::floor(currentFrame/framesPerSecond);
+    const double duration=std::ceil((static_cast<double>(totalFrame)+1.0)/framesPerSecond);
+    if(position>std::numeric_limits<int>::max()||
+       duration>std::numeric_limits<int>::max())return std::nullopt;
+    return NativeReplayPosition{static_cast<int>(position),static_cast<int>(duration)};
 }
 
 struct PersonCredit {

@@ -21,6 +21,21 @@ int main()
     using namespace suiteosd;
     assert(std::string(MissingArtworkLabel())=="No Artwork");
     assert(std::string(MissingArtworkLabel(true))=="Artwork wird geladen …");
+    auto pos=ObserveNativeReplayPosition(true,3000,90000,25.0);
+    assert(pos&&pos->positionSeconds==120&&pos->durationSeconds==3601);
+    pos=ObserveNativeReplayPosition(true,0,89999,25.0);
+    assert(pos&&pos->positionSeconds==0&&pos->durationSeconds==3600);
+    // NTSC/fractional rates and the last observed frame are not EOF evidence.
+    pos=ObserveNativeReplayPosition(true,2997,2997,29.97);
+    assert(pos&&pos->positionSeconds==100&&pos->durationSeconds==101);
+    assert(!ObserveNativeReplayPosition(false,0,89999,25.0));
+    assert(!ObserveNativeReplayPosition(true,-1,89999,25.0));
+    assert(!ObserveNativeReplayPosition(true,90000,89999,25.0));
+    assert(!ObserveNativeReplayPosition(true,1,-1,25.0));
+    assert(!ObserveNativeReplayPosition(true,1,100,0.0));
+    assert(!ObserveNativeReplayPosition(true,1,100,std::numeric_limits<double>::quiet_NaN()));
+    assert(!ObserveNativeReplayPosition(true,1,100,std::numeric_limits<double>::infinity()));
+    assert(!ObserveNativeReplayPosition(true,1,100,1e-20));
     DetailMetadata pending;
     pending.loading=true;
     assert(MetadataStatus(pending)=="Suite-Metadaten werden geladen …");

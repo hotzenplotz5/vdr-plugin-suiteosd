@@ -1280,6 +1280,31 @@ CoreStatus CoreAdminClient::setPublicRecordingGenre(const CoreSearchRecording &r
     state=std::move(next);return last_;
 }
 
+CoreStatus CoreAdminClient::publicRecordingProgress(const CoreSearchRecording &row,CoreRecordingProgress &progress) {
+    // In particular, a denied/invalid response cannot leave a previous valid revision
+    // usable for a different recording or server context.
+    progress={};
+    if(!hasDeviceCredential()||!safeId(row.backendId)||row.id.rfind("rec_",0)!=0||
+       !validPublicArtworkId(row.id.substr(4)))
+        return (last_={false,0,"Ungültige Aufnahme-ID oder Geräteanmeldung"});
+    const auto r=request("GET","/api/v1/recording-playback-sessions/progress?backendId="+
+        queryEncode(row.backendId)+"&recordingId="+queryEncode(row.id));
+    if(!status(r).ok)return last_;
+    const auto root=parse(r.body);
+    const auto revision=integerOf(root.get(),"revision"),position=integerOf(root.get(),"positionSeconds");
+    auto *has=field(root.get(),"hasProgress");
+    const auto duration=integerOf(root.get(),"durationSeconds");
+    json_object *durationField=nullptr;
+    const bool durationPresent=root&&json_object_object_get_ex(root.get(),"durationSeconds",&durationField);
+    if(stringOf(root.get(),"backendId")!=row.backendId||stringOf(root.get(),"recordingId")!=row.id||
+       revision<0||position<0||position>std::numeric_limits<int>::max()||
+       !has||!json_object_is_type(has,json_type_boolean)||boolOf(root.get(),"hasProgress")!=(position>0)||
+       !durationPresent||(durationField&&(!json_object_is_type(durationField,json_type_int)||
+           duration<=0||duration>std::numeric_limits<int>::max())))
+        return (last_={false,r.http,"Ungültiger Wiedergabefortschritt"});
+    progress={revision,static_cast<int>(position),static_cast<int>(duration),position>0};
+    return last_;
+}
 CoreStatus CoreAdminClient::publicRecordingDetail(const CoreSearchRecording &row,CoreSearchEvent &detail,bool nativeMatch) {
     if(!safeId(row.id)||row.id.compare(0,4,"rec_")!=0||row.backendId.empty())
         return (last_={false,0,"Ungültige Aufnahme-ID"});
