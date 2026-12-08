@@ -508,3 +508,9 @@ beide Revisionen, speichert bei Abschluss atomar Resume=0 und RecentlyWatched
 completed=true. Kein separater EOF-Callback im VDR behauptet: falls der
 Ausgabeprovider die letzte Frameposition nicht mehr liefert, wird kein
 Abschluss erfunden. Unit-/HTTP-Fixture ergänzt; reale TV-Abnahme offen.
+
+### OSD.16/17 – gemeinsame Resolute-Testpakete (08.12.2026)
+
+Vorheriger Produktstand: SuiteOSD 105bb25d496a13f5ccf1eb6f1b41ee7616ae59f5, [CI #354](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/48133776233) 14/14; realer Paketbau und Plugin-Load im isolierten Resolute-VDR 2.8.4 mit API 14 laut Joblog erfolgreich. Das Paket wurde bisher nicht aufbewahrt. Der bestehende Workflow bewahrt nun das bereits erfolgreich gebaute und geladene unsigned .deb mit Commit-Identität und SHA256SUMS auf (kein zusätzlicher Pflichtjob, kein PPA-Upload).
+
+Passender Core-Kandidat cc6b854f08ed97b777c2f055933fc3da2e0a2859 (enthält 2c9e855; bestehender Paketworkflow mit Herkunfts-/Prüfsummennachweis). Für Resolute/2.8.4: Daemon und optional vorhandener Backend-Agent aus dem vollständigen Resolute-Artefakt (gebaut mit 2.8.3-dev, ohne VDR-ABI-Paketabhängigkeit); **ausschließlich** SuiteBridge aus dem separaten 2.8.4-Plugin-Artefakt desselben Core-Commits; niemals die 2.8.3-SuiteBridge aus dem Vollartefakt auswählen. SuiteOSD aus dem 2.8.4-Artefakt dieser Workflow-Ausführung. Paketversionen unverändert, daher exakte SHA/Checksumme statt Versionsnummer zur Unterscheidung. Erst Artifacts/Build-Log prüfen. Keine PPA-Freigabe, keine automatische Installation und keine Änderung bestehender Host-Schutzmechanismen. Tatsächlicher Installationsweg hängt von vorhandener Paket-/manueller Herkunft und Host-Inventar ab. OSD.16/17 REAL-VDR/TV bleibt offen.

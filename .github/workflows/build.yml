@@ -124,6 +124,7 @@ jobs:
       # Package validation uses the real yaVDR development package, not
       # the runner's older distribution headers. No install on a real VDR.
       - name: Debian package and load against matching yaVDR Resolute ABI (non-gating diagnostic)
+        id: resolute_package
         continue-on-error: true
         timeout-minutes: 15
         run: |
@@ -131,7 +132,9 @@ jobs:
           package_src=$(mktemp -d "$RUNNER_TEMP/suiteosd-package.XXXXXX")
           trap 'rm -rf "$package_src"' EXIT
           git archive HEAD | tar -x -C "$package_src"
-          docker run --rm -e TARGET_VDR="${{ matrix.vdr }}" -v "$package_src:/src:ro" ubuntu:26.04 bash -euxc '
+          package_out="$RUNNER_TEMP/suiteosd-resolute-${{ matrix.vdr }}"
+          mkdir -p "$package_out"
+          docker run --rm -e TARGET_VDR="${{ matrix.vdr }}" -v "$package_src:/src:ro" -v "$package_out:/out" ubuntu:26.04 bash -euxc '
             export DEBIAN_FRONTEND=noninteractive
             apt-get update
             apt-get install -y ca-certificates software-properties-common
@@ -168,7 +171,19 @@ jobs:
             expected=$(dpkg-deb -f "$1" Version | sed "s/~dev/-dev/")
             printf "%s\n" "$version" | grep -F "suiteosd ($expected) - "
             echo "SUITEOSD_PACKAGE_LOAD=PASS api=$api"
+            install -m 0644 "$1" /out/
           '
+          printf 'source_commit=%s\nvdr_version=%s\n' "$GITHUB_SHA" "${{ matrix.vdr }}" > "$package_out/source-identity.txt"
+          (cd "$package_out" && sha256sum ./*.deb > SHA256SUMS)
+      - name: Preserve verified unsigned Resolute package (non-gating diagnostic)
+        if: steps.resolute_package.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: suiteosd-package-resolute-${{ matrix.vdr }}-experimental
+          path: ${{ runner.temp }}/suiteosd-resolute-${{ matrix.vdr }}/
+          retention-days: 7
+          if-no-files-found: warn
 
       # Diagnostic only: reuse the just-built plugin, no mandatory new check.
       - name: Native Home dispatch A/B timing (non-gating diagnostic)
