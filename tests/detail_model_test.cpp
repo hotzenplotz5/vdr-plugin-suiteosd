@@ -78,6 +78,12 @@ int main()
     assert(search.tab == SearchTab::Epg && search.offset == 0);
     search.CycleTab();
     assert(search.tab == SearchTab::Recordings);
+    assert(search.query=="Will Smith");
+    search.OpenEvent();search.timerConfirm=true;
+    assert(search.SelectPersonTab(SearchTab::Epg));
+    assert(search.page==SearchPage::Results&&!search.timerConfirm&&search.offset==0&&search.query=="Will Smith");
+    assert(!search.SelectPersonTab(SearchTab::Epg)&&!search.SelectPersonTab(SearchTab::People));
+    assert(search.SelectPersonTab(SearchTab::Recordings));
     search.Open();
     search.key = 26;
     search.Type();

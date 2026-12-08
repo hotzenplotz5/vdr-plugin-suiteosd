@@ -98,8 +98,17 @@ struct SearchNavigation {
         selected = std::clamp(selected + delta, 0, std::max(0, count-1));
     }
     int First() const { return selected / visibleRows * visibleRows; }
+    // A named-person search has two domains even when one has no hits.
+    // Switching domains must not open the keyboard or lose the query.
+    bool SelectPersonTab(SearchTab target) {
+        if(!person||target==SearchTab::People||tab==target)return false;
+        tab=target;page=SearchPage::Results;timerConfirm=false;detailTextOffset=0;
+        offset=selected=0;
+        return true;
+    }
     void CycleTab() {
-        tab = static_cast<SearchTab>((int(tab) + 1) % (person ? 2 : 3));
+        if(person){SelectPersonTab(tab==SearchTab::Recordings?SearchTab::Epg:SearchTab::Recordings);return;}
+        tab = static_cast<SearchTab>((int(tab) + 1) % 3);
         offset = selected = 0;
     }
     void NextPage() { offset += pageSize; selected = 0; }

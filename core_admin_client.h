@@ -89,6 +89,7 @@ struct CoreGlobalSearch {
     int limit = 0, offset = 0;
     bool recordingHasMore = false, epgHasMore = false;
     bool personProjection = false;
+    bool recordingsReady = false, epgReady = false;
 };
 
 // Exact correlation only; no title/date/folder heuristics or second index.
@@ -220,7 +221,8 @@ public:
     CoreStatus publicSearch(const std::string &backendId, const std::string &query,
                             bool epg, int limit, int offset, CoreGlobalSearch &results);
     CoreStatus publicPeopleSearch(const std::string &backendId, const std::string &query,
-                                  int limit, int offset, CoreGlobalSearch &results);
+                                  int limit, int offset, CoreGlobalSearch &results,
+                                  bool requirePersonProjection=true);
     CoreStatus publicManualMetadata(const CoreSearchRecording &row,CoreManualMetadata &state);
     CoreStatus publicMetadataCandidates(const std::string &backend,const std::string &query,
                                        const std::string &kind,CoreMetadataPage &page);

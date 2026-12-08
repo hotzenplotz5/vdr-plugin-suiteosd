@@ -1064,17 +1064,17 @@ CoreStatus CoreAdminClient::publicSearch(const std::string &backendId,const std:
             next.recordings.push_back(std::move(row));
         }
     }
-    if(epg){next.epgTotal=total;next.epgHasMore=boolOf(page,"hasMore");}
-    else{next.recordingTotal=total;next.recordingHasMore=boolOf(page,"hasMore");}
+    if(epg){next.epgReady=true;next.epgTotal=total;next.epgHasMore=boolOf(page,"hasMore");}
+    else{next.recordingsReady=true;next.recordingTotal=total;next.recordingHasMore=boolOf(page,"hasMore");}
     results=std::move(next);return last_;
 }
 CoreStatus CoreAdminClient::publicPeopleSearch(const std::string &backendId,const std::string &query,
-        int limit,int offset,CoreGlobalSearch &results) {
+        int limit,int offset,CoreGlobalSearch &results,bool requirePersonProjection) {
     CoreGlobalSearch recordings,epg;
     const auto recStatus=publicSearch(backendId,query,false,limit,offset,recordings);
     const auto epgStatus=publicSearch(backendId,query,true,limit,offset,epg);
-    const bool recOk=recStatus.ok&&recordings.personProjection;
-    const bool epgOk=epgStatus.ok&&epg.personProjection;
+    const bool recOk=recStatus.ok&&(!requirePersonProjection||recordings.personProjection);
+    const bool epgOk=epgStatus.ok&&(!requirePersonProjection||epg.personProjection);
     if(!recOk&&!epgOk){
         if(recStatus.ok||epgStatus.ok)
             return (last_={false,0,"Personenprojektion im Core nicht verfügbar"});
@@ -1082,7 +1082,9 @@ CoreStatus CoreAdminClient::publicPeopleSearch(const std::string &backendId,cons
     }
     CoreGlobalSearch next;
     next.query=query;next.backendId=backendId;next.limit=limit;next.offset=offset;
-    next.status=recOk&&epgOk?"ready":"partial";next.personProjection=true;
+    next.status=recOk&&epgOk?"ready":"partial";
+    next.recordingsReady=recOk;next.epgReady=epgOk;
+    next.personProjection=(recOk&&recordings.personProjection)||(epgOk&&epg.personProjection);
     std::map<std::string,CoreSearchPerson> people;
     auto add=[&](const auto &row,bool recording){
         if(row.personKey.empty()||row.person.empty())return;

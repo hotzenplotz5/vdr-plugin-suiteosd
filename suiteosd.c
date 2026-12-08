@@ -1229,7 +1229,7 @@ private:
         std::string origin, profile, query;
         suiteosd::CoreSearchRecording recording;
         int offset=0, selected=0;
-        bool epg=false, detail=false, people=false, home=false, resume=false;
+        bool epg=false, detail=false, people=false, namedPerson=false, home=false, resume=false;
         std::int64_t position=-1;
         std::vector<std::string> nativeNames;
         unsigned long generation=0;
@@ -5550,9 +5550,9 @@ private:
                     result.status=client.publicRecordingDetail(request.recording,result.detail,true);
                     if(result.status.ok)result.nativeId=suiteosd::matchNativeRecording(
                         request.recording,result.detail.nativeMatchProof,request.nativeNames);
-                }else if(request.people){
+                }else if(request.people||request.namedPerson){
                     result.status=client.publicPeopleSearch("default",request.query,
-                        suiteosd::SearchNavigation::pageSize,request.offset,result.results);
+                        suiteosd::SearchNavigation::pageSize,request.offset,result.results,!request.namedPerson);
                 }else{
                     result.status=client.publicSearch("default",request.query,request.epg,
                         suiteosd::SearchNavigation::pageSize,request.offset,result.results);
@@ -5646,7 +5646,21 @@ private:
         request.offset=searchNav.offset;
         request.epg=searchNav.tab==suiteosd::SearchTab::Epg;
         request.people=searchNav.tab==suiteosd::SearchTab::People;
+        request.namedPerson=searchNav.person;
         queueSearchRead(std::move(request));
+    }
+
+    void switchPersonSearchTab(suiteosd::SearchTab target)
+    {
+        if(!searchNav.SelectPersonTab(target))return;
+        clearSearchPublic();detailCastNav.Close();
+        // Both result pages were loaded on entry. Reuse an authorized first
+        // page immediately; otherwise request the first page of both domains.
+        // An in-flight detail must not reopen the previous domain.
+        const bool reuse=globalSearch.query==searchNav.query&&globalSearch.offset==0&&
+            globalSearch.recordingsReady&&globalSearch.epgReady;
+        if(reuse){invalidateSearchRead();searchNotice.clear();}
+        else fetchSearch();
     }
 
     void openSearch(const std::string &person = "")
@@ -5737,6 +5751,8 @@ private:
         using suiteosd::SearchTab;
         if (searchNav.page == SearchPage::Recording) {
             drawRecordingDetailPage(searchRecording);
+            if(searchNav.person&&!detailCastNav.active&&searchNotice.empty())
+                print(58,784,"Grün: EPG-Treffer dieser Person",fontSmall,kFocus,1480);
             if (!searchNotice.empty()) print(58, 784, searchNotice, fontSmall, kFocus, 1480);
             return;
         }
@@ -5771,7 +5787,7 @@ private:
             print(52,838,searchPublicCast.active?"OK: Person suchen · Links/Rechts: Auswahl":
                   "Pfeile: Text · Blau/Runter: Mitwirkende",fontBody,kFocus,810);
             print(865,838,searchPublicCast.active?"Hoch / Zurück: Details":
-                  "3: Bilder · Zurück: Suchergebnisse",fontSmall,kText,680);
+                  searchNav.person?"3: Bilder · Grün: EPG · Zurück":"3: Bilder · Zurück: Suchergebnisse",fontSmall,kText,680);
         } else if (searchNav.page == SearchPage::Event) {
             print(90, 120, searchEvent.title, fontTitle, kText, 1410);
             print(90, 198, (searchEvent.channelName.empty()?"":searchEvent.channelName+" · ")+searchEvent.subtitle, fontBody, kMuted, 1410);
@@ -5784,21 +5800,30 @@ private:
             if(int(lines.size())>suiteosd::SearchNavigation::detailVisibleLines)
                 print(90,733,"Text "+std::to_string(first+1)+"–"+std::to_string(end)+" / "+
                     std::to_string(lines.size())+" · Pfeile: Scrollen",fontSmall,kMuted,1410);
-            print(90, 768, searchNav.timerConfirm?"OK: Timer bestätigen · Zurück: Abbrechen":
-                  "Rot/Record: Lokalen Timer erstellen · Zurück: Suchergebnisse", fontBody, kFocus,1410);
+            print(90,768,searchNav.timerConfirm?"OK: Timer bestätigen · Zurück: Abbrechen":
+                  searchNav.person?"Rot/Record: Timer · Grün: Aufnahmen · Zurück: Suchergebnisse":
+                  "Rot/Record: Lokalen Timer erstellen · Zurück: Suchergebnisse",fontBody,kFocus,1410);
         } else {
             print(157, 108, searchNav.query, fontTitle, kText, 1350);
             const char *labels[] = {"Aufnahmen", "EPG", "Personen"};
             for (int i = 0; i < (searchNav.person ? 2 : 3); ++i) {
-                const int x = 157 + i * 230;
-                panel(x, 181, 210, 51, i == int(searchNav.tab), kCardAlt);
-                print(x + 16, 193, labels[i], fontBody, kText, 180);
+                const int w=searchNav.person?390:210;
+                const int x=157+i*(w+20);
+                panel(x,181,w,51,i==int(searchNav.tab),kCardAlt);
+                std::string label=labels[i];
+                if(searchNav.person){
+                    const bool ready=i==0?globalSearch.recordingsReady:globalSearch.epgReady;
+                    const auto total=i==0?globalSearch.recordingTotal:globalSearch.epgTotal;
+                    label+=" ("+(ready?std::to_string(total):"—")+")";
+                }
+                print(x+16,193,label,fontBody,kText,w-32);
             }
             const int count = searchCount();
             if (searchNav.tab != SearchTab::People) {
+                const bool ready=searchNav.tab==SearchTab::Epg?globalSearch.epgReady:globalSearch.recordingsReady;
                 const auto total = searchNav.tab == SearchTab::Epg ? globalSearch.epgTotal :
                     globalSearch.recordingTotal;
-                print(1080, 192, globalSearch.status=="ready"?std::to_string(total)+" Treffer":"Keine Ergebnisdaten", fontBody, kMuted, 420);
+                print(1080,192,ready?std::to_string(total)+" Treffer":"Keine Ergebnisdaten",fontBody,kMuted,420);
             }
             const int first = searchNav.First();
             for (int n = 0; n < suiteosd::SearchNavigation::visibleRows && first+n < count; ++n) {
@@ -5813,7 +5838,14 @@ private:
                 } else if (searchNav.tab == SearchTab::Epg) {
                     const auto &row = globalSearch.epg[i];
                     title = row.title;
-                    info = row.channelName + " · " + row.subtitle;
+                    std::time_t start{};
+                    const auto parsed=std::from_chars(row.startTime.data(),row.startTime.data()+row.startTime.size(),start);
+                    const auto when=parsed.ec==std::errc{}&&parsed.ptr==row.startTime.data()+row.startTime.size()&&start>0?
+                        recordingDate(start):row.startTime;
+                    info=when;
+                    if(!row.channelName.empty())info+=" · "+row.channelName;
+                    if(!row.person.empty())info+=" · "+row.person;
+                    if(!row.subtitle.empty())info+=" · "+row.subtitle;
                 } else {
                     const auto &row = globalSearch.people[i];
                     title = row.name;
@@ -5823,12 +5855,19 @@ private:
                 print(180, y+7, title, fontBody, kText, 1320);
                 print(180, y+38, info, fontSmall, kMuted, 1320);
             }
-            if (!count && searchNotice.empty())
-                print(180, 335, "Keine Treffer in dieser Ansicht", fontBody, kMuted);
-            print(157, 768, "OK: Öffnen · Grün: Treffergruppe · Rot: Neue Suche",
-                  fontSmall, kFocus, 1370);
-            print(157, 796, "Gelb/Blau: Vorherige/Nächste Seite · Pfeile: Auswahl · Zurück",
-                  fontSmall, kText, 1370);
+            if(!count){
+                const bool ready=searchNav.tab==SearchTab::Recordings?globalSearch.recordingsReady:
+                    searchNav.tab==SearchTab::Epg?globalSearch.epgReady:globalSearch.status=="ready"||globalSearch.status=="partial";
+                if(ready)print(180,335,"Keine Treffer in dieser Ansicht",fontBody,kMuted);
+                else if(searchNotice.empty())print(180,335,"Ergebnisdaten nicht verfügbar",fontBody,kMuted);
+            }
+            print(157,768,searchNav.person?
+                  (searchNav.tab==SearchTab::Recordings?"OK: Öffnen · Grün / Rechts: EPG · Rot: Neue Suche":
+                   "OK: Öffnen · Grün / Links: Aufnahmen · Rot: Neue Suche"):
+                  "OK: Öffnen · Grün: Treffergruppe · Rot: Neue Suche",fontSmall,kFocus,1370);
+            print(157,796,searchNav.person?
+                  "Gelb/Blau: Vorherige/Nächste Seite · Hoch/Runter: Auswahl · Zurück":
+                  "Gelb/Blau: Vorherige/Nächste Seite · Pfeile: Auswahl · Zurück",fontSmall,kText,1370);
         }
         if (!searchNotice.empty()) {
             fill(155, 837, 1538, 891, kSurface);
@@ -5858,6 +5897,9 @@ private:
             else if (base == kRight) searchNav.MoveKey(1,0);
             else if (base >= k0 && base <= k9) searchNav.query += char('0' + int(base-k0));
         } else if (searchNav.page == SearchPage::Recording) {
+            if(searchNav.person&&base==kGreen&&!detailCastNav.active){
+                switchPersonSearchTab(SearchTab::Epg);draw();return osContinue;
+            }
             if (handleDetailCast(base, &searchRecording)) return osContinue;
             if(base==kYellow){
                 const auto result=manageNativeRecording(searchRecording,searchNotice);
@@ -5884,6 +5926,8 @@ private:
                 }else if(base==kBack||base==kInfo){
                     searchNav.BackFromEvent();searchNotice.clear();
                 }
+            }else if(searchNav.person&&base==kGreen){
+                switchPersonSearchTab(SearchTab::Recordings);
             }else if(base==kUp||base==kDown||base==kLeft||base==kRight){
                 searchNav.ScrollDetailText(base==kUp||base==kLeft?-1:1,int(searchDetailLines().size()));
             }else if(base==kRed||base==kRecord){
@@ -5898,6 +5942,9 @@ private:
                 draw();return osContinue;
             }
             const auto &people=searchEvent.recordingMetadata.people;
+            if(searchNav.person&&base==kGreen&&!searchPublicCast.active){
+                switchPersonSearchTab(SearchTab::Epg);draw();return osContinue;
+            }
             if(searchPublicCast.active){
                 if(base==kBack||base==kInfo||base==kUp)searchPublicCast.Close();
                 else if(base==kLeft||base==kRight)searchPublicCast.Move(base==kLeft?-1:1,int(people.size()));
@@ -5919,6 +5966,10 @@ private:
                 invalidateSearchRead();
                 searchNav.Open();
                 searchNotice.clear();
+            } else if(searchNav.person&&(base==kGreen||base==kLeft||base==kRight)){
+                const auto target=base==kLeft?SearchTab::Recordings:base==kRight?SearchTab::Epg:
+                    searchNav.tab==SearchTab::Recordings?SearchTab::Epg:SearchTab::Recordings;
+                switchPersonSearchTab(target);
             } else if (base == kGreen) {
                 searchNav.CycleTab(); fetchSearch();
             } else if (base == kYellow && searchNav.offset > 0) {

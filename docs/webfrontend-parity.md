@@ -113,6 +113,10 @@ Web-Owner recordings2-metadata-view.js, vorhandenes Public-v1 preferredArtwork/i
 
 Web-Referenz: Core 6154180/604d51a, home-recording-discovery.js, readFreshRecordingMetadata. Kompakte Gruppen sofort anzeigen; pro unvollständiger Gruppe ein nachgelagerter GET-Readback einer repräsentativen Folge mit bestehender Geräte-Autorisierung. Poster-ID und Serientitel aus derselben Detailantwort, kein eigener TMDb-Resolver, keine native Pfad-Heuristik. Manuelle Seriencover behalten Priorität. Auswahl/Scrollen und offene Serienansichten bleiben über opaque Gruppenschlüssel verknüpft. HTTP-Fixture ergänzt; Ausführung/BUILD/PRODUCTION-INTEGRATION/REAL-VDR/TV NOT_VERIFIED.
 
+## Personensuche: Aufnahmen und EPG
+
+Ausgewählte Person bleibt als Suchbegriff erhalten; beide getrennt autorisierten Public-v1-Ergebnisbereiche und ihre jeweiligen Gesamtzahlen sind im selben Ergebnisbild erreichbar. Grün bzw. Links/Rechts wechseln Bereich, auch ohne Treffer; die erste Seite wird bei vollständigem Readback ohne neuen HTTP-Auftrag verwendet. Grün aus Details wechselt bei inaktivem Cast/Timerdialog. EPG-Zeit/Sender/Titel/Person, native Timeraktion unverändert. Teilfehler bleiben sichtbar und werden nicht als 0 Treffer dargestellt. Generic-Search-Owner unverändert, kein neuer Grant oder zweiter Matcher. Navigation/HTTP-Fixture ergänzt; echte TV-Abnahme offen.
+
 ## Akzeptanzmatrix OSD.8–11
 
 | Aspekt | Referenz / Prüfung |

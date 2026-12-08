@@ -553,9 +553,12 @@ int main() {
     assert(reopened.publicPeopleSearch("default","Will Smith",20,0,publicResults).ok);
     assert(publicResults.people.size()==1&&publicResults.people[0].name=="Will Smith");
     assert(publicResults.people[0].recordingCount==1&&publicResults.people[0].epgCount==1);
+    assert(publicResults.recordingsReady&&publicResults.epgReady&&publicResults.recordingTotal==1&&publicResults.epgTotal==1);
+    assert(publicResults.recordings[0].title=="I, Robot"&&publicResults.epg[0].title=="Film");
     const auto partial=reopened.publicPeopleSearch("default","Will Smith",20,0,publicResults);
     assert(partial.ok&&partial.message.find("permission_denied")!=std::string::npos);
     assert(publicResults.status=="partial"&&publicResults.people.size()==1&&publicResults.people[0].epgCount==0);
+    assert(publicResults.recordingsReady&&!publicResults.epgReady);
     suiteosd::CoreSearchRecording imageRow;imageRow.id="rec_0123456789abcdef0123456789abcdef";imageRow.backendId="default";
     std::string imageBytes;
     std::string assetId;
