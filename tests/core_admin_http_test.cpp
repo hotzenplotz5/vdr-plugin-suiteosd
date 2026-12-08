@@ -321,7 +321,7 @@ int main() {
     len=sizeof(bindTo);
     assert(getsockname(pairFd,reinterpret_cast<sockaddr*>(&bindTo),&len)==0);
     std::thread pairMock([&]{
-        for(int i=0;i<73;++i){
+        for(int i=0;i<74;++i){
             const int fd=accept(pairFd,nullptr,nullptr);assert(fd>=0);
             const auto req=readRequest(fd);
             assert(!req.headers.count("cookie")&&!req.headers.count("x-csrf-token"));
@@ -491,13 +491,14 @@ int main() {
                     if(i==67)answer(fd,R"({"code":"permission_denied"})","",403);
                     else if(i==65)answer(fd,R"({"items":[{"kind":"recording","recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"Teil eins","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}}],"page":{"offset":0,"limit":1,"totalCount":2,"hasMore":true}})");
                     else answer(fd,R"({"items":[{"kind":"recording","recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"Teil zwei","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}}],"page":{"offset":1,"limit":1,"totalCount":2,"hasMore":false}})");
-                }else if(i>=68&&i<=72){
+                }else if(i>=68&&i<=73){
                     assert(req.method=="GET"&&req.body.empty());
                     assert(req.path=="/api/v1/recording-playback-sessions/progress?backendId=default&recordingId=rec_0123456789abcdef0123456789abcdef");
-                    if(i==68)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","hasProgress":true,"positionSeconds":120,"revision":7,"durationSeconds":3600,"resumeSupport":"profile_dependent"})");
+                    if(i==68)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","hasProgress":true,"positionSeconds":120,"revision":7,"playbackAccountRevision":3,"durationSeconds":3600,"resumeSupport":"profile_dependent"})");
                     else if(i==69)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","hasProgress":false,"positionSeconds":0,"revision":8,"durationSeconds":null,"resumeSupport":"profile_dependent"})");
                     else if(i==70)answer(fd,R"({"backendId":"other","recordingId":"rec_0123456789abcdef0123456789abcdef","hasProgress":true,"positionSeconds":30,"revision":9,"durationSeconds":3600})");
                     else if(i==71)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","hasProgress":true,"positionSeconds":0,"revision":9,"durationSeconds":3600})");
+                    else if(i==72)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","hasProgress":true,"positionSeconds":30,"revision":9,"playbackAccountRevision":null,"durationSeconds":3600})");
                     else answer(fd,R"({"code":"permission_denied"})","",403);
                 }else if(i==40||i==41){
                     assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef?backendId=default");
@@ -732,11 +733,12 @@ int main() {
     assert(reopened.publicHomePage("default",suiteosd::HomeKind::MovieCollection,movieKey,1,0,2026,movieMembers).http==403);
     suiteosd::CoreRecordingProgress progress;
     assert(reopened.publicRecordingProgress(imageRow,progress).ok&&progress.revision==7&&
-        progress.hasProgress&&progress.positionSeconds==120&&progress.durationSeconds==3600);
+        progress.hasProgress&&progress.positionSeconds==120&&progress.durationSeconds==3600&&progress.playbackAccountRevision==3);
     assert(reopened.publicRecordingProgress(imageRow,progress).ok&&progress.revision==8&&
-        !progress.hasProgress&&progress.positionSeconds==0&&progress.durationSeconds==-1);
+        !progress.hasProgress&&progress.positionSeconds==0&&progress.durationSeconds==-1&&progress.playbackAccountRevision==-1);
     assert(!reopened.publicRecordingProgress(imageRow,progress).ok&&progress.revision==-1);
     assert(!reopened.publicRecordingProgress(imageRow,progress).ok&&progress.revision==-1);
+    assert(!reopened.publicRecordingProgress(imageRow,progress).ok&&progress.revision==-1&&progress.playbackAccountRevision==-1);
     assert(reopened.publicRecordingProgress(imageRow,progress).http==403&&progress.revision==-1);
     auto invalidProgressRow=imageRow;invalidProgressRow.id="rec_invalid";
     assert(!reopened.publicRecordingProgress(invalidProgressRow,progress).ok&&progress.revision==-1);

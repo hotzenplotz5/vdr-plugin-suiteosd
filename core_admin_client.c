@@ -1292,6 +1292,9 @@ CoreStatus CoreAdminClient::publicRecordingProgress(const CoreSearchRecording &r
     if(!status(r).ok)return last_;
     const auto root=parse(r.body);
     const auto revision=integerOf(root.get(),"revision"),position=integerOf(root.get(),"positionSeconds");
+    const auto accountRevision=integerOf(root.get(),"playbackAccountRevision");
+    json_object *accountField=nullptr;
+    const bool accountPresent=root&&json_object_object_get_ex(root.get(),"playbackAccountRevision",&accountField);
     auto *has=field(root.get(),"hasProgress");
     const auto duration=integerOf(root.get(),"durationSeconds");
     json_object *durationField=nullptr;
@@ -1299,10 +1302,11 @@ CoreStatus CoreAdminClient::publicRecordingProgress(const CoreSearchRecording &r
     if(stringOf(root.get(),"backendId")!=row.backendId||stringOf(root.get(),"recordingId")!=row.id||
        revision<0||position<0||position>std::numeric_limits<int>::max()||
        !has||!json_object_is_type(has,json_type_boolean)||boolOf(root.get(),"hasProgress")!=(position>0)||
+       (accountPresent&&(!accountField||!json_object_is_type(accountField,json_type_int)||accountRevision<0))||
        !durationPresent||(durationField&&(!json_object_is_type(durationField,json_type_int)||
            duration<=0||duration>std::numeric_limits<int>::max())))
         return (last_={false,r.http,"Ungültiger Wiedergabefortschritt"});
-    progress={revision,static_cast<int>(position),static_cast<int>(duration),position>0};
+    progress={revision,accountRevision,static_cast<int>(position),static_cast<int>(duration),position>0};
     return last_;
 }
 CoreStatus CoreAdminClient::publicRecordingDetail(const CoreSearchRecording &row,CoreSearchEvent &detail,bool nativeMatch) {

@@ -81,7 +81,7 @@ struct CoreSearchPerson {
 };
 // Existing authoritative Device progress read, including zero tombstone revision.
 struct CoreRecordingProgress {
-    std::int64_t revision=-1;
+    std::int64_t revision=-1, playbackAccountRevision=-1;
     int positionSeconds=0, durationSeconds=-1;
     bool hasProgress=false;
 };
