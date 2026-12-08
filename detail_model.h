@@ -24,6 +24,7 @@ inline const char* MissingArtworkLabel(bool loading=false)
 // file. Unknown/invalid frame data must never become an explicit zero reset.
 struct NativeReplayPosition {
     int positionSeconds=0, durationSeconds=0;
+    bool lastFrame=false;
 };
 inline std::optional<NativeReplayPosition> ObserveNativeReplayPosition(
     bool observed,int currentFrame,int totalFrame,double framesPerSecond)
@@ -34,7 +35,16 @@ inline std::optional<NativeReplayPosition> ObserveNativeReplayPosition(
     const double duration=std::ceil((static_cast<double>(totalFrame)+1.0)/framesPerSecond);
     if(position>std::numeric_limits<int>::max()||
        duration>std::numeric_limits<int>::max())return std::nullopt;
-    return NativeReplayPosition{static_cast<int>(position),static_cast<int>(duration)};
+    return NativeReplayPosition{static_cast<int>(position),static_cast<int>(duration),currentFrame==totalFrame};
+}
+// Last frame alone is not completion. Require the native control's automatic
+// terminal result, normal forward playback and a finished recording.
+inline std::optional<NativeReplayPosition> NativeTerminalProgress(
+    std::optional<NativeReplayPosition> sample,bool automaticEnd,bool normalForward,bool finishedRecording)
+{
+    if(sample&&sample->lastFrame&&automaticEnd&&normalForward&&finishedRecording)
+        sample->positionSeconds=sample->durationSeconds;
+    return sample;
 }
 
 struct PersonCredit {

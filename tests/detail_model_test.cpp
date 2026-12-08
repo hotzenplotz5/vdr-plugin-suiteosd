@@ -27,7 +27,14 @@ int main()
     assert(pos&&pos->positionSeconds==0&&pos->durationSeconds==3600);
     // NTSC/fractional rates and the last observed frame are not EOF evidence.
     pos=ObserveNativeReplayPosition(true,2997,2997,29.97);
-    assert(pos&&pos->positionSeconds==100&&pos->durationSeconds==101);
+    assert(pos&&pos->positionSeconds==100&&pos->durationSeconds==101&&pos->lastFrame);
+    assert(NativeTerminalProgress(pos,true,true,true)->positionSeconds==101);
+    assert(NativeTerminalProgress(pos,false,true,true)->positionSeconds==100);
+    assert(NativeTerminalProgress(pos,true,false,true)->positionSeconds==100);
+    assert(NativeTerminalProgress(pos,true,true,false)->positionSeconds==100);
+    const auto nearEnd=ObserveNativeReplayPosition(true,2996,2997,29.97);
+    assert(nearEnd&&!nearEnd->lastFrame&&NativeTerminalProgress(nearEnd,true,true,true)->positionSeconds==99);
+    assert(!NativeTerminalProgress(std::nullopt,true,true,true));
     assert(!ObserveNativeReplayPosition(false,0,89999,25.0));
     assert(!ObserveNativeReplayPosition(true,-1,89999,25.0));
     assert(!ObserveNativeReplayPosition(true,90000,89999,25.0));

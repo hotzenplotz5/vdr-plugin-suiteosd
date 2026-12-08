@@ -491,3 +491,20 @@ before the stop-key switch. A Stop/Back/Blue key therefore only supplies a
 pre-dispatch sample; the native terminal result osEnd/osRecordings confirms
 when to write it. Inactive replay is sampled before the base callback, if
 available, without claiming verified EOF or substituting an old sample.
+
+### OSD.16 – konservativer Abschluss am tatsächlich erreichten letzten Frame
+
+Core 2c9e85530da73e2918376019b9027e024aa2ae32 und SuiteOSD: VDR 2.8.4
+`dvbplayer.c` (GetFrameNumber, GetReplayMode, Action), `menu.c`
+(ProcessKey: inactive -> osRecordings) und `recording.c`
+(GetRecordingTimerId) sind die nativen Referenzen. Nur eine aktuelle
+exakte letzte Frameposition beim inaktiven Replay, kNone, normalem
+Vorwärtsmodus, bestätigtem osRecordings und ohne lokalen RecordControl
+oder VDR-Timerdatei ergibt eine terminale Meldung mit position=duration.
+Normale Stop-Taste, Zeitsuche, Trickmode, laufende Aufnahme und fehlender
+Frame bleiben Teilfortschritt bzw. unbekannt; kein Prozent-/Sekundenschwellwert.
+Der Core prüft weiterhin den einmaligen exakten SuiteBridge-Nachweis und
+beide Revisionen, speichert bei Abschluss atomar Resume=0 und RecentlyWatched
+completed=true. Kein separater EOF-Callback im VDR behauptet: falls der
+Ausgabeprovider die letzte Frameposition nicht mehr liefert, wird kein
+Abschluss erfunden. Unit-/HTTP-Fixture ergänzt; reale TV-Abnahme offen.

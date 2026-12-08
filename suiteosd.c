@@ -844,7 +844,8 @@ class cSuiteReplayControl final : public cReplayControl {
         if(!baselineJob.valid())return;
         // Never block the VDR control thread or obtain a new baseline after
         // the terminal position: that could overwrite another client's write.
-        if(!position||position->positionSeconds<=0||position->positionSeconds>=position->durationSeconds||
+        if(!position||position->positionSeconds<=0||position->positionSeconds>position->durationSeconds||
+           (position->positionSeconds==position->durationSeconds&&!position->lastFrame)||
            gProfileRevision.load()!=historyProfileRevision||
            baselineJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready){
             historyCancel->store(true);retireRecordingDetail(owner,std::move(baselineJob));return;
@@ -911,10 +912,21 @@ public:
         // VDR 2.8.x intercepts keys in TimeSearchProcess before Stop().
         // Capture while the player exists, but do not finish the history
         // merely because a key that could stop was pressed.
-        const bool mayEnd=key==kStop||key==kBack||key==kBlue||!Active();
+        const bool inactive=!Active();
+        const bool mayEnd=key==kStop||key==kBack||key==kBlue||inactive;
         const auto before=mayEnd?observe(true):std::optional<suiteosd::NativeReplayPosition>{};
+        bool play=false,forward=false;int speed=0;
+        const bool automatic=inactive&&key==kNone&&before&&before->lastFrame;
+        const bool normalForward=automatic&&GetReplayMode(play,forward,speed)&&play&&forward&&speed==-1;
+        bool finished=false;
+        if(normalForward&&!cRecordControls::GetRecordControl(nativePath.c_str())){
+            // VDR also records a timer marker for shared recording directories.
+            const auto timer=GetRecordingTimerId(nativePath.c_str());
+            finished=!*timer||!**timer;
+        }
         const auto result=cReplayControl::ProcessKey(key);
-        if(result==osEnd||result==osRecordings)observeTerminal(before);
+        if(result==osEnd||result==osRecordings)
+            observeTerminal(suiteosd::NativeTerminalProgress(before,automatic&&result==osRecordings,normalForward,finished));
         else if(!terminalObserved&&!mayEnd)observe(base==kPause||base==kPlayPause);
         return result;
     }

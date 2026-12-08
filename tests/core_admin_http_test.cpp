@@ -321,7 +321,7 @@ int main() {
     len=sizeof(bindTo);
     assert(getsockname(pairFd,reinterpret_cast<sockaddr*>(&bindTo),&len)==0);
     std::thread pairMock([&]{
-        for(int i=0;i<77;++i){
+        for(int i=0;i<79;++i){
             const int fd=accept(pairFd,nullptr,nullptr);assert(fd>=0);
             const auto req=readRequest(fd);
             assert(!req.headers.count("cookie")&&!req.headers.count("x-csrf-token"));
@@ -341,7 +341,7 @@ int main() {
                     answer(fd,R"({"deviceId":"device-a","credentialId":"cred-a","credentialSecret":"secret-a"})","",201);
                 }
             }else{
-                assert(req.method==((i==44||i==45||i==46||i==48||i==49||i==50||i==51||i==53||i==56||i==57||(i>=74&&i<=76))?"POST":"GET"));
+                assert(req.method==((i==44||i==45||i==46||i==48||i==49||i==50||i==51||i==53||i==56||i==57||(i>=74&&i<=78))?"POST":"GET"));
                 assert(req.headers.at("authorization")=="VDR-Suite-Device cred-a.secret-a");
                 assert(!req.headers.count("x-vdr-suite-pairing-token"));
                 if(i<7){
@@ -500,18 +500,20 @@ int main() {
                     else if(i==71)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","hasProgress":true,"positionSeconds":0,"revision":9,"durationSeconds":3600})");
                     else if(i==72)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","hasProgress":true,"positionSeconds":30,"revision":9,"playbackAccountRevision":null,"durationSeconds":3600})");
                     else answer(fd,R"({"code":"permission_denied"})","",403);
-                }else if(i>=74&&i<=76){
+                }else if(i>=74&&i<=78){
                     assert(req.method=="POST"&&req.path=="/api/v1/recording-playback-sessions/progress");
                     assert(req.body.find("\"backendId\":\"default\"")!=std::string::npos);
                     assert(req.body.find("\"recordingId\":\"rec_0123456789abcdef0123456789abcdef\"")!=std::string::npos);
                     assert(req.body.find("\"expectedRevision\":7")!=std::string::npos);
                     assert(req.body.find("\"playbackAccountRevision\":3")!=std::string::npos);
                     assert(req.body.find("\"nativeDurationSeconds\":3600")!=std::string::npos);
-                    assert(req.body.find("\"positionSeconds\":240")!=std::string::npos);
+                    assert(req.body.find(i>=77?"\"positionSeconds\":3600":"\"positionSeconds\":240")!=std::string::npos);
                     assert(req.body.find("sessionId")==std::string::npos&&req.body.find("nativeId")==std::string::npos);
                     if(i==74)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","positionSeconds":240,"hasProgress":true,"revision":8,"replayed":false})");
                     else if(i==75)answer(fd,R"({"error":{"code":"recording_progress_revision_conflict"}})","",409);
-                    else answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","positionSeconds":240,"hasProgress":true,"revision":9,"replayed":false})");
+                    else if(i==76)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","positionSeconds":240,"hasProgress":true,"revision":9,"replayed":false})");
+                    else if(i==77)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","positionSeconds":0,"hasProgress":false,"revision":8,"replayed":false})");
+                    else answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","positionSeconds":0,"hasProgress":true,"revision":8,"replayed":false})");
                 }else if(i==40||i==41){
                     assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef?backendId=default");
                     answer(fd,i==40?R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","title":"Aktueller Titel","durationKnown":false,"durationSeconds":3600,"metadata":{"state":"absent","source":"none","settled":false}})":
@@ -761,6 +763,9 @@ int main() {
     assert(reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{240,3600},"native-op-1").ok);
     assert(reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{240,3600},"native-op-2").http==409);
     assert(!reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{240,3600},"native-op-3").ok);
+    assert(!reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{3600,3600},"native-not-attested").ok);
+    assert(reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{3600,3600,true},"native-completed").ok);
+    assert(!reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{3600,3600,true},"native-invalid-readback").ok);
     pairMock.join();
     assert(suiteosd::loadDeviceProfile(vault,issuedCopy.origin,credential)&&credential.secret==issuedCopy.secret);
     pairingClient.setOrigin("https://other.invalid");
