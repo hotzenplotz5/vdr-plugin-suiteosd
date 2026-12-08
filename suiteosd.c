@@ -484,6 +484,12 @@ class cSuiteReplayInfo final : public cOsdObject {
     Recording recordingIdentity;
     suiteosd::DispatchFuture<RecordingDetailReadback> readJob;
     suiteosd::DispatchFuture<PortraitReadback> portraitJob;
+    suiteosd::DispatchFuture<PortraitReadback> galleryJob;
+    std::shared_ptr<std::atomic<bool>> galleryCancel=std::make_shared<std::atomic<bool>>(false);
+    suiteosd::Artwork galleryImage;
+    bool galleryOpen=false,galleryDenied=false;
+    int galleryIndex=0;
+    std::string galleryAttempt,galleryNotice;
     suiteosd::CoreSearchRecording canonicalRow;
     std::string portraitOrigin,portraitProfile;
     bool portraitDenied=false;
@@ -555,6 +561,87 @@ class cSuiteReplayInfo final : public cOsdObject {
         }
     }
 
+    void closeGallery()
+    {
+        galleryOpen=false;galleryCancel->store(true);
+        retireRecordingDetail(owner,std::move(galleryJob));
+        galleryImage={};galleryAttempt.clear();galleryNotice.clear();
+    }
+    void requestGalleryImage()
+    {
+        if(!galleryOpen||galleryDenied||galleryJob.valid()||canonicalRow.id.empty()||
+           detail.gallery.empty())return;
+        const auto id=detail.gallery[galleryIndex].id;
+        if(id.empty()||galleryAttempt==id)return;
+        galleryAttempt=id;galleryNotice="Bild wird geladen …";
+        const int w=std::min(1024,X(1420)),h=std::min(1024,Y(600));
+        const auto stopped=galleryCancel;
+        try{
+            galleryJob=suiteosd::dispatchAsync("replay_gallery_submit",
+                [id,row=canonicalRow,origin=portraitOrigin,profile=portraitProfile,stopped,w,h]{
+                    auto result=readRecordingPortrait(0,id,id,row,origin,profile,stopped,w,h);
+                    if(!stopped->load())suiteosd::ExpandArtwork(result.image,w,h);
+                    return result;
+                },stopped);
+        }catch(const std::exception &){galleryNotice="Bild konnte nicht geladen werden";}
+    }
+    void renderGallery()
+    {
+        requestGalleryImage();
+        box(0,0,1599,899,kBackground);box(0,0,1599,77,kSurface);
+        label(36,25,"VDR Suite",bodyFont,kText,225);
+        label(286,25,"WIEDERGABE / AUFNAHMEBILDER",bodyFont,kMuted,1100);
+        label(90,105,detail.title.empty()?title:detail.title,titleFont,kText,1420);
+        if(!galleryDenied&&!detail.gallery.empty()){
+            const auto &item=detail.gallery[galleryIndex];
+            label(90,170,item.label+" · "+std::to_string(galleryIndex+1)+" / "+
+                std::to_string(detail.gallery.size()),bodyFont,kMuted,1420);
+            if(galleryImage.valid()){
+                cImage image(cSize(galleryImage.width,galleryImage.height),galleryImage.argb.data());
+                view->DrawImage(cPoint(X(90)+(X(1420)-galleryImage.width)/2,
+                                       Y(215)+(Y(600)-galleryImage.height)/2),image);
+            }
+        }
+        label(90,780,galleryNotice,bodyFont,kFocus,1420);
+        label(90,837,"Links/Rechts: Bilder · Blau: Neu laden · Zurück: Details",bodyFont,kText,1420);
+        {suiteosd::SlowScope flush("FLUSH","replay_gallery");view->Flush();}
+    }
+    void openGallery()
+    {
+        closeGallery();galleryCancel=std::make_shared<std::atomic<bool>>(false);
+        galleryOpen=true;galleryIndex=0;
+        galleryNotice=detail.gallery.empty()?"Keine weiteren Bilder verfügbar":"Bild wird geladen …";
+        requestGalleryImage();
+    }
+    bool finishGalleryImage()
+    {
+        if(!galleryJob.valid()||galleryJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+        try{
+            auto result=galleryJob.get();
+            if(result.denied){
+                galleryDenied=true;galleryImage={};detail.gallery.clear();
+                galleryNotice="Bildzugriff nicht autorisiert";
+            }else if(!detail.gallery.empty()&&result.key==detail.gallery[galleryIndex].id){
+                galleryImage=std::move(result.image);
+                galleryNotice=galleryImage.valid()?"":"Bild nicht verfügbar";
+                galleryAttempt=result.key;
+            }else galleryAttempt.clear();
+        }catch(const std::exception &){galleryNotice="Bild konnte nicht geladen werden";}
+        return galleryOpen;
+    }
+    void galleryKey(eKeys base)
+    {
+        if(base==kBack||base==kInfo||base==k3||base==kOk)closeGallery();
+        else if(!galleryDenied&&!detail.gallery.empty()){
+            if(base==kLeft||base==kRight){
+                const int next=suiteosd::NextDetailArtworkIndex(galleryIndex,int(detail.gallery.size()),base==kLeft?-1:1);
+                if(next!=galleryIndex){
+                    galleryIndex=next;galleryImage={};galleryAttempt.clear();galleryNotice="Bild wird geladen …";
+                }
+            }else if(base==kBlue&&!galleryJob.valid())galleryAttempt.clear();
+        }
+    }
+
 public:
     explicit cSuiteReplayInfo(const cRecording *recording,NativeHomeCache *cache):owner(cache)
     {
@@ -582,6 +669,7 @@ public:
         suiteosd::SlowScope slow("MENU","replay_info_close",50000);
         cancel->store(true);retireRecordingDetail(owner,std::move(readJob));
         retireRecordingDetail(owner,std::move(portraitJob));
+        closeGallery();
         delete view;
         delete titleFont;
         delete bodyFont;
@@ -620,6 +708,7 @@ public:
     {
         suiteosd::SlowScope slow("RENDER","replay_info",50000);
         if (!view) return;
+        if(galleryOpen){renderGallery();return;}
         requestPortrait();
         box(0,0,1599,899,kBackground);
         box(0,0,1599,77,kSurface);
@@ -633,10 +722,10 @@ public:
         label(56,837,castNav.active ? "OK: Person suchen · Links/Rechts: Auswahl" :
               "OK / Info / Zurück: Wiedergabe",bodyFont,kFocus,820);
         label(925,837,castNav.active ? "Hoch / Zurück: Details" :
-              "Runter / Blau: Personen",bodyFont,kText,610);
+              (detail.gallery.empty()?"Runter / Blau: Personen":"Blau: Personen · 3: Bilder"),bodyFont,kText,610);
         {suiteosd::SlowScope flush("FLUSH","replay_info");view->Flush();}
     }
-    bool NeedsFastResponse() override {return cOsdObject::NeedsFastResponse()||suiteosd::fastDispatch(readJob.valid()||portraitJob.valid());}
+    bool NeedsFastResponse() override {return cOsdObject::NeedsFastResponse()||suiteosd::fastDispatch(readJob.valid()||portraitJob.valid()||galleryJob.valid());}
     eOSState ProcessKey(eKeys key) override
     {
         const eKeys base = static_cast<eKeys>(key & ~k_Repeat);
@@ -658,6 +747,13 @@ public:
             }catch(const std::exception &){portraitDenied=true;}
             Render();
         }
+        const bool galleryChanged=finishGalleryImage();
+        if(galleryOpen){
+            if(base!=kNone){galleryKey(base);Render();}
+            else if(galleryChanged)Render();
+            return osContinue;
+        }
+        if(base==k3&&!detail.gallery.empty()&&!galleryDenied){openGallery();Render();return osContinue;}
         if (castNav.active) {
             if (base == kOk && castNav.selected >= 0 && castNav.selected < int(detail.people.size())) {
                 if (cRemote::CallPlugin("suiteosd")) {

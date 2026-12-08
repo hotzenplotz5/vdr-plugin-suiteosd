@@ -59,6 +59,11 @@ int main()
     assert(HeroFacts(data)=="2004  ·  115 Min.  ·  Action  ·  Science-Fiction");
     assert(RecordingDetailText({}, "Beschreibung")=="Beschreibung");
     assert(RecordingDetailText({}, "")=="Keine Beschreibung vorhanden.");
+    assert(NextDetailArtworkIndex(0,0,1)==0);
+    assert(NextDetailArtworkIndex(0,1,-1)==0);
+    assert(NextDetailArtworkIndex(0,3,-1)==2);
+    assert(NextDetailArtworkIndex(2,3,1)==0);
+    assert(NextDetailArtworkIndex(1,3,1)==2);
     assert(EpgDetailText({},"Sendungstext")=="Sendungstext");
     DetailMetadata programme;programme.overview="Filminhalt";programme.release="2004-01-01";
     assert(EpgDetailText(programme,"Sendungstext")=="2004\n\nFilminhalt\n\nEPG: Sendungstext");

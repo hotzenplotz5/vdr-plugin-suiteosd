@@ -20,6 +20,17 @@ struct DetailArtwork {
     std::string id,label,orientation;
 };
 
+// Circular selection shared by recording and replay galleries. Empty
+// collections have no selectable image; never index an empty vector.
+inline int NextDetailArtworkIndex(int current,int count,int direction)
+{
+    if(count<=0)return 0;
+    current=std::clamp(current,0,count-1);
+    if(direction<0)return current==0?count-1:current-1;
+    if(direction>0)return current==count-1?0:current+1;
+    return current;
+}
+
 // Own values only. No borrowed VDR or TVScraper pointers survive a service call.
 struct DetailMetadata {
     std::string title, episode, overview, release, fanartPath, posterPath;
