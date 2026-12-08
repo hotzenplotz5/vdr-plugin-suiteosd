@@ -6293,7 +6293,7 @@ private:
         if(!next)return;
         const auto card=*next;seriesRepairAttempted.insert(card.key);
         const auto id=rail.requestId;
-        const auto origin=gCoreUrl,profile=deviceProfilePath();
+        const std::string origin=gCoreUrl,profile=deviceProfilePath();
         const auto cancel=detailCancel;
         try{
             seriesRepairJob=suiteosd::dispatchAsync("series_repair",[card,id,origin,profile,cancel]{
