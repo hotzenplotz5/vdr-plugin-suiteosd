@@ -41,7 +41,9 @@ public:
             if(std::strcmp(s,"Suite timer fixture")==0){
                 if(y==260*Height()/900)fixtureSearch="fixture_timer_search_result";
                 else if(y==120*Height()/900)fixtureSearch="fixture_timer_detail";
-            }else if(std::strcmp(s,"Aufnahme programmiert")==0)fixtureSearch="fixture_timer_created";
+            }else if(std::strcmp(s,"Actor recording fixture")==0)fixtureSearch="fixture_named_recording";
+            else if(std::strcmp(s,"Fixture Actor · Schauspiel")==0)fixtureSearch="fixture_epg_cast";
+            else if(std::strcmp(s,"Aufnahme programmiert")==0)fixtureSearch="fixture_timer_created";
             else if(std::strcmp(s,"Ein Timer für diese Sendung ist bereits vorhanden")==0||
                     std::strcmp(s,"Ein entsprechender Timer ist bereits vorhanden")==0)
                 fixtureSearch="fixture_timer_duplicate";
@@ -57,6 +59,8 @@ public:
                 fixtureTimerMenu="fixture_native_timer_editor";
             if(std::strcmp(s,"Konfliktprüfung nicht verfügbar")==0)
                 fixtureConflictUnavailable=true;
+            if(std::strcmp(s,"Delete timer?")==0)
+                fixtureTimerMenu="fixture_native_timer_delete_confirm";
             if(std::strcmp(s,"Fixture native search timers")==0)
                 fixtureTimerMenu="fixture_epgsearch_direct";
             else if(std::strcmp(s,"Fixture native search child")==0)

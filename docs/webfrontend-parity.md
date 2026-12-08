@@ -125,6 +125,10 @@ Web-Owner global-search.js; Public-v1 search card preferredArtworkId, personPort
 
 Bestehender TVScraper-GetScraperVideo/NativeHomeCache für lokale Home-/Timeline-Details und exakt korrelierte Suchereignisse (Backend, Kanal-ID, Event-ID, Start/Ende); bevorzugtes Public-v1 EPG-Artwork mit bestehender direkter Route als 404-Fallback im Suchdetail. Scrolltext, Mitwirkende per Blau/OK in bestehende Personensuche; native Timeranlage bleibt unverändert. Kein Rich-Cast im geprüften öffentlichen EPG-Detailvertrag, kein neuer Grant oder Provider. Modell-/HTTP-Fixture ergänzt; vollständige Remote-Metadaten- und echte TV-Abnahme offen.
 
+## Native Timer-/Suchtimerabnahme
+
+VDR 2.8.4: vorhandene native cMenuTimers::Delete (Gelb) und Interface::Confirm (OK/Back). Isolierte Runtime-Fixture erweitert um Abbruch, bestätigte Löschung, LSTT-Readback. epgsearch Upstream 0118b412: cMenuEPGSearchExt, cMenuSearchActions, cMenuSearchResultsForSearch, cMenuSearchEdit Directory/Select und cMenuConflictCheck über vorhandene native Owner. Keine HTTP-Timerverwaltung. Reale epgsearch-Installation und vollständige TV-Bedienung NOT_VERIFIED; bisherige Fixture prüft native Menüübergabe, nicht echte Suchlogik.
+
 ## Akzeptanzmatrix OSD.8–11
 
 | Aspekt | Referenz / Prüfung |

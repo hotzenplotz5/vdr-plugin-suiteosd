@@ -146,12 +146,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.server.hold:
             self.server.blocked.set()
             self.server.release.wait(12)
+        if path=="/api/v1/search/recordings" and self.server.timer_fixture and q.get("query")==["Fixture Actor"]:
+            return reply({"personProjectionVersion":1,"items":[{"kind":"recording","backendId":"default",
+                "recordingId":f"rec_{1:032x}","title":"Actor recording fixture","matchedPerson":"Fixture Actor",
+                "matchedRole":"actor","personKey":"fixture actor\nactor"}],
+                "page":{"offset":0,"limit":20,"totalCount":1,"hasMore":False}})
         if path=="/api/v1/search/epg" and self.server.timer_fixture:
             good=self.server.timer_fixture
             stale={**good,"title":"Stale timer fixture",
                    "startTime":str(int(good["startTime"])+1)}
-            return reply({"items":[good,stale],"page":{"offset":0,"limit":20,
+            return reply({"personProjectionVersion":1,"items":[good,stale],"page":{"offset":0,"limit":20,
                           "totalCount":2,"hasMore":False}})
+        if path in ("/api/v1/epg/preferred-artwork","/api/v1/epg/artwork") and self.server.timer_fixture:
+            return reply(png)
         if path.startswith("/api/v1/recordings/"):
             fields=path.split("/")
             rid=fields[4]
@@ -522,6 +529,7 @@ def measure(mode):
             assert svdrp("PUTE "+str(epg_file))==250
             core.timer_fixture={"kind":"epg","backendId":"default","channelId":channel,
                 "eventId":"12345","title":"Suite timer fixture","channelName":"RTL",
+                "matchedPerson":"Fixture Actor","matchedRole":"actor","personKey":"fixture actor\nactor",
                 "startTime":str(start_time),"endTime":str(start_time+1800)}
             assert svdrp("LSTT ID")==550
             open_home()
@@ -546,9 +554,32 @@ def measure(mode):
             key("Ok");stage("fixture_timer_stale",start)
             assert svdrp_reply("LSTT ID")== (code,rows)
             print("NATIVE_SEARCH_TIMER PASS cancel, create, duplicate, stale event, native LSTT readback",flush=True)
+            # From the EPG event, select its actual projected person.
+            # Both result domains must remain reachable without a new query.
+            key("Back");key("Up")
+            start=cursor()
+            key("Ok");stage("fixture_timer_detail",start)
+            start=cursor()
+            key("Blue");stage("fixture_epg_cast",start)
+            start=cursor()
+            key("Ok");stage("fixture_named_recording",start)
+            with core.lock:
+                reads=tuple(core.requests[path] for path in ("/api/v1/search/recordings","/api/v1/search/epg"))
+            start=cursor()
+            key("Right");stage("fixture_timer_search_result",start)
+            start=cursor()
+            key("Ok");stage("fixture_timer_detail",start)
+            start=cursor()
+            key("Green");stage("fixture_named_recording",start)
+            with core.lock:
+                assert reads==tuple(core.requests[path] for path in ("/api/v1/search/recordings","/api/v1/search/epg"))
+                assert core.requests["/api/v1/epg/preferred-artwork"]>0
+            start=cursor()
+            key("Back");stage("fixture_timer_detail",start)
+            key("Back");key("Back")
+            print("NATIVE_EPG_PERSON PASS EPG cast, both result tabs, detail switch and parent return",flush=True)
             # VDR, not SuiteHome, owns the following menu keys.
             # Verify the Suite skin output and actual VDR timer state.
-            key("Back");key("Back")
             start=cursor()
             assert svdrp("HITK Timers")==250
             stage("fixture_native_timer_active",start)
@@ -570,7 +601,23 @@ def measure(mode):
             assert svdrp("HITK Back")==250
             stage("fixture_native_timer_active",start)
             assert svdrp_reply("LSTT ID")== (code,rows)
-            print("NATIVE_TIMER_MENU PASS Suite columns, missing optional epgsearch, native toggle, editor and readback",flush=True)
+            # Exercise the actual native confirmation dialog and VDR deletion.
+            start=cursor()
+            assert svdrp("HITK Yellow")==250
+            stage("fixture_native_timer_delete_confirm",start)
+            start=cursor()
+            assert svdrp("HITK Back")==250
+            stage("fixture_native_timer_active",start)
+            assert svdrp_reply("LSTT ID")== (code,rows)
+            start=cursor()
+            assert svdrp("HITK Yellow")==250
+            stage("fixture_native_timer_delete_confirm",start)
+            assert svdrp("HITK Ok")==250
+            deadline=time.monotonic()+5
+            while svdrp("LSTT ID")!=550:
+                assert time.monotonic()<deadline,"confirmed native timer was not deleted"
+                time.sleep(0.05)
+            print("NATIVE_TIMER_MENU PASS Suite columns, missing optional epgsearch, native toggle, editor, delete cancel/confirm and readback",flush=True)
         if search_owner_fixture:
             # No epgsearchonly wrapper is loaded. A real VDR menu from the
             # named owner must open, not its general MainMenuAction.
