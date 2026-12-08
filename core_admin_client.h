@@ -44,6 +44,8 @@ struct CoreSearchRecording {
     std::string id, backendId, nativeId, title, subtitle, startTime;
     std::string person, role, character, matchReason, artworkUrl, personKey;
     std::string preferredArtworkId, description;
+    bool artworkAvailable=false;
+    std::string portraitRecordingId,portraitArtworkId;
 };
 struct CoreMetadataCandidate {
     std::string kind,providerId,externalNamespace,externalId,parentExternalId;
@@ -70,10 +72,12 @@ struct CoreSearchEvent {
     DetailMetadata recordingMetadata;
     std::string posterArtworkId, fanartArtworkId;
     std::string metadataSeriesTitle,metadataProviderTitle,metadataContentKind;
+    bool artworkAvailable=false;
 };
 struct CoreSearchPerson {
     std::string name, role, imageUrl;
     std::int64_t recordingCount = 0, epgCount = 0;
+    std::string portraitRecordingId,portraitArtworkId;
 };
 struct CorePersonSearch {
     std::vector<CoreSearchRecording> recordings;
@@ -239,6 +243,7 @@ public:
     CoreStatus publicRecordingArtwork(const CoreSearchRecording &row, std::string &bytes,
         std::string *assetId=nullptr,const std::string &knownAsset={},int *privateMaxAge=nullptr,
         const std::string &kind={},bool homePreview=false,const std::string &exactArtworkId={});
+    CoreStatus publicEpgArtwork(const CoreSearchEvent &event,std::string &bytes,bool homePreview=false);
     CoreStatus publicHomePage(const std::string &backend, HomeKind kind, const std::string &key,
                         int limit, int offset, int year, CoreHomePage &page);
     CoreStatus publicSeriesPage(const std::string &backend,CoreHomePage &page,const std::atomic<bool> &cancel);

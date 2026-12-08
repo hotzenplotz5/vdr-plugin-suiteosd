@@ -238,6 +238,12 @@ CoreSearchRecording readSearchRecording(json_object *entry) {
     row.description=stringOf(entry,"description");
     const auto id=stringOf(entry,"preferredArtworkId");
     if(validPublicArtworkId(id))row.preferredArtworkId=id;
+    row.artworkAvailable=boolOf(entry,"artworkAvailable");
+    auto *portrait=field(entry,"personPortrait");
+    const auto portraitRecording=stringOf(portrait,"recordingId"),portraitAsset=stringOf(portrait,"artworkId");
+    if(portraitRecording.rfind("rec_",0)==0&&validPublicArtworkId(portraitRecording.substr(4))&&validPublicArtworkId(portraitAsset)){
+        row.portraitRecordingId=portraitRecording;row.portraitArtworkId=portraitAsset;
+    }
     auto *metadata = field(entry, "metadata");
     auto *presentation = field(metadata, "presentation");
     const auto title = stringOf(presentation, "title");
@@ -1054,6 +1060,7 @@ CoreStatus CoreAdminClient::publicSearch(const std::string &backendId,const std:
             row.role=stringOf(item,"matchedRole");
             row.matchReason=stringOf(item,"matchReason");
             row.personKey=stringOf(item,"personKey");
+            row.artworkAvailable=boolOf(item,"artworkAvailable");
             if(row.eventId.empty()||row.channelId.empty()||row.title.empty()||
                row.startTime.empty()||row.endTime.empty())return invalid();
             next.epg.push_back(std::move(row));
@@ -1093,7 +1100,16 @@ CoreStatus CoreAdminClient::publicPeopleSearch(const std::string &backendId,cons
         if(recording)++person.recordingCount;else ++person.epgCount;
     };
     if(recOk){
-        for(const auto &row:recordings.recordings)add(row,true);
+        for(const auto &row:recordings.recordings){
+            add(row,true);
+            if(!row.personKey.empty()&&!row.person.empty()&&!row.portraitArtworkId.empty()){
+                auto &person=people[row.personKey];
+                if(person.portraitArtworkId.empty()){
+                    person.portraitRecordingId=row.portraitRecordingId;
+                    person.portraitArtworkId=row.portraitArtworkId;
+                }
+            }
+        }
         next.recordingTotal=recordings.recordingTotal;
         next.recordingHasMore=recordings.recordingHasMore;
         next.recordings=std::move(recordings.recordings);
@@ -1445,6 +1461,18 @@ CoreStatus CoreAdminClient::publicRecordingArtwork(const CoreSearchRecording &ro
     bytes=std::move(image.body);
     return last_;
 }
+CoreStatus CoreAdminClient::publicEpgArtwork(const CoreSearchEvent &event,std::string &bytes,bool homePreview){
+    bytes.clear();
+    if(!safeId(event.backendId)||event.channelId.empty()||event.eventId.empty())
+        return (last_={false,0,"Ungültige EPG-Bildidentität"});
+    const auto path="/api/v1/epg/artwork?backendId="+queryEncode(event.backendId)+
+        "&channelId="+queryEncode(event.channelId)+"&eventId="+queryEncode(event.eventId)+
+        (homePreview?"&variant=home":"");
+    const auto reply=request("GET",path,"","","","","",false,true);
+    if(!status(reply).ok)return last_;
+    bytes=reply.body;return last_;
+}
+
 namespace {
 bool readHierarchy(json_object *obj,CoreSeriesHierarchy &out){
     CoreSeriesHierarchy value;

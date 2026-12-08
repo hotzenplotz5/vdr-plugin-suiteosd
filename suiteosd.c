@@ -1319,6 +1319,19 @@ private:
     suiteosd::DispatchFuture<RecordingDetailImage> searchPublicArtJob;
     suiteosd::DispatchFuture<PortraitReadback> searchPublicPortraitJob;
     bool searchPublicDenied=false;
+    struct SearchThumbnailTarget {
+        std::string key;
+        suiteosd::CoreSearchRecording recording;
+        suiteosd::CoreSearchEvent epg;
+        bool event=false;
+    };
+    struct SearchThumbnailReadback {
+        std::string key;
+        suiteosd::Artwork image;
+    };
+    suiteosd::DispatchFuture<SearchThumbnailReadback> searchThumbJob;
+    std::shared_ptr<std::atomic<bool>> searchThumbCancel=std::make_shared<std::atomic<bool>>(false);
+    std::map<std::string,suiteosd::Artwork> searchThumbs;
     struct SearchFrame {
         suiteosd::SearchNavigation nav;
         suiteosd::CorePersonSearch person;
@@ -1535,6 +1548,7 @@ private:
         for(const auto &v:detailCastCache)total+=bytes(v.second);
         total+=bytes(searchPublicArt.poster)+bytes(searchPublicArt.fanart)+bytes(detailGalleryImage);
         for(const auto &v:searchPublicPortraits)total+=bytes(v.second);
+        for(const auto &v:searchThumbs)total+=bytes(v.second);
         total+=bytes(photoBackdrop);
         for(const auto &v:photoThumbnails)total+=bytes(v.second);
         return total;
@@ -5527,8 +5541,16 @@ private:
         return changed;
     }
 
+    void clearSearchThumbnails()
+    {
+        searchThumbCancel->store(true);
+        nativeHome.retireDetail(std::move(searchThumbJob));
+        searchThumbCancel=std::make_shared<std::atomic<bool>>(false);
+        searchThumbs.clear();
+    }
     void invalidateSearchRead()
     {
+        clearSearchThumbnails();
         ++searchGeneration;
         searchQueued=false;
     }
@@ -5737,6 +5759,76 @@ private:
         return false;
     }
 
+    SearchThumbnailTarget searchThumbnailTarget(int index) const
+    {
+        using suiteosd::SearchTab;
+        SearchThumbnailTarget target;
+        if(index<0||index>=searchCount())return target;
+        if(searchNav.tab==SearchTab::Recordings){
+            const auto &row=globalSearch.recordings[index];
+            if(row.preferredArtworkId.empty()&&!row.artworkAvailable)return target;
+            target.recording=row;
+        }else if(searchNav.tab==SearchTab::Epg){
+            const auto &row=globalSearch.epg[index];
+            if(!row.artworkAvailable)return target;
+            target.event=true;target.epg=row;
+            target.key="epg\n"+row.backendId+"\n"+row.channelId+"\n"+row.eventId+"\n"+row.startTime;
+            return target;
+        }else{
+            const auto &person=globalSearch.people[index];
+            if(person.portraitRecordingId.empty()||person.portraitArtworkId.empty())return target;
+            target.recording.backendId=globalSearch.backendId;
+            target.recording.id=person.portraitRecordingId;
+            target.recording.preferredArtworkId=person.portraitArtworkId;
+        }
+        const auto &row=target.recording;
+        if(row.id.empty()||row.backendId.empty())return {};
+        target.key="rec\n"+row.backendId+"\n"+row.id+"\n"+row.preferredArtworkId;
+        return target;
+    }
+
+    void requestSearchThumbnail()
+    {
+        if(!searchActive||searchNav.page!=suiteosd::SearchPage::Results||searchThumbJob.valid())return;
+        SearchThumbnailTarget target;
+        const int first=searchNav.First();
+        const int count=std::max(0,std::min(suiteosd::SearchNavigation::visibleRows,searchCount()-first));
+        suiteosd::HomeFocusedFirst(first,count,searchNav.selected,[&](int i){
+            if(!target.key.empty())return;
+            auto next=searchThumbnailTarget(i);
+            if(!next.key.empty()&&!searchThumbs.count(next.key))target=std::move(next);
+        });
+        if(target.key.empty())return;
+        const std::string origin=gCoreUrl,profile=deviceProfilePath();
+        const auto cancel=searchThumbCancel;
+        const int w=std::min(1024,X(96)),h=std::min(1024,Y(65));
+        const auto key=target.key;
+        try{
+            searchThumbJob=suiteosd::dispatchAsync("search_thumb",[target=std::move(target),origin,profile,cancel,w,h]{
+                SearchThumbnailReadback result;result.key=target.key;
+                suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
+                if(cancel->load()||!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved))return result;
+                std::string bytes;
+                const auto status=target.event?client.publicEpgArtwork(target.epg,bytes,true):
+                    client.publicRecordingArtwork(target.recording,bytes,nullptr,{},nullptr,{},true,target.recording.preferredArtworkId);
+                if(status.ok&&!bytes.empty()&&!cancel->load())
+                    result.image=suiteosd::LoadArtworkBytes(bytes,w,h);
+                return result;
+            },cancel);
+        }catch(const std::exception &){searchThumbs.emplace(key,suiteosd::Artwork{});}
+    }
+
+    bool finishSearchThumbnail()
+    {
+        if(!searchThumbJob.valid()||searchThumbJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+        try{
+            auto result=searchThumbJob.get();
+            if(!searchThumbCancel->load()&&!result.key.empty())searchThumbs[result.key]=std::move(result.image);
+        }catch(const std::exception &){return false;}
+        requestSearchThumbnail();
+        return searchActive&&searchNav.page==suiteosd::SearchPage::Results;
+    }
+
     std::vector<std::string> searchDetailLines() const
     {
         const auto text=searchNav.page==suiteosd::SearchPage::PublicRecording?
@@ -5825,6 +5917,7 @@ private:
                     globalSearch.recordingTotal;
                 print(1080,192,ready?std::to_string(total)+" Treffer":"Keine Ergebnisdaten",fontBody,kMuted,420);
             }
+            requestSearchThumbnail();
             const int first = searchNav.First();
             for (int n = 0; n < suiteosd::SearchNavigation::visibleRows && first+n < count; ++n) {
                 const int i = first+n, y = 253+n*83;
@@ -5852,8 +5945,15 @@ private:
                     info = row.role + " · " + std::to_string(row.recordingCount) + " Aufnahmen · " +
                         std::to_string(row.epgCount) + " EPG (diese Seite)";
                 }
-                print(180, y+7, title, fontBody, kText, 1320);
-                print(180, y+38, info, fontSmall, kMuted, 1320);
+                // Fixed image slot: missing/loading artwork never moves the
+                // title, focus or row height. Only authorized bytes are drawn.
+                fill(168,y+4,265,y+68,kBackground);
+                const auto target=searchThumbnailTarget(i);
+                const auto image=searchThumbs.find(target.key);
+                if(image!=searchThumbs.end()&&image->second.valid())homePicture(image->second,168,y+4,98,65);
+                else print(192,y+22,"—",fontSmall,kMuted,48);
+                print(282,y+7,title,fontBody,kText,1215);
+                print(282,y+38,info,fontSmall,kMuted,1215);
             }
             if(!count){
                 const bool ready=searchNav.tab==SearchTab::Recordings?globalSearch.recordingsReady:
@@ -7154,7 +7254,7 @@ public:
         const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
         const bool pending=detailGalleryJob.valid()||hierarchyEditJob.valid()||metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||seriesRepairJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
             ((dashboard||searchActive)&&searchJob.valid())||
-            (searchActive&&(searchPublicArtJob.valid()||searchPublicPortraitJob.valid()))||
+            (searchActive&&(searchPublicArtJob.valid()||searchPublicPortraitJob.valid()||searchThumbJob.valid()))||
             (recordingDetail&&(detailJob.valid()||detailArtworkJob.valid()||portraitJob.valid()))||
             (recordingsActive&&!browserDetails&&!browserDeleteConfirm&&(cardJob.valid()||genreJob.valid()))||
             (timelineActive&&timelineDetails&&timelineArtworkJob.valid());
@@ -7186,6 +7286,7 @@ public:
             suiteosd::homePerf.apiRequests.load()-startApiRequests,cachePixelBytes());
         detailCancel->store(true);
         searchPublicCancel->store(true);
+        clearSearchThumbnails();
         nativeHome.retireDetail(std::move(searchPublicArtJob));nativeHome.retireDetail(std::move(searchPublicPortraitJob));
         genreCancel->store(true);nativeHome.retireDetail(std::move(genreJob));
         nativeHome.retireDetail(std::move(genreEditJob));
@@ -7300,6 +7401,7 @@ public:
         bool metadataChanged=false;
         if(seenRecordingRevision!=nativeHome.recordingRevision()){
             seenRecordingRevision=nativeHome.recordingRevision();metadataChanged=true;
+            clearSearchThumbnails();
             ++detailGeneration;recordingDetailImages.clear();detailCastCache.clear();++detailCastSerial;detailPortraitDenied=false;cinematicComposites.clear();recordingMeta.clear();cancelGenreRead();
             publicFocusPreviews.clear();focusPending=true;
             for(auto &entry:homeRails){entry.second.attempted=false;entry.second.loading=false;entry.second.requestId=0;}
@@ -7354,7 +7456,9 @@ public:
         }
         const bool searchResultChanged=finishSearchRead();
         const bool searchArtworkChanged=finishSearchPublicArtwork();
-        const bool searchChanged=searchResultChanged||searchArtworkChanged;
+        const bool searchThumbChanged=finishSearchThumbnail();
+        const bool searchChanged=searchResultChanged||searchArtworkChanged||searchThumbChanged||
+            (metadataChanged&&searchActive&&searchNav.page==suiteosd::SearchPage::Results);
         const bool canonicalDetailChanged=finishRecordingDetail();
         const bool artworkChanged=finishRecordingArtwork();
         const bool portraitChanged=finishRecordingPortrait();

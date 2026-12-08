@@ -117,6 +117,10 @@ Web-Referenz: Core 6154180/604d51a, home-recording-discovery.js, readFreshRecord
 
 Ausgewählte Person bleibt als Suchbegriff erhalten; beide getrennt autorisierten Public-v1-Ergebnisbereiche und ihre jeweiligen Gesamtzahlen sind im selben Ergebnisbild erreichbar. Grün bzw. Links/Rechts wechseln Bereich, auch ohne Treffer; die erste Seite wird bei vollständigem Readback ohne neuen HTTP-Auftrag verwendet. Grün aus Details wechselt bei inaktivem Cast/Timerdialog. EPG-Zeit/Sender/Titel/Person, native Timeraktion unverändert. Teilfehler bleiben sichtbar und werden nicht als 0 Treffer dargestellt. Generic-Search-Owner unverändert, kein neuer Grant oder zweiter Matcher. Navigation/HTTP-Fixture ergänzt; echte TV-Abnahme offen.
 
+## Bilder der Suchergebnisse
+
+Web-Owner global-search.js; Public-v1 search card preferredArtworkId, personPortrait, artworkAvailable und bestehende GET Recording-/EPG-Artwork. Feste native Bildspalte, nur sichtbare Treffer, ein asynchroner fokussierter Bildauftrag; fehlende Bilder ändern keine Trefferzahl oder Navigation. EPG-only-Porträts ohne autorisierte Recording-Referenz und tatsächliche Bildvollständigkeit bleiben offen. HTTP-Fixture ergänzt; echte TV-Abnahme offen. Kodi/Plex-Vergleich nicht erneut verifiziert.
+
 ## Akzeptanzmatrix OSD.8–11
 
 | Aspekt | Referenz / Prüfung |

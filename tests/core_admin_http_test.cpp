@@ -321,7 +321,7 @@ int main() {
     len=sizeof(bindTo);
     assert(getsockname(pairFd,reinterpret_cast<sockaddr*>(&bindTo),&len)==0);
     std::thread pairMock([&]{
-        for(int i=0;i<61;++i){
+        for(int i=0;i<63;++i){
             const int fd=accept(pairFd,nullptr,nullptr);assert(fd>=0);
             const auto req=readRequest(fd);
             assert(!req.headers.count("cookie")&&!req.headers.count("x-csrf-token"));
@@ -361,11 +361,11 @@ int main() {
                     answer(fd,R"({"code":"permission_denied"})","",403);
                 }else if(i==11||i==13){
                     assert(req.path=="/api/v1/search/recordings?backendId=default&query=Will%20Smith&limit=20&offset=0");
-                    answer(fd,R"({"personProjectionVersion":1,"items":[{"kind":"recording","backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","title":"I, Robot","matchedPerson":"Will Smith","matchedRole":"actor","personKey":"will smith\nactor"}],"page":{"offset":0,"limit":20,"totalCount":1,"hasMore":false}})");
+                    answer(fd,R"({"personProjectionVersion":1,"items":[{"kind":"recording","backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","title":"I, Robot","artworkAvailable":true,"preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","personPortrait":{"recordingId":"rec_22222222222222222222222222222222","artworkId":"dddddddddddddddddddddddddddddddd"},"matchedPerson":"Will Smith","matchedRole":"actor","personKey":"will smith\nactor"}],"page":{"offset":0,"limit":20,"totalCount":1,"hasMore":false}})");
                 }else if(i==12||i==14){
                     assert(req.path=="/api/v1/search/epg?backendId=default&query=Will%20Smith&limit=20&offset=0");
                     if(i==14)answer(fd,R"({"code":"permission_denied"})","",403);
-                    else answer(fd,R"({"personProjectionVersion":1,"items":[{"kind":"epg","backendId":"default","eventId":"evt-a","channelId":"channel-a","title":"Film","startTime":"2026-11-26T20:00:00Z","endTime":"2026-11-26T20:30:00Z","matchedPerson":"Will Smith","matchedRole":"actor","personKey":"will smith\nactor"}],"page":{"offset":0,"limit":20,"totalCount":1,"hasMore":false}})");
+                    else answer(fd,R"({"personProjectionVersion":1,"items":[{"kind":"epg","backendId":"default","eventId":"evt-a","channelId":"channel-a","title":"Film","artworkAvailable":true,"startTime":"2026-11-26T20:00:00Z","endTime":"2026-11-26T20:30:00Z","matchedPerson":"Will Smith","matchedRole":"actor","personKey":"will smith\nactor"}],"page":{"offset":0,"limit":20,"totalCount":1,"hasMore":false}})");
                 }else if(i==15){
                     assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef/artwork?backendId=default");
                     answer(fd,R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","items":[{"artworkId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","kind":"fanart"},{"artworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","kind":"poster","url":"https://example.invalid/ignored"}]})");
@@ -474,6 +474,11 @@ int main() {
                         assert(req.path=="/api/v1/recordings/rec_22222222222222222222222222222222?backendId=default");
                         answer(fd,R"({"recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"Eins","metadata":{"state":"available","contentKind":"series-episode","source":"restfulapi-scraper-bridge","seriesTitle":"Serie A korrigiert","episodeTitle":"Eins","preferredArtwork":{"available":true,"artworkId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","width":720,"height":1080}}})");
                     }
+                }else if(i==61||i==62){
+                    assert(req.path=="/api/v1/epg/artwork?backendId=default&channelId=S19.2E-1-2-3&eventId=42&variant=home");
+                    assert(req.headers.at("accept")=="image/png, image/jpeg, image/webp");
+                    if(i==61)answer(fd,"epg preview","",200,"no-store");
+                    else answer(fd,R"({"code":"permission_denied"})","",403);
                 }else if(i==40||i==41){
                     assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef?backendId=default");
                     answer(fd,i==40?R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","title":"Aktueller Titel","durationKnown":false,"durationSeconds":3600,"metadata":{"state":"absent","source":"none","settled":false}})":
@@ -555,6 +560,10 @@ int main() {
     assert(publicResults.people[0].recordingCount==1&&publicResults.people[0].epgCount==1);
     assert(publicResults.recordingsReady&&publicResults.epgReady&&publicResults.recordingTotal==1&&publicResults.epgTotal==1);
     assert(publicResults.recordings[0].title=="I, Robot"&&publicResults.epg[0].title=="Film");
+    assert(publicResults.recordings[0].artworkAvailable&&publicResults.epg[0].artworkAvailable);
+    assert(publicResults.recordings[0].preferredArtworkId==std::string(32,'b'));
+    assert(publicResults.people[0].portraitRecordingId=="rec_"+std::string(32,'2'));
+    assert(publicResults.people[0].portraitArtworkId==std::string(32,'d'));
     const auto partial=reopened.publicPeopleSearch("default","Will Smith",20,0,publicResults);
     assert(partial.ok&&partial.message.find("permission_denied")!=std::string::npos);
     assert(publicResults.status=="partial"&&publicResults.people.size()==1&&publicResults.people[0].epgCount==0);
@@ -675,6 +684,9 @@ int main() {
     auto deniedSeries=series.cards[1];
     assert(reopened.repairPublicSeriesCard(deniedSeries).http==403);
     assert(suiteosd::SameHomeCards({deniedSeries},{series.cards[1]}));
+    suiteosd::CoreSearchEvent imageEvent;imageEvent.backendId="default";imageEvent.channelId="S19.2E-1-2-3";imageEvent.eventId="42";
+    assert(reopened.publicEpgArtwork(imageEvent,imageBytes,true).ok&&imageBytes=="epg preview");
+    assert(reopened.publicEpgArtwork(imageEvent,imageBytes,true).http==403&&imageBytes.empty());
     pairMock.join();
     assert(suiteosd::loadDeviceProfile(vault,issuedCopy.origin,credential)&&credential.secret==issuedCopy.secret);
     pairingClient.setOrigin("https://other.invalid");
