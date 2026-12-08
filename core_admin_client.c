@@ -1309,6 +1309,28 @@ CoreStatus CoreAdminClient::publicRecordingProgress(const CoreSearchRecording &r
     progress={revision,accountRevision,static_cast<int>(position),static_cast<int>(duration),position>0};
     return last_;
 }
+CoreStatus CoreAdminClient::commitNativeRecordingProgress(const CoreSearchRecording &row,
+        const CoreRecordingProgress &baseline,const NativeReplayPosition &observed,const std::string &operationId) {
+    if(!hasDeviceCredential()||!safeId(row.backendId)||row.id.rfind("rec_",0)!=0||
+       !validPublicArtworkId(row.id.substr(4))||!safeId(operationId)||operationId.size()>128||
+       baseline.revision<0||baseline.revision==std::numeric_limits<std::int64_t>::max()||
+       baseline.playbackAccountRevision<0||observed.positionSeconds<=0||
+       observed.positionSeconds>=observed.durationSeconds)
+        return (last_={false,0,"Ungültiger nativer Wiedergabenachweis"});
+    const auto r=request("POST","/api/v1/recording-playback-sessions/progress",
+        encodeBody({{"backendId",row.backendId},{"recordingId",row.id},{"operationId",operationId}}, {},
+            {{"positionSeconds",observed.positionSeconds},{"nativeDurationSeconds",observed.durationSeconds},
+             {"expectedRevision",baseline.revision},{"playbackAccountRevision",baseline.playbackAccountRevision}}));
+    if(!status(r).ok)return last_;
+    const auto root=parse(r.body);
+    if(stringOf(root.get(),"backendId")!=row.backendId||stringOf(root.get(),"recordingId")!=row.id||
+       integerOf(root.get(),"positionSeconds")!=observed.positionSeconds||
+       integerOf(root.get(),"revision")!=baseline.revision+1||!boolOf(root.get(),"hasProgress")||
+       !field(root.get(),"replayed")||!json_object_is_type(field(root.get(),"replayed"),json_type_boolean)||
+       boolOf(root.get(),"replayed"))
+        return (last_={false,r.http,"Nativer Wiedergabefortschritt nicht bestätigt"});
+    return last_;
+}
 CoreStatus CoreAdminClient::publicRecordingDetail(const CoreSearchRecording &row,CoreSearchEvent &detail,bool nativeMatch) {
     if(!safeId(row.id)||row.id.compare(0,4,"rec_")!=0||row.backendId.empty())
         return (last_={false,0,"Ungültige Aufnahme-ID"});

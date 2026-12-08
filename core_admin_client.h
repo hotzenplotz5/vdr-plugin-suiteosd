@@ -250,6 +250,8 @@ public:
     CoreStatus setPublicRecordingGenre(const CoreSearchRecording &row,const std::string &genreId,
                                        CoreRecordingGenre &state);
     CoreStatus publicRecordingProgress(const CoreSearchRecording &row, CoreRecordingProgress &progress);
+    CoreStatus commitNativeRecordingProgress(const CoreSearchRecording &row,const CoreRecordingProgress &baseline,
+        const NativeReplayPosition &observed,const std::string &operationId);
     CoreStatus publicRecordingDetail(const CoreSearchRecording &row, CoreSearchEvent &detail,
                                      bool nativeMatch = false);
     CoreStatus publicRecordingArtwork(const CoreSearchRecording &row, std::string &bytes,

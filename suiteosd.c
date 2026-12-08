@@ -27,6 +27,8 @@
 #include "search_navigation.h"
 #include "vendor/tvscraper/services.h"
 #include "vendor/epgsearch/conflict-info.h"
+#include "vendor/vdr-suite/SuiteBridgeNativeReplayEvidence.h"
+#include <openssl/rand.h>
 
 #include <vdr/channels.h>
 #include <vdr/device.h>
@@ -792,8 +794,88 @@ public:
     }
 };
 
+struct NativeReplayBaseline {
+    suiteosd::CoreSearchRecording row;
+    suiteosd::CoreRecordingProgress progress;
+    suiteosd::DeviceCredential credential;
+    std::string operationId;
+};
+
 class cSuiteReplayControl final : public cReplayControl {
     NativeHomeCache *owner;
+    const std::string nativePath;
+    const unsigned long historyProfileRevision;
+    std::shared_ptr<std::atomic<bool>> historyCancel=std::make_shared<std::atomic<bool>>(false);
+    suiteosd::DispatchFuture<NativeReplayBaseline> baselineJob;
+    void startHistory(const Recording &recording,const suiteosd::CoreSearchRecording &known)
+    {
+        auto *bridge=cPluginManager::GetPlugin("suitebridge");
+        using namespace vdrsuite::agent::native_replay;
+        if(!bridge||!bridge->Service(ServiceId,nullptr)||recording.fileName.empty())return;
+        const std::string origin=gCoreUrl,profile=deviceProfilePath();
+        const auto revision=historyProfileRevision;
+        auto cancel=historyCancel;
+        try {
+            baselineJob=suiteosd::dispatchAsync("native_replay_history_read",[recording,known,origin,profile,revision,cancel]{
+                NativeReplayBaseline result;
+                suiteosd::DeviceCredential credential;
+                if(cancel->load()||gProfileRevision.load()!=revision||
+                   !suiteosd::loadDeviceProfile(profile,origin,credential))return result;
+                // Reuse the canonical exact native-match reader, without artwork.
+                auto canonical=readCanonicalRecording(recording,known,origin,profile,0,0,0,0,false,0,cancel);
+                suiteosd::CoreAdminClient client(origin);
+                if(cancel->load()||gProfileRevision.load()!=revision||!canonical.image.canonical||
+                   !client.setDeviceCredential(credential)||
+                   !client.publicRecordingProgress(canonical.row,result.progress).ok||
+                   result.progress.playbackAccountRevision<0)return NativeReplayBaseline{};
+                unsigned char nonce[16];
+                if(RAND_bytes(nonce,sizeof(nonce))!=1)return NativeReplayBaseline{};
+                static constexpr char hex[]="0123456789abcdef";
+                result.operationId="native_";
+                for(unsigned char b:nonce){result.operationId+=hex[b>>4];result.operationId+=hex[b&15];}
+                result.row=std::move(canonical.row);result.credential=std::move(credential);
+                return result;
+            },cancel);
+        }catch(const std::exception &){suiteosd::homeTrace("native_replay_history_read_failed");}
+    }
+    void commitHistory(const std::optional<suiteosd::NativeReplayPosition> &position)
+    {
+        using namespace vdrsuite::agent::native_replay;
+        if(!baselineJob.valid())return;
+        // Never block the VDR control thread or obtain a new baseline after
+        // the terminal position: that could overwrite another client's write.
+        if(!position||position->positionSeconds<=0||position->positionSeconds>=position->durationSeconds||
+           gProfileRevision.load()!=historyProfileRevision||
+           baselineJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready){
+            historyCancel->store(true);retireRecordingDetail(owner,std::move(baselineJob));return;
+        }
+        try {
+            auto baseline=baselineJob.get();
+            if(baseline.row.id.empty()||baseline.operationId.empty())return;
+            const char *path=cReplayControl::LastReplayed();
+            if(!path||nativePath!=path)return;
+            auto *bridge=cPluginManager::GetPlugin("suitebridge");
+            Observation sample{baseline.credential.deviceId,baseline.row.backendId,baseline.row.id,
+                nativePath,baseline.operationId,position->positionSeconds,position->durationSeconds,
+                baseline.progress.revision,baseline.progress.playbackAccountRevision};
+            std::string payload;
+            if(!bridge||!encode(sample,payload))return;
+            ServiceData data;data.payload=payload.data();data.payloadBytes=payload.size();
+            if(!bridge->Service(ServiceId,&data))return;
+            const auto revision=historyProfileRevision;
+            auto write=suiteosd::dispatchAsync("native_replay_history_write",[baseline=std::move(baseline),observed=*position,revision]{
+                if(gProfileRevision.load()!=revision)return;
+                suiteosd::CoreAdminClient client(baseline.credential.origin);
+                if(!client.setDeviceCredential(baseline.credential))return;
+                const auto status=client.commitNativeRecordingProgress(baseline.row,baseline.progress,observed,baseline.operationId);
+                // A failed/uncertain write is never blindly retried. No title,
+                // native path, token or account identity is written to the log.
+                if(status.ok)suiteosd::homeTrace("native_replay_history_confirmed");
+                else esyslog("suiteosd: native replay history not confirmed (HTTP %ld)",status.http);
+            });
+            retireRecordingDetail(owner,std::move(write));
+        }catch(const std::exception &){esyslog("suiteosd: native replay history dispatch failed");}
+    }
     using Clock=std::chrono::steady_clock;
     Clock::time_point nextObservation{};
     bool terminalObserved=false;
@@ -819,9 +901,12 @@ class cSuiteReplayControl final : public cReplayControl {
         const auto finalPosition=observe(true);
         terminalObserved=true;
         suiteosd::homeTrace(finalPosition?"native_replay_terminal_sample":"native_replay_terminal_unavailable");
+        commitHistory(finalPosition);
     }
 public:
-    explicit cSuiteReplayControl(NativeHomeCache &cache):owner(&cache){}
+    explicit cSuiteReplayControl(NativeHomeCache &cache,const Recording &recording,
+        const suiteosd::CoreSearchRecording &known):owner(&cache),nativePath(recording.fileName),
+        historyProfileRevision(gProfileRevision.load()){startHistory(recording,known);}
     ~cSuiteReplayControl() override {observeTerminal();}
     eOSState ProcessKey(eKeys key) override
     {
@@ -2429,7 +2514,9 @@ private:
         }
         restoreLivePreview(); // Fullscreen replay owns the video plane
         cReplayControl::SetRecording(rec->fileName.c_str());
-        cControl::Launch(new cSuiteReplayControl(nativeHome));
+        const auto known=detailRows.find(rec->fileName);
+        cControl::Launch(new cSuiteReplayControl(nativeHome,*rec,
+            known==detailRows.end()?suiteosd::CoreSearchRecording{}:known->second));
         return osEnd;
     }
 
@@ -6218,7 +6305,9 @@ private:
                 if (present) {
                     restoreLivePreview();
                     cReplayControl::SetRecording(searchRecording.fileName.c_str());
-                    cControl::Launch(new cSuiteReplayControl(nativeHome));
+                    const auto known=detailRows.find(searchRecording.fileName);
+                    cControl::Launch(new cSuiteReplayControl(nativeHome,searchRecording,
+                        known==detailRows.end()?suiteosd::CoreSearchRecording{}:known->second));
                     return osEnd;
                 }
                 searchNotice = "Aufnahme nicht mehr im lokalen VDR vorhanden";
@@ -7021,7 +7110,9 @@ private:
         }
         restoreLivePreview();
         cReplayControl::SetRecording(path.c_str());
-        cControl::Launch(new cSuiteReplayControl(nativeHome));
+        const auto known=detailRows.find(path);
+        cControl::Launch(new cSuiteReplayControl(nativeHome,homeDetailRecording,
+            known==detailRows.end()?suiteosd::CoreSearchRecording{}:known->second));
         return osEnd;
     }
 

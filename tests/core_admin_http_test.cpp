@@ -321,7 +321,7 @@ int main() {
     len=sizeof(bindTo);
     assert(getsockname(pairFd,reinterpret_cast<sockaddr*>(&bindTo),&len)==0);
     std::thread pairMock([&]{
-        for(int i=0;i<74;++i){
+        for(int i=0;i<77;++i){
             const int fd=accept(pairFd,nullptr,nullptr);assert(fd>=0);
             const auto req=readRequest(fd);
             assert(!req.headers.count("cookie")&&!req.headers.count("x-csrf-token"));
@@ -500,6 +500,18 @@ int main() {
                     else if(i==71)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","hasProgress":true,"positionSeconds":0,"revision":9,"durationSeconds":3600})");
                     else if(i==72)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","hasProgress":true,"positionSeconds":30,"revision":9,"playbackAccountRevision":null,"durationSeconds":3600})");
                     else answer(fd,R"({"code":"permission_denied"})","",403);
+                }else if(i>=74&&i<=76){
+                    assert(req.method=="POST"&&req.path=="/api/v1/recording-playback-sessions/progress");
+                    assert(req.body.find("\"backendId\":\"default\"")!=std::string::npos);
+                    assert(req.body.find("\"recordingId\":\"rec_0123456789abcdef0123456789abcdef\"")!=std::string::npos);
+                    assert(req.body.find("\"expectedRevision\":7")!=std::string::npos);
+                    assert(req.body.find("\"playbackAccountRevision\":3")!=std::string::npos);
+                    assert(req.body.find("\"nativeDurationSeconds\":3600")!=std::string::npos);
+                    assert(req.body.find("\"positionSeconds\":240")!=std::string::npos);
+                    assert(req.body.find("sessionId")==std::string::npos&&req.body.find("nativeId")==std::string::npos);
+                    if(i==74)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","positionSeconds":240,"hasProgress":true,"revision":8,"replayed":false})");
+                    else if(i==75)answer(fd,R"({"error":{"code":"recording_progress_revision_conflict"}})","",409);
+                    else answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","positionSeconds":240,"hasProgress":true,"revision":9,"replayed":false})");
                 }else if(i==40||i==41){
                     assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef?backendId=default");
                     answer(fd,i==40?R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","title":"Aktueller Titel","durationKnown":false,"durationSeconds":3600,"metadata":{"state":"absent","source":"none","settled":false}})":
@@ -734,6 +746,7 @@ int main() {
     suiteosd::CoreRecordingProgress progress;
     assert(reopened.publicRecordingProgress(imageRow,progress).ok&&progress.revision==7&&
         progress.hasProgress&&progress.positionSeconds==120&&progress.durationSeconds==3600&&progress.playbackAccountRevision==3);
+    const auto nativeBaseline=progress;
     assert(reopened.publicRecordingProgress(imageRow,progress).ok&&progress.revision==8&&
         !progress.hasProgress&&progress.positionSeconds==0&&progress.durationSeconds==-1&&progress.playbackAccountRevision==-1);
     assert(!reopened.publicRecordingProgress(imageRow,progress).ok&&progress.revision==-1);
@@ -742,6 +755,12 @@ int main() {
     assert(reopened.publicRecordingProgress(imageRow,progress).http==403&&progress.revision==-1);
     auto invalidProgressRow=imageRow;invalidProgressRow.id="rec_invalid";
     assert(!reopened.publicRecordingProgress(invalidProgressRow,progress).ok&&progress.revision==-1);
+    auto oldBaseline=nativeBaseline;oldBaseline.playbackAccountRevision=-1;
+    assert(!reopened.commitNativeRecordingProgress(imageRow,oldBaseline,{240,3600},"native-op").ok);
+    assert(!reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{0,3600},"native-op").ok);
+    assert(reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{240,3600},"native-op-1").ok);
+    assert(reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{240,3600},"native-op-2").http==409);
+    assert(!reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{240,3600},"native-op-3").ok);
     pairMock.join();
     assert(suiteosd::loadDeviceProfile(vault,issuedCopy.origin,credential)&&credential.secret==issuedCopy.secret);
     pairingClient.setOrigin("https://other.invalid");

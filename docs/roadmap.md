@@ -470,3 +470,18 @@ Basis: Core main `79c7f859bea5a26cb6519754204283b3579dfa51`; SuiteOSD main vor d
 - Reale Ladezeit weiterhin offen: vier Artwork-Requests am 5-s-Timeout; separater warmer Test mit sechs Bildern und vier parallelen Requests 173 ms insgesamt, Preview-Queue ca. 0,06 ms. Kein Nachweis der intermittierenden HTTP-Ursache. Sichtbare fehlende Poster erhalten nach einem Transport-/Gatewayfehler genau einen erneuten Versuch, nach neuen sichtbaren Misses und vor angrenzender Vorbereitung; keine periodische Abfrage oder Wiederholung bei 401/403/404/503. Geschlossenes Prewarming endet nach erster erfolgreicher nicht cachebarer Preview für das aktuelle Geräteprofil; bei Profilwechsel wird erneut geprüft. Kein no-store-Cache über Menügrenzen, keine neuen Rechte oder API-Routen. CI, Paket und TV-Ladezeit des integrierten Kandidaten NOT_VERIFIED.
 
 - TV-Rückmeldung zu `c321179`, yaVDR/VDR 2.8.4: Cover kommen sehr schnell; lokaler Paketbau und zwölf Testgruppen erfolgreich. Menüöffnen 77–97 ms, D-Pad-Mittel 23,3 ms (180 Samples), max 85 ms; zwei Artwork-Ausreißer ca. 1,2 s. Erste lange Sitzung: 278 HTTP-Aufrufe, 278 neue Verbindungen, 318 Full-Draws, 177 Dekodierungen mit durchschnittlich 4,1 ms. Nicht als initiale Home-Ladezeit oder kausaler Nachweis für Connection-Reuse interpretieren. Priorisiere fokussierte sichtbare Rail und Kachel vor den übrigen sichtbaren Misses; keine zusätzlichen Requests, keine neue Sperre und keine Änderung der Cache-/SSE-Verträge. Bestehende Navigationstests prüfen die Reihenfolge. Zusätzliche feste, datensparsame Messwerte bei Menüschluss (Bild-/API-HTTP, Poster-Submits, Retrys, gültige und verworfene Readbacks, erste gültige Übernahme ab erstem Submit, erfasste Rasterbytes) und bei langsamen HTTP-Aufrufen (Connect/TTFB/Status/CURL-Code). Der erste gültige Readback ist keine physische TV-Flush-Messung, die HTTP-Differenzen sind prozessweit wie die bisherigen Zähler. Compilerwarnung des JPEG-FILE-Deleters korrigiert. CI, Hardware und messbarer Gewinn dieses Slices noch NOT_VERIFIED.
+
+### OSD.16 – lokale native Wiedergabehistorie
+
+Quellstand Core 7ad53862a30919036c517a10e7a71b748b2be58a:
+Der bereits gestartete native VDR-Replay aus Home, Suche und Aufnahmenbrowser
+liest im Worker die exakt zugeordnete Public-Aufnahme und beide Revisionen.
+Beim Beenden wird nur die unmittelbar gemessene positive Position mit
+passender Geräte-/Backend-Identität via lokalem SuiteBridge-Service bestätigt
+und einmalig über den bestehenden Progress-POST gemeldet. Keine HTTP-I/O im
+VDR-Control-Thread, keine zusätzliche MediaSession, kein Retry nach 409 oder
+unklarem Ergebnis. Ein nicht rechtzeitig verfügbarer Baseline-Read oder ein
+Profilwechsel verhindert nur die Suite-Historienmeldung, nicht Replay. Das
+Core-SSE liefert den bestehenden History-Readback. Automatisches EOF bzw.
+Remote-Agent-Transport sind nicht als abgenommen ausgewiesen. Reale
+VDR-/TV-Abnahme und neuer Build/CI noch separat.
