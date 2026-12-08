@@ -1499,7 +1499,7 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
     const auto scope="?backendId="+queryEncode(backend);
     const auto pagination="&limit="+std::to_string(limit)+"&offset="+std::to_string(offset);
     const bool history=kind==HomeKind::Continue||kind==HomeKind::Recent;
-    std::string route;
+    std::string route,requestedMovieGroup;
     switch(kind){
     case HomeKind::Continue: route="/api/v1/recording-playback-sessions/continue-watching"+scope;break;
     case HomeKind::Recent: route="/api/v1/recording-playback-sessions/recently-watched"+scope;break;
@@ -1509,6 +1509,18 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
         route="/api/v1/recordings"+scope+"&view=folders"+pagination;
         if(!key.empty())route+="&folderId="+queryEncode(key);
         break;
+    case HomeKind::MovieCollection: {
+        // A stable group key and its current representative rec_ identity.
+        const auto slash=key.find('/');
+        if(slash!=36||key.size()!=73||key.rfind("mc1_",0)!=0||
+            !validPublicArtworkId(key.substr(4,32))||key.compare(37,4,"rec_")!=0||
+            !validPublicArtworkId(key.substr(41)))
+            return (last_={false,0,"Ungültige Filmreihen-ID"});
+        requestedMovieGroup=key.substr(0,slash);
+        route="/api/v1/recordings"+scope+"&view=movie-collection&movieCollectionOf="+
+            queryEncode(key.substr(slash+1))+"&movieCollectionKey="+queryEncode(requestedMovieGroup)+pagination;
+        break;
+    }
     case HomeKind::Series: return (last_={false,0,"Serien benötigen die kanonische Gruppenprojektion"});
     case HomeKind::New: route="/api/v1/recordings"+scope+"&view=new"+pagination;break;
     case HomeKind::Movies: route="/api/v1/recordings"+scope+"&view=movies&movieReleaseYearFrom="+
@@ -1566,6 +1578,12 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
             card.completed=boolOf(item,"completed");
             if(card.key.rfind("rec_",0)!=0)return invalid();
             if(card.title.empty())return (last_={false,r.http,"Core-Lesevertrag ohne Aufnahmetitel"});
+            auto *movie=field(item,"movieCollection");
+            const auto groupKey=stringOf(movie,"groupKey"),groupTitle=stringOf(movie,"title");
+            if(groupKey.rfind("mc1_",0)==0&&validPublicArtworkId(groupKey.substr(4))&&!groupTitle.empty()){
+                card.movieCollectionKey=groupKey;card.movieCollectionTitle=groupTitle;
+            }
+            if(kind==HomeKind::MovieCollection&&card.movieCollectionKey!=requestedMovieGroup)return invalid();
             if(kind==HomeKind::Genre&&key=="series"){
                 auto *group=field(item,"seriesGrouping"),*meta=field(item,"cardMetadata");
                 card.seriesKey=stringOf(group,"groupKey");
@@ -1617,6 +1635,34 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
         next.cards.push_back(std::move(card));
     }
     page=std::move(next);return last_;
+}
+
+void GroupMovieCollectionCards(CoreHomePage &page) {
+    std::map<std::string,size_t> groups;
+    std::vector<CoreHomeCard> cards;
+    cards.reserve(page.cards.size());
+    for(auto &member:page.cards){
+        if(member.kind!=CoreHomeCard::Kind::Recording||member.movieCollectionKey.empty()){
+            cards.push_back(std::move(member));continue;
+        }
+        const auto placed=groups.emplace(member.movieCollectionKey,cards.size());
+        if(placed.second){
+            CoreHomeCard group;
+            group.kind=CoreHomeCard::Kind::MovieCollection;
+            group.key=member.movieCollectionKey;group.title=member.movieCollectionTitle;
+            group.movieCollectionKey=member.movieCollectionKey;group.movieCollectionTitle=member.movieCollectionTitle;
+            group.subtitle="Filmreihe";group.recording=std::move(member.recording);
+            cards.push_back(std::move(group));
+        }else{
+            auto &group=cards[placed.first->second];
+            // Use an actual member's authorized artwork and its exact ID.
+            if(group.recording.preferredArtworkId.empty()&&!member.recording.preferredArtworkId.empty())
+                group.recording=std::move(member.recording);
+        }
+    }
+    // Preserve the authoritative recording count and next offset. The visible
+    // page is grouped; opening a group fetches its complete current membership.
+    page.cards=std::move(cards);
 }
 
 CoreStatus CoreAdminClient::publicHomeDirectory(const std::string &backend,HomeKind kind,CoreHomePage &page,const std::atomic<bool> &cancel) {
@@ -1834,6 +1880,7 @@ CoreStatus CoreAdminClient::homePage(const std::string &backend,HomeKind kind,
     case HomeKind::Genre:route="/api/metadata/genres/recordings?backend="+b+"&genre="+queryEncode(key)+pagination;break;
     case HomeKind::Folders: case HomeKind::Root:
         route="/api/vdr/recordings/folder?backend="+b+"&path="+queryEncode(key)+pagination;break;
+    case HomeKind::MovieCollection:return (last_={false,0,"Filmreihen verwenden ausschließlich Public API v1"});
     case HomeKind::Series:return (last_={false,0,"Serien verwenden ausschließlich Public API v1"});
     case HomeKind::New:route="/api/vdr/recordings/query?backend="+b+"&sort=startTime&order=desc"+pagination;break;
     case HomeKind::Movies:route="/api/vdr/recordings/query?backend="+b+"&sort=movieReleaseDate&order=desc&movieReleaseYearFrom="+

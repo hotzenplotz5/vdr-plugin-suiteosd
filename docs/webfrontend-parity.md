@@ -20,7 +20,7 @@ Quellcode-Stand, keine pauschale Hardwareabnahme. Web-Owner-Dateien der ursprün
 | Aufnahmenbrowser | Native VDR-Liste/Ordner, Public-v1-Genre-/Card-Projektion, lokale Wiedergabe und Löschdialog | Sortierung, Filter, Counts, Titel, Paging, Ordnerbilder und Fokus; Mehrfachaktionen nicht Teil des SuiteOSD-Umfangs |
 | Aufnahmedetails | Gemeinsamer kanonischer Hero, erweiterte Fakten, Poster/Fanart, Cast-Porträts auch in Replay und lesender Public-Suche | Bildergalerie in lokalen, lesenden Public-Details und Replay hinzugefügt; Bildvollständigkeit, reale Ladezeit und Geräteabnahme offen |
 | Personen / Suche | Public-v1-Aufnahme-/EPG-Suche, Personenprojektion, Bildschirmtastatur, Paging, scrollbare Suchdetails und kanonischer Aufnahme-Hero | Trefferbilder/Personenbildparität und lokale Wiedergabezuordnung prüfen; native EPG-Timeraktion implementiert, Abnahme offen |
-| Serien / Filmreihen | Public-v1-Serien-/Staffelgruppen mit manueller Hierarchie und Seriencover-Vertrag; Filmreihenname, manueller Genre- und Film-/Serien-/Episoden-Metadateneditor | Reale Cover-Abdeckung, Filmreihengruppen, Cover-Editor, Kandidatenbilder und Editor-Abnahme; Serienhierarchie-Editor hinzugefügt |
+| Serien / Filmreihen | Public-v1-Serien-/Staffelgruppen mit manueller Hierarchie und Seriencover-Vertrag; Filmreihenname, manueller Genre- und Film-/Serien-/Episoden-Metadateneditor | Filmreihengruppen auf vorhandenen Film-/Genre-Seiten und kanonische Mitgliederansicht implementiert; reale Cover-/Filmreihen-Abdeckung, Cover-Editor, Kandidatenbilder und Editor-Abnahme offen |
 | Aufnahmebearbeitung | Lokaler VDR, Löschdialog, native Replay-Keys; Gelb in lokalen Aufnahmedetails öffnet die native VDR-Verwaltung mit positionierter Aufnahme und vorhandenem Editor | Native Bearbeitung/Ordnerwahl/Schnittmarken/Schnitt und Readback am Gerät prüfen; keine Mehrfachaktionen und keine Public-v1-Migration |
 | Wiedergabe / Historie | Lokaler VDR-Replay, Public-v1-Continue/Recent lesend, explizite lokale Resume-Übernahme | Tatsächlich beobachteten lokalen Fortschritt an den bestehenden Core-Historienowner zurückmelden, native Replay-Bedienung und Rückkehr prüfen |
 | Media Tools | Zurückgestellt; keine OSD-Bedienung | Kein Bestandteil der aktuellen Paritätsabnahme; Core/Web unverändert |
@@ -104,6 +104,10 @@ Web-Owner `recordings2-metadata-assignment.js`, Public-v1-Routen `manual/search/
 ## Serienhierarchie-Editor (07.12.2026)
 
 Web-Owner home-recording-discovery.js, RecordingSeriesHierarchyApiRuntime, Public-v1 Serien-Genre-Collection. Staffel, benannte Specials/eigene Gruppen, Sortierung und Folgenbereich; unveränderte rec-ID und Core-Revision; Wiederherstellung der automatischen Zuordnung. Rücklesbare Wirkung über vorhandenen Member-Readback. HTTP-Fixture ergänzt; Ausführung, BUILD, PRODUCTION-INTEGRATION und REAL-VDR/TV NOT_VERIFIED.
+
+## Filmreihengruppierung (08.12.2026)
+
+Web-Basis: collectionName im vorhandenen Metadaten-Detail und seitenweise native/manuelle Kartenprojektion. Core erweitert dieselbe Cache-Abfrage um eine opake Filmreihen-ID und die vorhandene Recording-Collection um einen zielgerichteten Member-Read. OSD gruppiert nur die jeweilige Film-/Nicht-Serien-Genre-Entdeckungsseite; Counts/Paging bleiben Recording-basiert, derselbe Gruppenlink kann auf mehreren Elternseiten vorkommen. Eine fehlende oder unbrauchbare optionale ID lässt den Einzelfilm sichtbar. Gruppenansicht enthält alle aktuell zugeordneten Aufnahmen unabhängig vom Elternfilter; bestehende Aufnahmetitel/Poster, Core-Reihenfolge, rec-ID, Grants und native Wiedergabe bleiben maßgeblich. Akzeptanz: gleiche Collection-ID, unterschiedliche gleichnamige Gruppen, mehrere Elternseiten, ältere Core-Antwort, Gruppenöffnung, Member-Paging und Back, SSE-Readback. Keine neue lokale Metadatenlogik. HTTP-/Modelltests ergänzt, Ausführung und reale TV-/Kodi-/Plex-Parität noch nicht verifiziert.
 
 ## Aufnahmebilder (07.12.2026)
 

@@ -100,14 +100,14 @@ struct CoreGlobalSearch {
 std::string matchNativeRecording(const CoreSearchRecording &recording, const std::string &proof,
                                  const std::vector<std::string> &nativeNames);
 
-enum class HomeKind { Continue, Recent, New, Genres, Genre, Folders, Root, Movies, Series };
+enum class HomeKind { Continue, Recent, New, Genres, Genre, Folders, Root, Movies, Series, MovieCollection };
 struct CoreSeriesHierarchy {
     bool available=false;
     std::string groupType,groupLabel;
     int season=0,episodeStart=0,episodeEnd=0,sortOrder=0,revision=0;
 };
 struct CoreHomeCard {
-    enum class Kind { Recording, Genre, Folder, Root, Series, Season };
+    enum class Kind { Recording, Genre, Folder, Root, Series, Season, MovieCollection };
     Kind kind = Kind::Recording;
     CoreSearchRecording recording;
     std::string key, title, subtitle, posterUrl;
@@ -117,6 +117,7 @@ struct CoreHomeCard {
     // navigation only; recording IDs remain the sole recording action identity.
     std::string seriesKey, seriesTitle, episodeTitle, seasonKey, seasonTitle;
     std::string seriesCoverArtworkId, seriesCoverGroupKey;
+    std::string movieCollectionKey, movieCollectionTitle;
     std::int64_t seasonOrder=1000000, episodeOrder=0, episodeEnd=0;
     bool nativeSeriesMetadata=false;
     int nativeSeason=0,nativeEpisode=0;
@@ -129,6 +130,9 @@ struct CoreHomePage {
     int nextOffset = 0;
     bool hasMore = false;
 };
+// Only Home card presentation groups movies. Raw recording pages remain
+// available to the native recording browser and all recording actions.
+void GroupMovieCollectionCards(CoreHomePage &page);
 // Compare the actual displayed Home projection, not the arrival of a new
 // HTTP response. Unchanged readbacks need no rail replacement or redraw.
 inline bool SameHomeCards(const std::vector<CoreHomeCard> &a,const std::vector<CoreHomeCard> &b){
@@ -138,7 +142,8 @@ inline bool SameHomeCards(const std::vector<CoreHomeCard> &a,const std::vector<C
         auto projection=[](const CoreHomeCard &c){
             return std::tie(c.kind,c.key,c.title,c.subtitle,c.posterUrl,c.count,c.position,c.duration,c.completed,
                 c.recording.id,c.recording.backendId,c.recording.nativeId,c.recording.title,c.recording.subtitle,
-                c.recording.startTime,c.recording.artworkUrl,c.recording.preferredArtworkId,c.recording.description);
+                c.recording.startTime,c.recording.artworkUrl,c.recording.preferredArtworkId,c.recording.description,
+                c.movieCollectionKey,c.movieCollectionTitle);
         };
         if(projection(x)!=projection(y)||!SameHomeCards(x.children,y.children))return false;
     }

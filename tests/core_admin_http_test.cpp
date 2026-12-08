@@ -321,7 +321,7 @@ int main() {
     len=sizeof(bindTo);
     assert(getsockname(pairFd,reinterpret_cast<sockaddr*>(&bindTo),&len)==0);
     std::thread pairMock([&]{
-        for(int i=0;i<64;++i){
+        for(int i=0;i<68;++i){
             const int fd=accept(pairFd,nullptr,nullptr);assert(fd>=0);
             const auto req=readRequest(fd);
             assert(!req.headers.count("cookie")&&!req.headers.count("x-csrf-token"));
@@ -482,6 +482,15 @@ int main() {
                 }else if(i==63){
                     assert(req.path=="/api/v1/epg/preferred-artwork?backendId=default&channelId=S19.2E-1-2-3&eventId=42&variant=home");
                     answer(fd,"preferred epg preview","",200,"no-store");
+                }else if(i==64){
+                    assert(req.path=="/api/v1/recordings?backendId=default&view=movies&movieReleaseYearFrom=2022&movieReleaseYearTo=2026&limit=5&offset=0");
+                    answer(fd,R"({"items":[{"kind":"recording","recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"Teil eins","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"Teil zwei","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_33333333333333333333333333333333","backendId":"default","title":"Andere Reihe","movieCollection":{"groupKey":"mc1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_44444444444444444444444444444444","backendId":"default","title":"Einzelfilm"},{"kind":"recording","recordingId":"rec_55555555555555555555555555555555","backendId":"default","title":"Ungültige optionale Gruppe","movieCollection":{"groupKey":"invalid","title":"Nicht gruppieren"}}],"page":{"offset":0,"limit":5,"totalCount":6,"hasMore":true}})");
+                }else if(i>=65&&i<=67){
+                    const std::string groupRoute="/api/v1/recordings?backendId=default&view=movie-collection&movieCollectionOf=rec_22222222222222222222222222222222&movieCollectionKey=mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&limit=1&offset=";
+                    assert(req.path==groupRoute+(i==66?"1":"0"));
+                    if(i==67)answer(fd,R"({"code":"permission_denied"})","",403);
+                    else if(i==65)answer(fd,R"({"items":[{"kind":"recording","recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"Teil eins","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}}],"page":{"offset":0,"limit":1,"totalCount":2,"hasMore":true}})");
+                    else answer(fd,R"({"items":[{"kind":"recording","recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"Teil zwei","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}}],"page":{"offset":1,"limit":1,"totalCount":2,"hasMore":false}})");
                 }else if(i==40||i==41){
                     assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef?backendId=default");
                     answer(fd,i==40?R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","title":"Aktueller Titel","durationKnown":false,"durationSeconds":3600,"metadata":{"state":"absent","source":"none","settled":false}})":
@@ -691,6 +700,28 @@ int main() {
     assert(reopened.publicEpgArtwork(imageEvent,imageBytes,true).ok&&imageBytes=="epg preview");
     assert(reopened.publicEpgArtwork(imageEvent,imageBytes,true).http==403&&imageBytes.empty());
     assert(reopened.publicEpgArtwork(imageEvent,imageBytes,true,true).ok&&imageBytes=="preferred epg preview");
+    suiteosd::CoreHomePage moviePage;
+    assert(reopened.publicHomePage("default",suiteosd::HomeKind::Movies,"",5,0,2026,moviePage).ok);
+    // Raw members remain available to other owners; only the Home projection groups.
+    assert(moviePage.cards.size()==5&&moviePage.cards[0].kind==suiteosd::CoreHomeCard::Kind::Recording);
+    assert(moviePage.cards[0].movieCollectionKey=="mc1_"+std::string(32,'a'));
+    suiteosd::GroupMovieCollectionCards(moviePage);
+    assert(moviePage.cards.size()==4&&moviePage.total==6&&moviePage.nextOffset==5&&moviePage.hasMore);
+    const auto &filmGroup=moviePage.cards.front();
+    assert(filmGroup.kind==suiteosd::CoreHomeCard::Kind::MovieCollection&&filmGroup.subtitle=="Filmreihe");
+    assert(filmGroup.recording.id=="rec_"+std::string(32,'2'));
+    assert(filmGroup.recording.preferredArtworkId==std::string(32,'b'));
+    assert(moviePage.cards[1].kind==suiteosd::CoreHomeCard::Kind::MovieCollection);
+    assert(moviePage.cards[1].title==filmGroup.title&&moviePage.cards[1].key!=filmGroup.key);
+    assert(moviePage.cards[2].kind==suiteosd::CoreHomeCard::Kind::Recording&&moviePage.cards[3].kind==suiteosd::CoreHomeCard::Kind::Recording);
+    const auto movieKey=filmGroup.movieCollectionKey+"/"+filmGroup.recording.id;
+    suiteosd::CoreHomePage movieMembers;
+    assert(reopened.publicHomePage("default",suiteosd::HomeKind::MovieCollection,movieKey,1,0,2026,movieMembers).ok);
+    assert(movieMembers.total==2&&movieMembers.hasMore&&movieMembers.cards.front().kind==suiteosd::CoreHomeCard::Kind::Recording);
+    assert(movieMembers.cards.front().title=="Teil eins"&&movieMembers.nextOffset==1);
+    assert(reopened.publicHomePage("default",suiteosd::HomeKind::MovieCollection,movieKey,1,1,2026,movieMembers).ok);
+    assert(!movieMembers.hasMore&&movieMembers.cards.front().recording.id=="rec_"+std::string(32,'2'));
+    assert(reopened.publicHomePage("default",suiteosd::HomeKind::MovieCollection,movieKey,1,0,2026,movieMembers).http==403);
     pairMock.join();
     assert(suiteosd::loadDeviceProfile(vault,issuedCopy.origin,credential)&&credential.secret==issuedCopy.secret);
     pairingClient.setOrigin("https://other.invalid");

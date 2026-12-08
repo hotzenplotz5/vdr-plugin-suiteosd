@@ -6396,6 +6396,11 @@ private:
                 result.status=client.publicHomeDirectory("default",request.kind,result.page,*cancel);
             else result.status=client.publicHomePage("default",request.kind,request.key,12,
                 request.offset,request.year,result.page);
+            // Group only the visible discovery page, never the native genre
+            // browser's raw recording list or the group's own member page.
+            if(result.status.ok&&(request.kind==suiteosd::HomeKind::Movies||
+                (request.kind==suiteosd::HomeKind::Genre&&request.key!="series")))
+                suiteosd::GroupMovieCollectionCards(result.page);
             return result;
         },cancel);
         };
@@ -6994,6 +6999,13 @@ private:
         if(card.kind==Kind::Recording){openHomeRecording(card,resume);return;}
 
         HomeCollection collection;
+        if(card.kind==Kind::MovieCollection){
+            collection.kind=HomeKind::MovieCollection;
+            collection.key=card.movieCollectionKey+"/"+card.recording.id;
+            collection.title=card.title;
+            loadHomeCollection(collection);homeCollections.push_back(std::move(collection));
+            suiteosd::homeTrace("movie_collection_open");return;
+        }
         if(card.kind==Kind::Series||card.kind==Kind::Season||(card.kind==Kind::Root&&!card.children.empty())){
             collection.kind=card.kind==Kind::Root?HomeKind::Root:HomeKind::Series;
             collection.key=card.key;collection.title=card.title;
