@@ -23,6 +23,13 @@ unveränderte Kachelgröße und Geometrie, EPG-Metadaten unter Artwork,
 direkte native OK-/Rot-/Info-Bedienung ohne Mini-Buttons.
 Abnahme: Raster-/Navigationsregressionen, VDR-2.8.3/2.8.4-Build,
 isolierter nativer Aktionsnachweis und realer Fernseher.
+Übergreifende Farbangleichung: native Menüs, EPG, Aufnahmen, Einstellungen,
+Suche, Skin-Overlays und Bildergalerie (Raster und Karussell); keine Änderung
+von Navigation oder Eigentümern. Isolierter Home-Fernbedienungsnachweis:
+[CI #357](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/48290318262),
+`NATIVE_HOME_REMOTE PASS` für 7ab8e4c. Beide Upstream-Builds erfolgreich;
+Resolute-Pakettest 2.8.3 erfolgreich, 2.8.4 durch Launchpad-HTTP-Abbruch fehlgeschlagen.
+Neue Farbänderungen separat testen; reale TV-Abnahme ausstehend.
 Kein neues Architekturprojekt; siehe [Designvertrag](approved-tv-home-design.md).
 
 ## Verbindlicher Restplan

@@ -40,7 +40,7 @@ namespace {
 constexpr tColor kBase = suiteosd::webBackground;
 constexpr tColor kSurface = suiteosd::webSurface;
 constexpr tColor kCard = suiteosd::webCard;
-constexpr tColor kFocusBg = suiteosd::webPrimary;
+constexpr tColor kFocusBg = suiteosd::webSelection;
 constexpr tColor kCyan = suiteosd::webFocus;
 constexpr tColor kWhite = suiteosd::webText;
 constexpr tColor kMuted = suiteosd::webMuted;

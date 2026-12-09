@@ -1,3 +1,12 @@
+vdr-plugin-suiteosd (0.9.31~dev) unstable; urgency=medium
+
+  * Extend the quiet Webfrontend palette to native menus, recording details,
+    EPG, settings, overlays and both existing photo gallery views.
+  * Retain native navigation, photo perspective/reflection and action ownership.
+  * Remove gallery focus halo and use subdued selection surfaces.
+
+ -- VDR-Suite contributors <noreply@github.com>  Wed, 09 Dec 2026 12:00:00 +0100
+
 vdr-plugin-suiteosd (0.9.30~dev) unstable; urgency=medium
 
   * Align TV Home with the quiet dark Webfrontend palette and remove glow.

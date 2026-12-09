@@ -69,7 +69,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.30-dev";
+static const char *VERSION = "0.9.31-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -80,7 +80,7 @@ constexpr tColor kSurface = suiteosd::webSurface;
 constexpr tColor kCard = suiteosd::webCard;
 constexpr tColor kCardAlt = suiteosd::webCardAlt;
 constexpr tColor kFocus = suiteosd::webFocus;
-constexpr tColor kHighlight = suiteosd::webPrimary;
+constexpr tColor kHighlight = suiteosd::webSelection;
 constexpr tColor kText = suiteosd::webText;
 constexpr tColor kMuted = suiteosd::webMuted;
 constexpr tColor kLine = suiteosd::webLine;
@@ -202,7 +202,7 @@ bool readCanonicalImages(suiteosd::CoreAdminClient &client,const suiteosd::CoreS
         const auto status=client.publicRecordingArtwork(row,bytes,nullptr,{},nullptr,"fanart",preview,image.fanartArtworkId);
         if(status.ok){
             image.fanart=suiteosd::LoadArtworkBytes(bytes,fw,fh);
-            if(preview)image.fanart=suiteosd::CoverHomePoster(std::move(image.fanart),fw,fh,0,0xFF061626u);
+            if(preview)image.fanart=suiteosd::CoverHomePoster(std::move(image.fanart),fw,fh,0,suiteosd::webCard);
             else{suiteosd::ExpandArtwork(image.fanart,fw,fh);suiteosd::FadeArtwork(image.fanart,kBackground);}
         }
         if(status.http==401||status.http==403)denied=true;
@@ -1197,7 +1197,7 @@ class NativeHomeCache {
                 result.preview=std::move(preview);
                 result.preview.fanart=suiteosd::CoverHomePoster(
                     suiteosd::LoadArtwork(result.preview.metadata.fanartPath,std::min(1024,w.w*2),std::min(1024,w.h*2)),
-                    w.w,w.h,0,0xFF0B2138u);
+                    w.w,w.h,0,suiteosd::webSurface);
                 return result;
             }
             result.poster=suiteosd::CoverHomePoster(suiteosd::LoadArtwork(path,std::min(1024,w.w*2),std::min(1024,w.h*2)),w.w,w.h,0,suiteosd::webCard);
@@ -1864,7 +1864,7 @@ private:
     void panel(int x, int y, int w, int h, bool focused = false, tColor bg = kCard)
     {
         if (focused)
-            fill(x - 3, y - 3, x + w + 3, y + h + 3, kFocus);
+            fill(x - 2, y - 2, x + w + 2, y + h + 2, kFocus);
         fill(x, y, x + w, y + h, bg);
     }
 
@@ -2709,13 +2709,13 @@ private:
     void drawHeader()
     {
         print(104, 15, "VDR Suite", fontCinemaBrand, kText, 200);
-        fill(303,20,304,51,0xFF59738Du);
+        fill(303,20,304,51,kLine);
         print(338, 24, "TV · Aufnahmen · Mediathek", fontBody, kText, 650);
         const auto now=time(nullptr);
         tm date{};char buf[64]={};
         if(localtime_r(&now,&date))strftime(buf,sizeof(buf),"%a, %d. %b.",&date);
         print(1320,24,buf,fontBody,kText,143);
-        fill(1473,20,1474,51,0xFF59738Du);
+        fill(1473,20,1474,51,kLine);
         print(1495,19,formatTime(now),fontLarge,kText,102);
     }
 
@@ -2767,7 +2767,7 @@ private:
         const int w=X(HL::posterW),h=Y(HL::posterH);
         return suiteosd::CoverHomePoster(
             suiteosd::LoadArtwork(path,std::min(1024,w*2),std::min(1024,h*2)),
-            w,h,0,0xFF061626u);
+            w,h,0,suiteosd::webCard);
     }
     size_t homePosterCapacity() const {
         const size_t bytes=size_t(std::max(1,X(HL::posterW)))*std::max(1,Y(HL::posterH))*4;
@@ -2879,8 +2879,8 @@ private:
     void missingArtwork(int x,int y,int w,int cy,bool loading=false)
     {
         const int cx=x+w/2;
-        fill(cx-15,cy-18,cx+15,cy+18,0xFF324257u);
-        fill(cx-11,cy-14,cx+11,cy+14,0xFF142335u);
+        fill(cx-15,cy-18,cx+15,cy+18,kLine);
+        fill(cx-11,cy-14,cx+11,cy+14,kCardAlt);
         for(int j=-11;j<=11;j+=8){fill(cx-14,cy+j,cx-11,cy+j+2,kMuted);fill(cx+11,cy+j,cx+14,cy+j+2,kMuted);}
         printFit(x+8,cy+26,suiteosd::MissingArtworkLabel(loading),fontCinemaMeta?fontCinemaMeta:fontSmall,kMuted,w-16);
     }
@@ -2925,7 +2925,7 @@ private:
         for(int i=0;i<2&&i<int(lines.size());++i)
             printFit(x+8,titleY+i*18,lines[i]+(i==1&&lines.size()>2?"…":""),f,kText,HL::cardWidth-16);
         if(!subtitle.empty())
-            printFit(x+8,top+HL::cardHeight-28,subtitle,fontCinemaMeta?fontCinemaMeta:fontSmall,0xFFD8E4F2u,HL::cardWidth-16);
+            printFit(x+8,top+HL::cardHeight-28,subtitle,fontCinemaMeta?fontCinemaMeta:fontSmall,kMuted,HL::cardWidth-16);
     }
     void cinematicHeading(int y,const std::string &heading)
     {
@@ -5597,15 +5597,12 @@ private:
         const int x=slot.x,y=slot.y,w=slot.width,h=slot.height;
         const int pw=std::max(1,X(w)),ph=std::max(1,Y(h));
         const float radius=float(std::max(1,Y(focus?25:18)));
-        const float rim=float(std::max(1,Y(focus?5:1)));
-        const tColor edge=focus?0xFF53ECFFU:0xFF368CA8U;
-        // The soft halo follows the selected card and fades into the backdrop.
-        // While the carousel is between slots the warped rim alone marks focus.
-        if(focus && slot.inset<0.025f)
-            photoPanel(canvas,x,y,w,h,25,0x00000000U,edge,0,24);
+        const float rim=float(std::max(1,Y(focus?3:1)));
+        const tColor edge=focus?kFocus:kLine;
+        // A crisp outline identifies the active photo, without an exterior halo.
         const auto found=cover.empty()?photoThumbnails.end():photoThumbnails.find(
             std::to_string(photoGallery.source)+":"+cover);
-        const uint32_t placeholder=0xFF101E34U;
+        const uint32_t placeholder=kCard;
         const bool loaded=found!=photoThumbnails.end()&&found->second.ready&&
             !found->second.argb.empty();
         const auto picture=loaded?suiteosd::WarpCarousel(found->second.argb.data(),
@@ -5625,7 +5622,7 @@ private:
         // Folder names stay visible so remote navigation remains meaningful.
         if((focus||folder)&&(!carousel||slot.inset<0.025f)){
             const int labelH=focus?48:38;
-            photoPanel(canvas,x+6,y+h-labelH-6,w-12,labelH,13,0xC0051828U);
+            photoPanel(canvas,x+6,y+h-labelH-6,w-12,labelH,13,0xE0101626U);
             photoText(canvas,x+14,y+h-labelH+3,w-28,name,
                       focus?fontBody:fontSmall,kText,true);
         }
@@ -5654,7 +5651,7 @@ private:
             for(int i=0;i<dots;++i){
                 const bool active=firstDot+i==photoGallery.selected;
                 photoPanel(canvas,800-dots*18+i*36+11,708,13,13,4,
-                    active?0xFF37E9FFU:0xFF125994U,0,0,0);
+                    active?kFocus:kLine,0,0,0);
             }
         }
     }
@@ -5689,10 +5686,10 @@ private:
         cPixmapMemory canvas(0,cRect(0,0,width,height));
         const cImage background(cSize(width,height),photoBackdrop.argb.data());
         canvas.DrawImage(cPoint(0,0),background);
-        canvas.DrawRectangle(cRect(X(27),Y(82),X(1546),std::max(1,Y(1))),0xFF25466BU);
-        canvas.DrawRectangle(cRect(X(265),Y(26),std::max(1,X(1)),Y(30)),0xFF4479ABU);
+        canvas.DrawRectangle(cRect(X(27),Y(82),X(1546),std::max(1,Y(1))),kLine);
+        canvas.DrawRectangle(cRect(X(265),Y(26),std::max(1,X(1)),Y(30)),kLine);
         photoText(canvas,52,22,208,"VDR Suite",fontCinemaBrand,kText);
-        photoText(canvas,315,22,300,"Bilder",fontCinemaBrand,0xFF38E9FFU);
+        photoText(canvas,315,22,300,"Bilder",fontCinemaBrand,kFocus);
         photoText(canvas,1380,22,166,formatTime(time(nullptr)),fontCinemaBrand,kText,true);
         photoText(canvas,52,108,1496,photoFolderTitle(),fontCinemaBrand,kText);
 
@@ -5702,9 +5699,9 @@ private:
             photoText(canvas,200,420,1200,"Dieser Ordner enthält keine Bilder",fontLarge,kMuted,true);
 
         // Shared rounded action bar matching both approved designs.
-        photoPanel(canvas,26,792,1548,78,28,0xE00B203CU,0xFF20578DU,1);
+        photoPanel(canvas,26,792,1548,78,28,kSurface,kLine,1);
         for(int x:{298,604,854,1240})
-            canvas.DrawRectangle(cRect(X(x),Y(814),std::max(1,X(1)),Y(32)),0xFF31577BU);
+            canvas.DrawRectangle(cRect(X(x),Y(814),std::max(1,X(1)),Y(32)),kLine);
         photoPanel(canvas,72,812,60,38,10,0xFFF12449U);
         photoText(canvas,72,816,60,"OK",fontBody,kText,true);
         photoText(canvas,148,816,145,"Vollbild",fontBody,kText);
@@ -5714,20 +5711,20 @@ private:
         photoPanel(canvas,668,812,53,38,10,0xFFFFC619U);
         photoText(canvas,668,816,53,"i",fontBody,kBackground,true);
         photoText(canvas,738,816,110,"Info",fontBody,kText);
-        photoPanel(canvas,916,812,55,38,10,0xFF15DFFFU);
+        photoPanel(canvas,916,812,55,38,10,kFocus);
         photoText(canvas,916,816,55,"1",fontBody,kBackground,true);
         photoText(canvas,989,816,240,carousel?"Raster wählen":"Karussell wählen",fontBody,kText);
-        photoText(canvas,1260,816,285,"Zurück: Ordner",fontBody,0xFF38E9FFU,true);
+        photoText(canvas,1260,816,285,"Zurück: Ordner",fontBody,kFocus,true);
 
         if(photoInfoVisible){
             const auto *entry=photoGallery.SelectedEntry();
             if(entry){
-                photoPanel(canvas,188,741,1224,43,12,0xF010243CU);
+                photoPanel(canvas,188,741,1224,43,12,kSurface);
                 photoText(canvas,210,749,1180,entry->path,fontSmall,kText,true);
             }
         }
         if(!photoNotice.empty()){
-            photoPanel(canvas,160,741,1280,43,12,0xF010243CU);
+            photoPanel(canvas,160,741,1280,43,12,kSurface);
             photoText(canvas,182,749,1236,photoNotice,fontSmall,kFocus,true);
         }
         const cImage frame(cSize(width,height),reinterpret_cast<const tColor *>(canvas.Data()));

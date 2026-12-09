@@ -7,6 +7,7 @@
 #define VDR_SUITEOSD_PHOTO_CAROUSEL_H
 
 #include <algorithm>
+#include "web_palette.h"
 #include <cmath>
 #include <cstdint>
 #include <utility>
@@ -82,7 +83,7 @@ inline CarouselBitmap WarpCarousel(const uint32_t *src, int srcWidth,
                                    int srcHeight, int destWidth, int destHeight,
                                    int side, float inset, float opacity,
                                    float radius = 0, float rim = 0,
-                                   uint32_t rimColor = 0xFF53E5FFU)
+                                   uint32_t rimColor = webFocus)
 {
     CarouselBitmap result;
     if (!src || srcWidth < 1 || srcHeight < 1 ||
@@ -227,21 +228,14 @@ inline CarouselBitmap PhotoBackdrop(int w,int h) {
     CarouselBitmap out;
     if(w<1||h<1) return out;
     out.width=w; out.height=h;
+    // Same quiet opaque slate palette as the TV Home. Retain a very
+    // subtle neutral floor for the existing carousel reflection.
     out.argb.resize(size_t(w)*h);
-    std::vector<float> horizontal(w);
-    for(int x=0;x<w;++x){
-        const float u=(x+0.5f)/w;
-        const float d=(u-0.5f)*2;
-        horizontal[x]=std::max(0.0f,1-d*d);
-    }
     for(int y=0;y<h;++y){
         const float v=(y+0.5f)/h;
-        const float upper=std::max(0.0f,1-std::abs(v-0.30f)*3);
         const float floor=std::max(0.0f,1-std::abs(v-0.74f)*5);
-        for(int x=0;x<w;++x){
-            auto c=PhotoRgbMix(0xFF050D20U,0xFF102B51U,0.50f*horizontal[x]*upper);
-            out.argb[size_t(y)*w+x]=PhotoRgbMix(c,0xFF07345AU,0.70f*horizontal[x]*floor);
-        }
+        const auto color=PhotoRgbMix(webBackground,webSurface,0.65f*floor);
+        std::fill_n(out.argb.begin()+size_t(y)*w,w,color);
     }
     return out;
 }

@@ -432,9 +432,9 @@ public:
             const int index = first + row;
             const int y = 27 + row * 35;
             if (index == selected)
-                canvas.rect(362, y - 3, 1205, y + 28, 0xFF075E8B);
+                canvas.rect(362, y - 3, 1205, y + 28, suiteosd::webSelection);
             else
-                canvas.rect(362, y + 28, 1205, y + 29, 0xFF29465F);
+                canvas.rect(362, y + 28, 1205, y + 29, suiteosd::webLine);
             canvas.label(385, y, std::to_string(index + 1) + ".  " + tracks[index],
                          1, index == selected ? white : muted, 830);
         }

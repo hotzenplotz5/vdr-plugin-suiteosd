@@ -2,6 +2,7 @@
 #define SUITEOSD_RECORDING_DETAIL_VIEW_H
 #include "detail_model.h"
 #include "artwork_decode.h"
+#include "web_palette.h"
 #include <vdr/osd.h>
 #include <vdr/font.h>
 #include <map>
@@ -10,7 +11,7 @@
 namespace suiteosd {
 constexpr int kHeroTextWidth = 850;
 constexpr int kHeroTextRows = 6;
-constexpr uint32_t kHeroBackground = 0xFF090B0Fu;
+constexpr uint32_t kHeroBackground = webBackground;
 
 // Same bounded decoder, larger display fit and opaque software fade so the
 // background artwork is never replaced by the underlying live picture.
@@ -74,8 +75,8 @@ inline void DrawRecordingHero(cOsd *osd, int width, int height,
         cImage img(cSize(art.width,art.height),art.argb.data());
         osd->DrawImage(cPoint(X(x)+(X(w)-art.width)/2,Y(y)+(Y(h)-art.height)/2),img);
     };
-    constexpr tColor dark = kHeroBackground, card = 0xFF15181E,
-        white = 0xFFF8FAFC, muted = 0xFFB8BEC8, accent = 0xFFB9D8FF,
+    constexpr tColor dark = kHeroBackground, card = webCard,
+        white = webText, muted = webMuted, accent = webFocus,
         gold = 0xFFFDE68A;
     rect(0,84,1600,736,dark);
     if (fanart.valid()) {
@@ -88,8 +89,8 @@ inline void DrawRecordingHero(cOsd *osd, int width, int height,
         if(poster.valid())picture(poster,50,122,262,402);
         else {
             // Same neutral film symbol as the Home/browser fallback.
-            rect(166,266,30,36,0xFF324257u);
-            rect(170,270,22,28,0xFF142335u);
+            rect(166,266,30,36,webLine);
+            rect(170,270,22,28,webCardAlt);
             for(int j=0;j<3;++j){rect(167,273+j*8,3,2,muted);rect(193,273+j*8,3,2,muted);}
             text(56,307,MissingArtworkLabel(loadingPoster),smallFont,muted,250);
         }

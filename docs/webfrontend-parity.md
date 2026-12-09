@@ -13,6 +13,10 @@ Webfrontend-Farbschema, getrenntes EPG-Artwork/Metadaten und sichtbare
 Fernbedienungshinweise statt Mini-Buttons. OK auf Jetzt startet lokales TV,
 OK auf Als Nächstes öffnet Details, Rot/Record öffnet den nativen Timerdialog,
 Info öffnet Details. Keine HTTP-Migration; TV- und CI-Nachweis separat.
+Gemeinsame gedeckte Auswahlpalette auch für native Menüs, Aufnahmen,
+EPG, Einstellungen, Suche, Skin-Overlays und Galerie. Raster, Karussell,
+Spiegelung und Navigation bleiben unverändert. Home-Fernbedienung:
+`NATIVE_HOME_REMOTE PASS` in [CI #357](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/48290318262).
 
 ## Aktuelle Funktionsmatrix
 

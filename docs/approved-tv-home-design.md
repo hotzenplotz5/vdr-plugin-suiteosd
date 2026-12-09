@@ -18,6 +18,16 @@ Referenz: Webfrontend `home-live-hero.js` (Blob
 `6bb23d09a5a09669b3752e3111030805a2df85e9`) und `style.css` sowie
 der Fotovergleich. Reale TV-Abnahme bleibt separat.
 
+### Übergreifende Farbangleichung (09.12.2026)
+
+Die dunkle gemeinsame Palette gilt ebenso für native Menüs, Timer, EPG,
+Aufnahmen, Suche, Einstellungen, Kanal-/Replay-/Audio-Einblendungen und
+beide Bildergalerie-Ansichten. Fokus bleibt klar erkennbar, mit gedeckter
+Auswahlfläche statt leuchtend blauem Vollflächen-Hintergrund. Das freigegebene
+Galerie-Raster und die Karussell-Perspektive, Spiegelung und Steuerung bleiben
+erhalten; kein Neon-Halo. Die orange EPG-Jetzt-Markierung, funktionale
+Farbtasten und Statusfarben bleiben erhalten.
+
 ## Layout
 
 - Dunkles, ruhiges **VDR-Suite-Design**; keine neue Streaming-App-Ästhetik.
