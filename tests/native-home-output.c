@@ -198,13 +198,15 @@ public:
         replayFixtureSeen=false;
         display->Flush();
         const bool withMarks=replayFixtureSeen;
-        marks.Clear();
+        marks.Del(marks.First());
+        marks.Del(marks.First());
         replayFixturePhase=2;
         replayFixtureSeen=false;
         display->Flush();
         const bool withoutMarks=replayFixtureSeen;
         replayFixturePhase=0;
         if(!withMarks||!withoutMarks){code=550;return "Replay mark pixel mismatch";}
+        code=250;
         return "Native replay mark pixels and removal PASS";
     }
 };
