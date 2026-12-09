@@ -8,6 +8,23 @@ int main()
 {
     using namespace suiteosd;
     struct Pixels {std::vector<uint32_t> argb;bool valid()const{return !argb.empty();}};
+    // Real cache invalidation must retain the exact visible fallback node
+    // and pixels, and schedule one retry only after a snapshot changes.
+    HomeLru<std::string,Pixels> epgFallback;
+    epgFallback.emplace("epg:logo",Pixels{{0xff123456u}});
+    epgFallback.emplace("epg:empty",Pixels{});
+    bool attempted=true,emptyAttempted=true;
+    const auto *before=&epgFallback.find("epg:logo")->second;
+    int evictions=0;
+    auto evict=[&](const Pixels &){++evictions;};
+    assert(InvalidateHomeFallback(epgFallback,"epg:logo",attempted,evict));
+    assert(&epgFallback.find("epg:logo")->second==before);
+    assert(before->argb==std::vector<uint32_t>{0xff123456u}&&evictions==0);
+    assert(HomeFallbackNeedsRefresh(true,attempted));
+    attempted=true;
+    assert(!HomeFallbackNeedsRefresh(true,attempted));
+    assert(!InvalidateHomeFallback(epgFallback,"epg:empty",emptyAttempted,evict));
+    assert(epgFallback.find("epg:empty")==epgFallback.end()&&evictions==1);
     PrivateArtworkCache<std::string,Pixels> privateImages(8);
     const auto now=decltype(privateImages)::Clock::now();
     privateImages.put("scope-a",{"asset",{{1,2}},now+std::chrono::seconds(1)},now);

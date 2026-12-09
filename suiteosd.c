@@ -960,7 +960,7 @@ class NativeHomeCache {
     struct Work {
         std::string key;
         Programme programme;
-        bool focus=false,logoOnly=false,visible=false;
+        bool focus=false,logoOnly=false,visible=false,retainFallback=false;
         suiteosd::Artwork cachedLogo;
         int w=0,h=0,logoW=0,logoH=0,pad=0;
         unsigned long generation=0;
@@ -1061,17 +1061,10 @@ class NativeHomeCache {
             for(auto it=missing.begin();it!=missing.end();){
                 const bool epg=it->first.rfind("epg:",0)==0;
                 if(epg||changed){
-                    auto art=artwork.find(it->first);
-                    if(art!=artwork.end()&&art->second.valid()){
-                        // Refresh the fallback in place; keep its pixels visible.
-                        it->second=false;++it;
-                    }else{
-                        if(art!=artwork.end()){
-                            if(menu)evicted.push_back(reinterpret_cast<std::uintptr_t>(&art->second));
-                            artwork.erase(it->first);
-                        }
-                        it=missing.erase(it);
-                    }
+                    if(suiteosd::InvalidateHomeFallback(artwork,it->first,it->second,[&](const auto &art){
+                        if(menu)evicted.push_back(reinterpret_cast<std::uintptr_t>(&art));
+                    }))++it;
+                    else it=missing.erase(it);
                 }else ++it;
             }
         }
@@ -1127,7 +1120,7 @@ class NativeHomeCache {
     }
     std::string inFlight;
     bool inFlightVisible=false;
-    // True: cached pixels are only the logo/empty placeholder, not a real poster.
+    // Tracks only missing scraper artwork; true = attempted, false = refresh due.
     std::map<std::string,bool> missing;
     unsigned long generation=0;
     int width=0,height=0;
@@ -1194,6 +1187,8 @@ class NativeHomeCache {
         if(!work.focus&&!work.logoOnly){
             auto cached=logos.find(work.programme.channel);
             if(cached!=logos.end()&&cached->second.valid())work.cachedLogo=cached->second;
+            auto fallback=artwork.find(work.key);
+            work.retainFallback=missing.find(work.key)!=missing.end()&&fallback!=artwork.end()&&fallback->second.valid();
         }
         inFlight=work.key;inFlightVisible=work.visible;
         job=suiteosd::dispatchAsync("native_art_submit",[work=std::move(work),path=std::move(path),preview=std::move(preview)]() mutable {
@@ -1214,6 +1209,9 @@ class NativeHomeCache {
             result.missing=!result.poster.valid();
             const auto logoPath=suiteosd::FindChannelLogo(w.programme.channel,"");
             result.logo=w.cachedLogo.valid()?w.cachedLogo:suiteosd::LoadArtwork(logoPath,w.logoW,w.logoH);
+            // A refresh without real artwork cannot improve an existing
+            // valid fallback; do not decode/composite its large logo again.
+            if(result.missing&&w.retainFallback)return result;
             if(result.missing&&result.logo.valid()){
                 const int fallbackW=std::max(1,w.w*2/3),fallbackH=std::max(1,w.h/4);
                 auto largeLogo=suiteosd::LoadArtwork(logoPath,fallbackW,fallbackH);
@@ -2956,10 +2954,10 @@ private:
             const auto lines=suiteosd::HeroLines(item.title,fontCinemaCard,X(inner));
             for(int i=0;i<2&&i<int(lines.size());++i)
                 printFit(x+8,caption+i*19,lines[i]+(i==1&&lines.size()>2?"…":""),fontCinemaCard,kText,inner);
-            printFit(x+8,caption+42,item.time,fontCinemaMeta,kMuted,inner-(item.timerScheduled?10:0));
             const auto logo=nativeHome.logos.find(item.channel);
-            if(logo==nativeHome.logos.end()||!logo->second.valid())
-                printFit(x+8,top+HL::programmeArtworkH-24,item.channel,fontCinemaMeta,kText,inner);
+            const bool showName=!poster.valid()||logo==nativeHome.logos.end()||!logo->second.valid();
+            const auto timing=item.time+(showName?" · "+item.channel:std::string{});
+            printFit(x+8,caption+42,timing,fontCinemaMeta,kMuted,inner-(item.timerScheduled?10:0));
             if(item.timerScheduled)
                 fill(x+HL::cardWidth-13,caption+46,x+HL::cardWidth-8,caption+52,0xFFEF4444u);
             if(section==1)cinemaProgress(x+8,top+HL::cardHeight-8,inner,HL::progressPercent(item.start,item.end,time(nullptr)));

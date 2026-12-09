@@ -14,6 +14,15 @@ inline constexpr std::size_t kHomePosterWorkers=4;
 inline constexpr bool HomeFallbackNeedsRefresh(bool tracked,bool attempted){return tracked&&!attempted;}
 // Never replace valid channel pixels with an empty result.
 inline constexpr bool HomeLogoAccept(bool exists,bool valid,bool incoming){return !exists||(!valid&&incoming);}
+// Return true if a valid fallback survives invalidation and can be retried
+// in place. Only genuinely empty entries need to be removed.
+template<class Cache,class Evict>
+bool InvalidateHomeFallback(Cache &cache,const std::string &key,bool &attempted,Evict evict){
+    auto art=cache.find(key);
+    if(art==cache.end())return false;
+    if(art->second.valid()){attempted=false;return true;}
+    evict(art->second);cache.erase(key);return false;
+}
 // Preserve the visible range, but prepare the selected rail/card first.
 template<class F> void HomeFocusedFirst(int first,int count,int selected,F visit){
     const bool visible=selected>=first&&selected-first<count;
