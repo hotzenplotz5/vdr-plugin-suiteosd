@@ -69,7 +69,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.34-dev";
+static const char *VERSION = "0.9.35-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -443,6 +443,26 @@ suiteosd::Timeline ReadNativeTimeline()
     timeline.InitializeGroups();
     timeline.Reset(now, tunedChannel);
     return timeline;
+}
+
+// Full available EPG for one selected native channel, not all channels/days.
+std::vector<suiteosd::TimelineEvent> ReadChannelSchedule(int number, time_t today)
+{
+    std::vector<suiteosd::TimelineEvent> result;
+    LOCK_TIMERS_READ;
+    LOCK_CHANNELS_READ;
+    LOCK_SCHEDULES_READ;
+    const auto *channel = Channels ? Channels->GetByNumber(number) : nullptr;
+    const auto *schedule = channel && Schedules ? Schedules->GetSchedule(channel) : nullptr;
+    if (schedule) for (const auto *e = schedule->Events()->First(); e; e = schedule->Events()->Next(e)) {
+        if (e->EndTime() <= today || e->EndTime() <= e->StartTime()) continue;
+        eTimerMatch match = tmNone;
+        const bool timer = Timers && Timers->GetMatch(e,&match) && match == tmFull;
+        result.push_back({e->EventID(), e->StartTime(), e->EndTime(),
+            e->Title()?e->Title():"",e->ShortText()?e->ShortText():"",
+            e->Description()?e->Description():"",timer});
+    }
+    return result;
 }
 
 const std::array<const char *, suiteosd::Navigation::kSidebarItems> kSidebar = {{
@@ -980,7 +1000,7 @@ class NativeHomeCache {
     struct Work {
         std::string key;
         Programme programme;
-        bool focus=false,logoOnly=false,visible=false,retainFallback=false;
+        bool focus=false,logoOnly=false,visible=false,retainFallback=false,landscape=false;
         suiteosd::Artwork cachedLogo;
         int w=0,h=0,logoW=0,logoH=0,pad=0;
         unsigned long generation=0;
@@ -1199,6 +1219,7 @@ class NativeHomeCache {
                 if(suiteosd::measureScraperService([&]{return scraper->Service("GetScraperVideo",&req);},&timing)&&req.m_scraperVideo){
                     if(work.focus)preview.metadata=suiteosd::ReadScraperDetail(req.m_scraperVideo.get());
                     else path=req.m_scraperVideo->getImage(cImageLevels(eImageLevel::episodeMovie,eImageLevel::seasonMovie,eImageLevel::tvShowCollection),
+                        work.landscape?cOrientations(eOrientation::landscape,eOrientation::banner,eOrientation::portrait):
                         cOrientations(eOrientation::portrait,eOrientation::landscape,eOrientation::banner),true).path;
                 }
             }
@@ -1345,6 +1366,19 @@ public:
         w.w=HL::posterW*width/1600;w.h=HL::programmeArtworkH*height/900;
         w.logoW=std::max(1,49*width/1600);w.logoH=std::max(1,30*height/900);w.pad=std::max(2,8*width/1600);
         return queue(std::move(w),visible);
+    }
+    static std::string landscapeProgrammeKey(const Programme &p){return programmeKey(p)+":landscape";}
+    const suiteosd::Artwork &landscapeProgramme(const Programme &p){
+        Work w;w.key=landscapeProgrammeKey(p);w.programme=p;w.landscape=true;
+        w.w=std::max(1,160*width/1600);w.h=std::max(1,90*height/900);
+        w.logoW=std::max(1,49*width/1600);w.logoH=std::max(1,30*height/900);
+        w.pad=std::max(2,8*width/1600);
+        return queue(std::move(w),true);
+    }
+    void retainScheduleArtwork(const std::vector<std::string> &keys){
+        pending.erase(std::remove_if(pending.begin(),pending.end(),[&](const Work &w){
+            return w.landscape&&std::find(keys.begin(),keys.end(),w.key)==keys.end();
+        }),pending.end());
     }
     static std::string focusProgrammeKey(const Programme &p){return "focus:"+programmeKey(p);}
     void requestFocus(const Programme &p,bool visible=true){
@@ -1621,6 +1655,9 @@ private:
     std::vector<suiteosd::CoreItem> coreDevices;
     std::string coreNotice;
     bool timelineActive = false;
+    bool timelineFromHero = false;
+    suiteosd::ChannelSchedule channelSchedule;
+    std::vector<std::string> channelScheduleArtworkKeys;
     bool timelineDetails = false;
     bool timelineTimerConfirm = false;
     std::string timelineTimerNotice;
@@ -1942,6 +1979,7 @@ private:
         case suiteosd::Timeline::View::Live: return "Live-Liste";
         case suiteosd::Timeline::View::Now: return "Läuft jetzt";
         case suiteosd::Timeline::View::Next: return "Als nächstes";
+        case suiteosd::Timeline::View::Channel: return "Senderprogramm";
         }
         return "EPG";
     }
@@ -2147,6 +2185,7 @@ private:
 
     const suiteosd::TimelineEvent *timelineSelectedEvent() const
     {
+        if(timeline.view==suiteosd::Timeline::View::Channel)return channelSchedule.Selected();
         if (timeline.view == suiteosd::Timeline::View::Horizontal ||
             timeline.view == suiteosd::Timeline::View::Vertical)
             return timeline.Selected();
@@ -2412,8 +2451,98 @@ private:
             print(294, 681, timelineTimerNotice, fontSmall, kFocus, 1000);
     }
 
+    bool channelScheduleActive() const {
+        return timelineActive&&timeline.view==suiteosd::Timeline::View::Channel;
+    }
+    void loadChannelSchedule(time_t wantedDay=0){
+        const auto now=time(nullptr);
+        const int number=timeline.channel>=0&&timeline.channel<int(timeline.channels.size())?
+            timeline.channels[timeline.channel].number:0;
+        channelSchedule.Reset(ReadChannelSchedule(number,suiteosd::ChannelSchedule::Midnight(now)),now,wantedDay);
+        timelineTimerNotice.clear();
+    }
+    void clearChannelScheduleArtwork(){
+        channelScheduleArtworkKeys.clear();nativeHome.retainScheduleArtwork(channelScheduleArtworkKeys);
+    }
+    Programme channelProgramme(const suiteosd::TimelineEvent &e) const {
+        Programme p;
+        const auto &ch=timeline.channels[timeline.channel];
+        p.channelNumber=ch.number;p.channel=ch.name;p.eventId=e.id;p.start=e.start;p.end=e.end;
+        p.title=e.title;p.subtitle=e.subtitle;p.description=e.description;p.timerScheduled=e.timerScheduled;
+        return p;
+    }
+    static std::string scheduleDayLabel(time_t d,int i){
+        if(i==0)return "Heute";
+        if(i==1)return "Morgen";
+        tm t{};char buf[32]={};
+        static const char *const names[]={"So","Mo","Di","Mi","Do","Fr","Sa"};
+        if(localtime_r(&d,&t))std::snprintf(buf,sizeof(buf),"%s %02d.%02d.",names[t.tm_wday],t.tm_mday,t.tm_mon+1);
+        return buf;
+    }
+    void drawChannelSchedule(){
+        fill(0,0,1599,899,kBackground);
+        fill(0,0,1600,77,kSurface);
+        print(33,24,"VDR Suite",fontLarge,kText,226);
+        print(276,24,"Senderprogramm",fontLarge,kText,700);
+        if(timeline.channels.empty()){
+            print(160,220,"Keine Sender vorhanden",fontBody,kMuted);return;
+        }
+        const auto &ch=timeline.channels[timeline.channel];
+        drawChannelLogo(ch,150,90,98,55);
+        print(266,94,std::to_string(ch.number)+" · "+ch.name,fontTitle,kText,1050);
+        print(1190,105,"Links/Rechts: Sender",fontSmall,kMuted,380);
+        const int firstDay=std::max(0,std::min(channelSchedule.day-2,int(channelSchedule.days.size())-7));
+        for(int i=firstDay;i<std::min(firstDay+7,int(channelSchedule.days.size()));++i){
+            const int x=150+(i-firstDay)*202;
+            panel(x,158,195,53,i==channelSchedule.day,kCardAlt);
+            print(x+12,170,scheduleDayLabel(channelSchedule.days[i],i),fontBody,kText,175);
+        }
+        const int first=channelSchedule.first;
+        channelScheduleArtworkKeys.clear();
+        // Queue only displayed events; the selected preview uses the existing focus owner.
+        for(int i=first;i<first+suiteosd::ChannelSchedule::rows;++i){
+            const auto *e=channelSchedule.At(i);
+            if(e)channelScheduleArtworkKeys.push_back(NativeHomeCache::landscapeProgrammeKey(channelProgramme(*e)));
+        }
+        const auto *selected=channelSchedule.Selected();
+        if(selected)channelScheduleArtworkKeys.push_back(NativeHomeCache::focusProgrammeKey(channelProgramme(*selected)));
+        nativeHome.retainScheduleArtwork(channelScheduleArtworkKeys);
+        for(int i=std::min(first+suiteosd::ChannelSchedule::rows,int(channelSchedule.visible.size()))-1;i>=first;--i){
+            const auto *e=channelSchedule.At(i);
+            if(!e)continue;
+            const int y=225+(i-first)*119;
+            panel(150,y,795,110,i==channelSchedule.selected,kSurface);
+            const auto p=channelProgramme(*e);
+            const auto &art=nativeHome.landscapeProgramme(p);
+            if(art.valid())homePicture(art,162,y+10,160,90);
+            else drawChannelLogo(ch,177,y+30,130,50);
+            print(340,y+8,formatTime(e->start)+" – "+formatTime(e->end)+(e->timerScheduled?"  ·  REC":""),fontSmall,e->timerScheduled?0xFFF87171u:kFocus,580);
+            printFit(340,y+35,e->title,fontBody,kText,580);
+            printFit(340,y+72,e->subtitle,fontSmall,kMuted,580);
+        }
+        if(!selected)print(170,250,"Keine Programmdaten für diesen Tag",fontBody,kMuted,760);
+        else {
+            const auto p=channelProgramme(*selected);
+            nativeHome.requestFocus(p);
+            const auto found=focusPreviews.find(NativeHomeCache::focusProgrammeKey(p));
+            panel(961,225,607,585,false,kSurface);
+            if(found!=focusPreviews.end()&&found->second.fanart.valid())homePicture(found->second.fanart,978,240,572,230);
+            else drawChannelLogo(ch,1170,310,180,90);
+            printFit(984,484,p.title,fontLarge,kText,560);
+            print(984,535,formatTime(p.start)+" – "+formatTime(p.end),fontBody,kFocus,560);
+            const auto description=found!=focusPreviews.end()?suiteosd::EpgDetailText(found->second.metadata,p.description):p.description;
+            const auto lines=suiteosd::HeroLines(description,fontSmall,X(555));
+            for(int i=0;i<std::min(5,int(lines.size()));++i)print(984,580+i*32,lines[i],fontSmall,kMuted,555);
+            print(984,760,p.timerScheduled?"Timer vorhanden":"Rot: Aufnahme programmieren",fontSmall,kFocus,550);
+        }
+        fill(150,839,1580,895,kSurface);
+        printFit(160,849,"Rot: Timer  ·  Grün/Gelb: Tag zurück/vor  ·  Blau: Ansicht  ·  OK: Details  ·  Zurück",fontSmall,kText,1400);
+        drawTimelineDetails();
+        drawSidebar();
+    }
     void drawTimeline()
     {
+        if(channelScheduleActive()){drawChannelSchedule();return;}
         fill(0, 0, 1599, 899, kBackground);
         drawTimelineHeader();
         if (timeline.view == suiteosd::Timeline::View::Horizontal)
@@ -2432,8 +2561,10 @@ private:
         drawSidebar();
     }
 
-    void openTimeline()
+    void openTimeline(int heroChannel=0)
     {
+        timelineFromHero=heroChannel>0;
+        clearChannelScheduleArtwork();
         photosActive = false;
         photoThumbnails.clear();
 
@@ -2441,6 +2572,12 @@ private:
         if (recordingsActive) closeRecordingBrowser();
         timeline = ReadNativeTimeline();
         timelineActive = true;
+        if(heroChannel>0){
+            timeline.Reset(time(nullptr),heroChannel);
+            timeline.view=suiteosd::Timeline::View::Channel;
+            loadChannelSchedule();
+        }
+        nav.sideFocused=false;
         timelineDetails = false;
         timelineTimerConfirm = false;
         timelineTimerNotice.clear();
@@ -2455,6 +2592,8 @@ private:
             if (timelineTimerConfirm) {
                 if (base == kOk) {
                     timelineTimerNotice = createSelectedVdrTimer();
+                    if(channelScheduleActive()&&timelineTimerNotice=="Aufnahme programmiert"&&channelSchedule.Selected())
+                        channelSchedule.events[channelSchedule.visible[channelSchedule.selected]].timerScheduled=true;
                     timelineTimerConfirm = false;
                 } else if (base == kBack || base == kInfo) {
                     timelineTimerConfirm = false;
@@ -2475,11 +2614,38 @@ private:
             draw();
             return osContinue;
         }
+        if(channelScheduleActive()&&base!=kBack){
+            const auto day=channelSchedule.days.empty()?0:channelSchedule.days[channelSchedule.day];
+            switch(base){
+            case kGreen: channelSchedule.MoveDay(-1);break;
+            case kYellow: channelSchedule.MoveDay(1);break;
+            case kUp: channelSchedule.MoveEvent(-1);break;
+            case kDown: channelSchedule.MoveEvent(1);break;
+            case kLeft: case kRight:{
+                const int before=timeline.channel;
+                timeline.MoveChannel(base==kLeft?-1:1);
+                if(before!=timeline.channel)loadChannelSchedule(day);
+                break;
+            }
+            case kBlue: clearChannelScheduleArtwork();timeline.NextView();break;
+            case k0: timeline.CycleGroup();loadChannelSchedule(day);break;
+            case kInfo: case kOk: case kRed: case kRecord:
+                if(channelSchedule.Selected()){
+                    resetEpgDetail();timelineDetails=true;timelineTimerNotice.clear();
+                    timelineTimerConfirm=base==kRed||base==kRecord;
+                }
+                break;
+            default:return osContinue;
+            }
+            draw();return osContinue;
+        }
         switch (base) {
         case kBack:
+            clearChannelScheduleArtwork();
             timelineActive = false;
             nav.sideFocused = false;
-            nav.section = 0;
+            if(!timelineFromHero)nav.section = 0;
+            timelineFromHero=false;
             draw();
             return osContinue;
         case kRed:
@@ -2497,6 +2663,7 @@ private:
             break;
         case kBlue:
             timeline.NextView();
+            if(channelScheduleActive())loadChannelSchedule();
             break;
         case k0:
             timeline.CycleGroup();
@@ -7309,7 +7476,7 @@ private:
                 fill(440,865,453,878,0xFFEF4444u);
                 printFit(465,858,p->timerScheduled?"Timer vorhanden":"Rot: Timer erstellen",fontSmall,kText,420);
             }
-            printFit(920,858,"Info: Details · Zurück",fontSmall,kMuted,360);
+            printFit(920,858,nav.section==0?"Gelb: Senderprogramm · Info":"Info: Details · Zurück",fontSmall,kMuted,345);
             if(homeMuteShown>=0)printFit(1265,858,homeMuteShown?"Mute: Ton aus":"Mute: Ton an",fontSmall,kMuted,310);
         }else if(!nav.sideFocused&&nav.section>=3){
             printFit(154,858,"OK / Info: Öffnen · Zurück",fontSmall,kMuted,650);
@@ -7503,7 +7670,7 @@ public:
             (searchActive&&(searchPublicArtJob.valid()||searchPublicPortraitJob.valid()||searchThumbJob.valid()))||
             (recordingDetail&&(detailJob.valid()||detailArtworkJob.valid()||portraitJob.valid()))||
             (recordingsActive&&!browserDetails&&!browserDeleteConfirm&&(cardJob.valid()||genreJob.valid()))||
-            ((timelineActive&&timelineDetails||homeProgrammeDetails||
+            ((timelineActive&&(timelineDetails||channelScheduleActive())||homeProgrammeDetails||
               searchActive&&searchNav.page==suiteosd::SearchPage::Event)&&nativeHome.visibleWorkPending())||
             (searchActive&&searchEpgArtJob.valid());
         return suiteosd::fastDispatch(pending);
@@ -7758,6 +7925,9 @@ public:
              (!searchActive&&(homeProgrammeDetails||(timelineActive&&timelineDetails))))&&
             (std::find(localKeys.begin(),localKeys.end(),epgDetailFocusKey)!=localKeys.end()||
              (!epgDetailArtworkKey.empty()&&std::find(localKeys.begin(),localKeys.end(),epgDetailArtworkKey)!=localKeys.end())))draw();
+        if(osd&&channelScheduleActive()&&!timelineDetails&&std::any_of(localKeys.begin(),localKeys.end(),[&](const auto &k){
+            return std::find(channelScheduleArtworkKeys.begin(),channelScheduleArtworkKeys.end(),k)!=channelScheduleArtworkKeys.end();
+        }))draw();
         if(homeDashboard){
             const bool any=homeChanged||cardChanged||graphicsChanged||!localKeys.empty()||!posterChanged.empty();
             if(homeChanged||cardChanged||graphicsChanged||(!homeCollections.empty()&&any))draw();
@@ -7891,6 +8061,9 @@ public:
                 draw();return osContinue;
             }
             if(base==kOk&&(key&k_Repeat))return osContinue;
+        }
+        if(base==kYellow&&!nav.sideFocused&&nav.section==0&&heroProgramme(0)){
+            openTimeline(heroProgramme(0)->channelNumber);draw();return osContinue;
         }
         if ((base == kInfo || base == kYellow) && !nav.sideFocused) {
             if(nav.section>=3) {

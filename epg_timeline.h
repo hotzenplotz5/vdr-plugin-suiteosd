@@ -18,6 +18,7 @@ struct TimelineEvent {
     std::string title;
     std::string subtitle;
     std::string description;
+    bool timerScheduled = false;
 };
 struct TimelineChannel {
     int number = 0;
@@ -35,7 +36,7 @@ struct Timeline {
     static constexpr int kWindowSeconds = 4 * 3600;
     static constexpr int kTickSeconds = 30 * 60;
     static constexpr int kRows = 7;
-    enum class View { Horizontal, Vertical, Live, Now, Next };
+    enum class View { Horizontal, Vertical, Live, Now, Next, Channel };
 
     std::vector<TimelineChannel> channels;
     std::vector<TimelineChannel> allChannels;
@@ -218,7 +219,7 @@ struct Timeline {
 
     void NextView()
     {
-        const int next = (int(view) + 1) % 5;
+        const int next = (int(view) + 1) % 6;
         view = static_cast<View>(next);
     }
 
@@ -233,6 +234,70 @@ struct Timeline {
         span = double(end - start) / kWindowSeconds;
         return true;
     }
+};
+
+// Calendar days, not 86400-second offsets: local DST transitions are valid days.
+// Only the selected channel's full native schedule is retained here.
+struct ChannelSchedule {
+    static constexpr int rows = 5;
+    std::vector<TimelineEvent> events;
+    std::vector<time_t> days;
+    std::vector<int> visible;
+    int day = 0, selected = 0, first = 0;
+    static time_t Midnight(time_t stamp, int offset = 0) {
+        tm local{};
+        if (!localtime_r(&stamp, &local)) return stamp;
+        local.tm_hour = local.tm_min = local.tm_sec = 0;
+        local.tm_mday += offset;
+        local.tm_isdst = -1;
+        return mktime(&local);
+    }
+    void KeepVisible() {
+        selected = std::clamp(selected, 0, std::max(0, int(visible.size()) - 1));
+        first = std::clamp(first, 0, selected);
+        if (selected >= first + rows) first = selected - rows + 1;
+    }
+    void SelectDay(int index, time_t focus = 0) {
+        day = std::clamp(index, 0, std::max(0, int(days.size()) - 1));
+        visible.clear(); selected = first = 0;
+        if (days.empty()) return;
+        const auto start = days[day], end = Midnight(start, 1);
+        for (int i = 0; i < int(events.size()); ++i) {
+            const auto &e = events[i];
+            if (e.start < end && e.end > start) {
+                if (focus && e.start <= focus) selected = int(visible.size());
+                visible.push_back(i);
+            }
+        }
+        KeepVisible();
+    }
+    void Reset(std::vector<TimelineEvent> source, time_t now, time_t wantedDay = 0) {
+        events = std::move(source);
+        std::stable_sort(events.begin(), events.end(), [](const auto &a, const auto &b){return a.start < b.start;});
+        const auto today = Midnight(now);
+        auto last = today;
+        for (const auto &e : events)
+            if (e.end > e.start) last = std::max(last, Midnight(e.end - 1));
+        days.clear();
+        for (auto d = today; d <= last;) {
+            days.push_back(d);
+            const auto next = Midnight(d, 1);
+            if (next <= d) break;
+            d = next;
+        }
+        const auto it = std::lower_bound(days.begin(), days.end(), wantedDay ? wantedDay : today);
+        const int index = it == days.end() ? int(days.size()) - 1 : int(it - days.begin());
+        SelectDay(index, index == 0 ? now : 0);
+    }
+    void MoveDay(int step) {
+        const int next = std::clamp(day + step, 0, std::max(0, int(days.size()) - 1));
+        if (next != day) SelectDay(next);
+    }
+    void MoveEvent(int step) { selected += step; KeepVisible(); }
+    const TimelineEvent *At(int i) const {
+        return i >= 0 && i < int(visible.size()) ? &events[visible[i]] : nullptr;
+    }
+    const TimelineEvent *Selected() const { return At(selected); }
 };
 
 } // namespace suiteosd

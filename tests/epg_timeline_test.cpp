@@ -58,6 +58,8 @@ int main()
     t.NextView();
     assert(t.view == Timeline::View::Next);
     t.NextView();
+    assert(t.view == Timeline::View::Channel);
+    t.NextView();
     assert(t.view == Timeline::View::Horizontal);
     t.JumpNow();
     assert(t.dayPage == 0);
@@ -88,6 +90,25 @@ int main()
     assert(grouped.channels.size() == 1);
     grouped.CycleGroup();
     assert(grouped.GroupLabel() == "Alle Sender" && grouped.channels.size() == 4);
+
+    ChannelSchedule schedule;
+    const auto today=ChannelSchedule::Midnight(now);
+    const auto tomorrow=ChannelSchedule::Midnight(today,1);
+    const auto later=ChannelSchedule::Midnight(today,10);
+    schedule.Reset({{1,today-1800,today+1800,"Cross midnight"},
+                    {2,tomorrow+3600,tomorrow+7200,"Tomorrow"},
+                    {3,later+3600,later+7200,"Beyond 7 days"}},now);
+    assert(schedule.days.size()==11 && schedule.day==0 && schedule.Selected()->id==1);
+    schedule.MoveDay(1);
+    assert(schedule.Selected()->id==2);
+    schedule.MoveDay(1);
+    assert(!schedule.Selected());
+    schedule.MoveDay(8);
+    assert(schedule.Selected()->id==3);
+    schedule.MoveDay(1);
+    assert(schedule.day==10);
+    schedule.Reset({},now,later);
+    assert(schedule.days.size()==1 && !schedule.Selected());
 
     Timeline empty;
     empty.Reset(now, 1);

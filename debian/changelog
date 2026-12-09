@@ -1,3 +1,9 @@
+vdr-plugin-suiteosd (0.9.35~dev) unstable; urgency=medium
+
+  * Add a native per-channel calendar-day EPG with visible landscape artwork and direct Home access.
+
+ -- VDR-Suite contributors <noreply@github.com>  Wed, 09 Dec 2026 23:10:00 +0100
+
 vdr-plugin-suiteosd (0.9.34~dev) unstable; urgency=medium
 
   * Render native VDR editing marks, selected ranges and recording errors in replay progress.
