@@ -629,8 +629,33 @@ def measure(mode):
             current_epg.write_text(f"C {channel} RTL Television\nE 12346 {current_start} {start_time-current_start} 50 FF\n"
                                    "T Suite current fixture\nD Native Home remote test\ne\nc\n")
             assert svdrp("PUTE "+str(current_epg))==250
+            local=time.localtime()
+            tomorrow=int(time.mktime((local.tm_year,local.tm_mon,local.tm_mday+1,12,0,0,0,0,-1)))
+            tomorrow_epg=folder/"home-tomorrow-fixture.epg"
+            tomorrow_epg.write_text(f"C {channel} RTL Television\nE 12347 {tomorrow} 1800 50 FF\n"
+                                    "T Suite tomorrow fixture\nD Channel schedule test\ne\nc\n")
+            assert svdrp("PUTE "+str(tomorrow_epg))==250
             open_home()
             key("0")  # explicit native snapshot refresh after PUTE
+            channel_before=svdrp_reply("CHAN")
+            start=cursor()
+            key("Yellow");stage("fixture_schedule_today",start)
+            # If the existing two-hours-ahead event crosses midnight it may
+            # precede the noon fixture. Navigate to the noon event if needed.
+            start=cursor()
+            key("Yellow")
+            if time.localtime(start_time).tm_mday!=local.tm_mday or time.localtime(start_time+1800-1).tm_mday!=local.tm_mday:
+                key("Down")
+            stage("fixture_schedule_tomorrow",start)
+            start=cursor()
+            key("Green")
+            # Day change selects the first event of today; the current event
+            # is the first fixture on this channel.
+            stage("fixture_schedule_today",start)
+            start=cursor()
+            key("Back");stage("fixture_home_live_hint",start)
+            assert svdrp_reply("CHAN")==channel_before
+            print("NATIVE_CHANNEL_SCHEDULE PASS Yellow shortcut, tomorrow, today, Back and unchanged tuned channel",flush=True)
             start=cursor()
             key("Down");key("Down")
             stage("fixture_home_next_hint",start)

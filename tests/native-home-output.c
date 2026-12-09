@@ -34,6 +34,7 @@ class TestOsd final : public cOsd {
     const char *fixtureSearch=nullptr;
     const char *fixtureTimerMenu=nullptr;
     const char *fixtureHomeAction=nullptr;
+    const char *fixtureSchedule=nullptr;
     bool fixtureConflictUnavailable=false;
     // Sample actual composited dirty rectangles from RenderPixmaps(), not
     // draw calls or HTTP/worker counters. Keep the last displayed pixels.
@@ -88,6 +89,10 @@ public:
             }else if(x==301*Width()/1600&&y==643*Height()/900&&
                      std::strcmp(s,"OK: Timer bestätigen · Zurück: Abbrechen")==0)
                 fixtureHomeAction="fixture_home_timer_confirm";
+        }
+        if(s&&x==984*Width()/1600&&y==484*Height()/900){
+            if(std::strcmp(s,"Suite current fixture")==0)fixtureSchedule="fixture_schedule_today";
+            else if(std::strcmp(s,"Suite tomorrow fixture")==0)fixtureSchedule="fixture_schedule_tomorrow";
         }
         // Fixed fixture-only title markers, never log arbitrary strings.
         // Match the detail hero title row, not Home/genre labels.
@@ -160,7 +165,7 @@ public:
                 movieReported=true;
             }
         }
-        for(const auto *marker:{fixtureTitle,fixtureSearch,fixtureTimerMenu,fixtureHomeAction,
+        for(const auto *marker:{fixtureTitle,fixtureSearch,fixtureTimerMenu,fixtureHomeAction,fixtureSchedule,
             fixtureConflictUnavailable?"fixture_native_timer_conflict_unavailable":nullptr})if(marker){
             if(const char *mode=std::getenv("VDR_SUITEOSD_TIMING")){
                 const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -170,7 +175,7 @@ public:
             }
         }
         fixtureTitle=nullptr;fixtureSearch=nullptr;fixtureTimerMenu=nullptr;fixtureHomeAction=nullptr;
-        fixtureConflictUnavailable=false;
+        fixtureConflictUnavailable=false;fixtureSchedule=nullptr;
     }
 };
 class TestProvider final : public cOsdProvider {

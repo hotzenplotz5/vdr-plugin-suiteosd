@@ -2435,7 +2435,7 @@ private:
         panel(255, 157, 1102, 560, true, kSurface);
         print(292, 181, e->title, fontTitle, kText, 1005);
         print(293, 247, timeline.channels[timeline.channel].name + " · " +
-              formatTime(e->start) + " – " + formatTime(e->end),
+              (channelScheduleActive()?recordingDate(e->start):formatTime(e->start)) + " – " + formatTime(e->end),
               fontBody, kFocus, 1010);
         if (!e->subtitle.empty())
             print(293, 296, e->subtitle, fontBody, kText, 1000);
@@ -2485,7 +2485,8 @@ private:
         print(33,24,"VDR Suite",fontLarge,kText,226);
         print(276,24,"Senderprogramm",fontLarge,kText,700);
         if(timeline.channels.empty()){
-            print(160,220,"Keine Sender vorhanden",fontBody,kMuted);return;
+            print(160,220,"Keine Sender vorhanden",fontBody,kMuted);
+            print(160,849,"Blau: Ansicht · Zurück",fontSmall,kText);drawSidebar();return;
         }
         const auto &ch=timeline.channels[timeline.channel];
         drawChannelLogo(ch,150,90,98,55);
@@ -2533,7 +2534,7 @@ private:
             const auto description=found!=focusPreviews.end()?suiteosd::EpgDetailText(found->second.metadata,p.description):p.description;
             const auto lines=suiteosd::HeroLines(description,fontSmall,X(555));
             for(int i=0;i<std::min(5,int(lines.size()));++i)print(984,580+i*32,lines[i],fontSmall,kMuted,555);
-            print(984,760,p.timerScheduled?"Timer vorhanden":"Rot: Aufnahme programmieren",fontSmall,kFocus,550);
+            print(984,760,p.timerScheduled?"Timer vorhanden":p.end<=time(nullptr)?"Sendung beendet":"Rot: Aufnahme programmieren",fontSmall,kFocus,550);
         }
         fill(150,839,1580,895,kSurface);
         printFit(160,849,"Rot: Timer  ·  Grün/Gelb: Tag zurück/vor  ·  Blau: Ansicht  ·  OK: Details  ·  Zurück",fontSmall,kText,1400);

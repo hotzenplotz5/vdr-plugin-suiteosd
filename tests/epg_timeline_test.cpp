@@ -1,6 +1,7 @@
 #include "../epg_timeline.h"
 #include <cassert>
 #include <cmath>
+#include <cstdlib>
 
 int main()
 {
@@ -110,6 +111,14 @@ int main()
     schedule.Reset({},now,later);
     assert(schedule.days.size()==1 && !schedule.Selected());
 
+    // Real local calendar arithmetic across spring and autumn DST changes.
+    setenv("TZ","Europe/Berlin",1);tzset();
+    tm spring{};spring.tm_year=126;spring.tm_mon=2;spring.tm_mday=29;spring.tm_isdst=-1;
+    const auto springDay=mktime(&spring);
+    assert(ChannelSchedule::Midnight(springDay,1)-springDay==23*3600);
+    tm autumn{};autumn.tm_year=126;autumn.tm_mon=9;autumn.tm_mday=25;autumn.tm_isdst=-1;
+    const auto autumnDay=mktime(&autumn);
+    assert(ChannelSchedule::Midnight(autumnDay,1)-autumnDay==25*3600);
     Timeline empty;
     empty.Reset(now, 1);
     empty.MoveChannel(1);
