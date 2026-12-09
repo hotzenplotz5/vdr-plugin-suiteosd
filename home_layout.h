@@ -20,18 +20,18 @@ constexpr PreviewRect AlignPreviewRect(int x,int y,int w,int h) {
     return {ax,ay,std::max(0,(w-(ax-x))&~1),std::max(0,(h-(ay-y))&~1)};
 }
 struct HomeLayout {
-    static constexpr int columns=6, rows=3;
-    static constexpr int cardWidth=136, cardHeight=204, gap=20, expandedGap=14;
-    static constexpr int left=150, top=82, viewportBottom=850, rowStep=(viewportBottom-top)/rows, titleHeight=38;
+    static constexpr int columns=6, rows=2;
+    static constexpr int cardWidth=184, cardHeight=326, gap=42, expandedGap=27;
+    static constexpr int left=150, top=82, viewportBottom=818, rowStep=(viewportBottom-top)/rows, titleHeight=32;
     static constexpr int radius=16;
-    static constexpr int posterW=cardWidth-2, posterH=cardHeight-2;
+    static constexpr int posterW=cardWidth-2, posterH=posterW*3/2;
     // EPG artwork and opaque metadata share the existing card dimensions.
-    static constexpr int programmeArtworkH=126;
-    static constexpr int right=1156, rightWidth=426;
-    static constexpr int visibleColumns(bool expanded){return expanded?5:columns;}
-    static constexpr int liveY=top+titleHeight, liveH=cardHeight;
-    static constexpr int heroRight=right-18,heroGap=14;
-    static constexpr int videoW=288, videoH=162, videoY=liveY+8;
+    static constexpr int programmeArtworkH=244;
+    static constexpr int rightWidth=426, railRight=1582;
+    static constexpr int visibleColumns(bool /*expanded*/){return columns;}
+    static constexpr int liveY=top+titleHeight, liveH=280;
+    static constexpr int heroRight=railRight-18,heroGap=14;
+    static constexpr int videoW=400, videoH=225, videoY=liveY+8;
     static constexpr int neighborW(bool expanded){return expanded?148:180;}
     static constexpr int heroX(bool expanded){return (expanded?282:left)+neighborW(expanded)+heroGap;}
     static constexpr int nextX(bool expanded){return heroRight-neighborW(expanded);}
@@ -66,19 +66,21 @@ struct HomeLayout {
         return start<=now&&now<end?int((end-now+59)/60):-1;
     }
 };
-static_assert(HomeLayout::cardWidth*3==HomeLayout::cardHeight*2);
-static_assert(HomeLayout::cardX(HomeLayout::columns-1)+HomeLayout::cardWidth<HomeLayout::right);
-static_assert(HomeLayout::cardX(HomeLayout::visibleColumns(true)-1,true)+HomeLayout::cardWidth<HomeLayout::right);
-static_assert(HomeLayout::headingY(HomeLayout::rows-1)+HomeLayout::titleHeight+HomeLayout::cardHeight+9<850);
+static_assert(HomeLayout::posterW*3==HomeLayout::posterH*2);
+static_assert(HomeLayout::posterH+2+50<=HomeLayout::cardHeight);
+static_assert(HomeLayout::programmeArtworkH+80<=HomeLayout::cardHeight);
+static_assert(HomeLayout::cardX(HomeLayout::columns-1)+HomeLayout::cardWidth<HomeLayout::railRight);
+static_assert(HomeLayout::cardX(HomeLayout::visibleColumns(true)-1,true)+HomeLayout::cardWidth<HomeLayout::railRight);
+static_assert(HomeLayout::headingY(HomeLayout::rows-1)+HomeLayout::titleHeight+HomeLayout::cardHeight+9<=HomeLayout::viewportBottom);
 static_assert(HomeLayout::headingY(HomeLayout::rows)==HomeLayout::viewportBottom);
-static_assert(HomeLayout::rowStep>=HomeLayout::titleHeight+HomeLayout::cardHeight+14);
-static_assert(HomeLayout::cardX(HomeLayout::visibleColumns(true)-1,true)+HomeLayout::cardWidth+7<=HomeLayout::right-9);
+static_assert(HomeLayout::rowStep>=HomeLayout::titleHeight+HomeLayout::cardHeight+9);
+static_assert(HomeLayout::cardX(HomeLayout::visibleColumns(true)-1,true)+HomeLayout::cardWidth+7<=HomeLayout::railRight-9);
 static_assert(HomeLayout::gap>=18 && HomeLayout::expandedGap>=14);
 static_assert(HomeLayout::videoY+HomeLayout::videoH<=HomeLayout::liveY+HomeLayout::liveH-32);
 static_assert(HomeLayout::videoW*9==HomeLayout::videoH*16);
 static_assert(HomeLayout::heroX(false)+HomeLayout::heroW(false)+HomeLayout::heroGap==HomeLayout::nextX(false));
 static_assert(HomeLayout::heroX(true)+HomeLayout::heroW(true)+HomeLayout::heroGap==HomeLayout::nextX(true));
-static_assert(HomeLayout::heroRight+7<HomeLayout::right);
+static_assert(HomeLayout::heroRight+7<HomeLayout::railRight);
 static_assert(HomeLayout::heroW(true)>HomeLayout::videoW+180);
 }
 #endif

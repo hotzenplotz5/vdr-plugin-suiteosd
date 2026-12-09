@@ -1,3 +1,4 @@
+#include "../home_layout.h"
 /* Test-only native VDR memory OSD provider; no TV/display hardware. GPL-2.0-or-later. */
 #include <vdr/device.h>
 #include <vdr/osd.h>
@@ -96,8 +97,8 @@ public:
                 if(auto *memory=dynamic_cast<cPixmapMemory *>(pixmap)){
                     const auto &r=memory->ViewPort();
                     for(int i=0;i<6;++i){
-                        const int x=(150+i*156+68)*Width()/1600;
-                        const int y=(82+2*256+38+45)*Height()/900;
+                        const int x=(suiteosd::HomeLayout::cardX(i)+suiteosd::HomeLayout::cardWidth/2)*Width()/1600;
+                        const int y=(suiteosd::HomeLayout::headingY(suiteosd::HomeLayout::rows-1)+suiteosd::HomeLayout::titleHeight+45)*Height()/900;
                         if(x>=r.X()&&x<r.X()+r.Width()&&y>=r.Y()&&y<r.Y()+r.Height()){
                             const auto offset=(size_t(y-r.Y())*r.Width()+x-r.X())*sizeof(tColor);
                             std::memcpy(&moviePixels[i],memory->Data()+offset,sizeof(tColor));

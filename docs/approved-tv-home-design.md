@@ -2,7 +2,11 @@
 
 **Freigabe:** Nutzer am 23.11.2026, nach mehreren Entwürfen. Die finale visuelle Vorlage ist die ausdrücklich mit „Perfekt!!! Los!“ bestätigte TV-OSD-Ansicht, abgeleitet aus dem echten VDR-Suite-Webfrontend-Home.
 
-## Maintainer-Freigabe 09.12.2026 – ruhiges Webfrontend-Design
+## Maintainer-Freigabe 09.12.2026 – Home v2, separater Covertext
+
+Zwei größere sichtbare Rails, sechs Karten mit eigenständigem 2:3-Poster und opakem Titelbereich darunter. Keine permanente rechte Detailspalte; kompakter Fokuskontext im unteren Band, vollständige Details über Info bzw. bestehende OK-Aktion. Die native Live-TV-/Timer-/Aufnahmenavigation und sämtliche Rails bleiben erhalten. EPG-Fallbackbilder bleiben bei nativer Invalidierung sichtbar bis zum gültigen Ersatz. Webreferenz: `home-recording-discovery.js`, `.media-home-discovery-artwork` und `.media-home-discovery-copy`. Reale TV-Abnahme und Performance-Messung offen. Diese Entscheidung ersetzt widersprechende historische Größen- und Detailspaltenvorgaben.
+
+## Maintainer-Freigabe 09.12.2026 – ruhiges Webfrontend-Design (historisch)
 
 Direkter Fotovergleich am TV und im realen Webfrontend: Home-Layout,
 Kachelgröße (136 × 204), sechs Kacheln, Live-Karussell und rechte Detailspalte

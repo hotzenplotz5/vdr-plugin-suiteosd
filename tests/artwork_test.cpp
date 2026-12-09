@@ -41,8 +41,6 @@ inline Artwork CinematicBackground(int w,int h,int sideRight) {
     for(int y=0;y<h;++y)for(int x=0;x<w;++x) {
         const double u=(x+.5)*1600/w,v=(y+.5)*900/h;
         uint32_t c=v<71?0xFF020617u:u<sideRight?suiteosd::webSurface:suiteosd::webBackground;
-        if(std::abs(v-71)<.8||(v>=71&&std::abs(u-sideRight)<.8))
-            c=suiteosd::webLine;
         // Original play-mark, rasterized with the same antialiased edges.
         const double lx=u-46,ly=v-16;
         const double stem=CinemaRoundDistance(lx,ly,10,39,5);
@@ -72,7 +70,7 @@ inline CinemaPatch CinematicFrame(const Artwork &bg,int x,int y,int w,int h,
     const int ph=std::min(bg.height,y+h+margin)-out.y;
     if(pw<=0||ph<=0)return {};
     out.image={pw,ph,std::vector<uint32_t>(size_t(pw)*ph)};
-    const double border=(focus?2.8:sidebar?1.5:0.65)*scale;
+    const double border=(focus?2.0:sidebar?1.5:0.65)*scale;
     for(int j=0;j<ph;++j)for(int i=0;i<pw;++i) {
         const int gx=out.x+i,gy=out.y+j;
         const double lx=gx+.5-x,ly=gy+.5-y;

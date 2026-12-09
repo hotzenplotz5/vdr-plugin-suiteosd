@@ -1,5 +1,7 @@
 # Webfrontend-Parität – SuiteOSD
 
+Home v2: Web-Owner `home-recording-discovery.js` trennt 2:3-Artwork und `.media-home-discovery-copy`. SuiteOSD übernimmt diese Trennung, vergrößert die Karten und zeigt kompakten Fokuskontext statt permanenter Detailspalte. Native Aktionen bleiben unverändert. Kodi/Plex-Vergleich und reale TV-Abnahme nicht verifiziert.
+
 Stand: 2026-12-07 · Produktcode [4d7de19](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/commit/4d7de19ceb725346fba19f8d795604629362a200), Core [2939263](https://github.com/hotzenplotz5/vdr-suite/commit/293926355b62a32f568255af1eac3a06e644df52).
 
 ## Maßstab und Abgrenzung

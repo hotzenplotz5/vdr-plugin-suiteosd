@@ -1,3 +1,11 @@
+vdr-plugin-suiteosd (0.9.32~dev) unstable; urgency=medium
+
+  * Enlarge Home cards and keep captions below 2:3 posters.
+  * Replace the permanent right panel with compact focus context.
+  * Preserve EPG logo fallbacks and avoid unrelated rail redraws.
+
+ -- VDR-Suite contributors <noreply@github.com>  Wed, 09 Dec 2026 13:15:00 +0100
+
 vdr-plugin-suiteosd (0.9.31~dev) unstable; urgency=medium
 
   * Extend the quiet Webfrontend palette to native menus, recording details,

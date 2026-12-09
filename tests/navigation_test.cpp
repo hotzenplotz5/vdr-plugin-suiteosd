@@ -75,10 +75,10 @@ int main()
     assert(n.section == 2);
     assert(n.firstCard[1] == 4);
     n.Move(Direction::Down, 6, 4);
-    assert(n.section == Navigation::kContinue && n.firstVisibleSection == 1);
+    assert(n.section == Navigation::kContinue && n.firstVisibleSection == 2);
     assert(n.Move(Direction::Select, 6, 4) == Activation::HomeCard);
     n.Move(Direction::Down,6,4);
-    assert(n.section==Navigation::kNew && n.firstVisibleSection==2 && n.Move(Direction::Select,6,4)==Activation::Recording);
+    assert(n.section==Navigation::kNew && n.firstVisibleSection==3 && n.Move(Direction::Select,6,4)==Activation::Recording);
     static_assert(Navigation::kRecommendation==Navigation::kNew+1);
     static_assert(Navigation::kMovies==Navigation::kRecommendation+1&&Navigation::kSeries==Navigation::kMovies+1&&Navigation::kGenres==Navigation::kSeries+1);
     n.Move(Direction::Left, 6, 4);
@@ -102,21 +102,21 @@ int main()
     posterRails.Move(Direction::Down, 12, Navigation::kHomeVisibleCards);
     for(int i=0;i<6;++i)posterRails.Move(Direction::Right,12,Navigation::kHomeVisibleCards);
     assert(posterRails.card[1]==6 && posterRails.firstCard[1]==1);
-    static_assert(HomeLayout::columns==6 && HomeLayout::rows==3);
-    static_assert(HomeLayout::cardWidth==136 && HomeLayout::cardHeight==204);
-    static_assert(HomeLayout::cardWidth*3==HomeLayout::cardHeight*2);
+    static_assert(HomeLayout::columns==6 && HomeLayout::rows==2);
+    static_assert(HomeLayout::cardWidth==184 && HomeLayout::cardHeight==326);
+    static_assert(HomeLayout::posterW*3==HomeLayout::posterH*2);
     for(bool expanded:{false,true}){
         for(int i=1;i<HomeLayout::visibleColumns(expanded);++i)
-            assert(HomeLayout::cardX(i,expanded)-HomeLayout::cardX(i-1,expanded)-HomeLayout::cardWidth==(expanded?14:20));
-        assert(HomeLayout::cardX(HomeLayout::visibleColumns(expanded)-1,expanded)+HomeLayout::cardWidth+7<=HomeLayout::right-9);
+            assert(HomeLayout::cardX(i,expanded)-HomeLayout::cardX(i-1,expanded)-HomeLayout::cardWidth==(expanded?27:42));
+        assert(HomeLayout::cardX(HomeLayout::visibleColumns(expanded)-1,expanded)+HomeLayout::cardWidth+7<=HomeLayout::railRight-9);
     }
     posterRails.Move(Direction::Down,12,Navigation::kHomeVisibleCards);
     posterRails.Move(Direction::Down,12,Navigation::kHomeVisibleCards);
-    assert(posterRails.section==Navigation::kContinue && posterRails.firstVisibleSection==1);
+    assert(posterRails.section==Navigation::kContinue && posterRails.firstVisibleSection==2);
     posterRails.Move(Direction::Down,12,Navigation::kHomeVisibleCards);
-    assert(posterRails.section==Navigation::kNew && posterRails.firstVisibleSection==2);
+    assert(posterRails.section==Navigation::kNew && posterRails.firstVisibleSection==3);
     posterRails.Move(Direction::Up,12,Navigation::kHomeVisibleCards);
-    assert(posterRails.firstVisibleSection==2); // focus stays inside the viewport
+    assert(posterRails.firstVisibleSection==3); // focus stays inside the viewport
     posterRails.Move(Direction::Up,12,Navigation::kHomeVisibleCards);
     assert(posterRails.firstVisibleSection==2);
     posterRails.Move(Direction::Up,12,Navigation::kHomeVisibleCards);
@@ -133,14 +133,14 @@ int main()
         assert(r.w>=w-2&&r.h>=h-2);
     }
     assert(HomeLayout::firstRow(0,10)==0);
-    assert(HomeLayout::firstRow(2,10)==0);
-    assert(HomeLayout::firstRow(3,10)==1);
-    assert(HomeLayout::firstRow(4,10)==2);
-    assert(HomeLayout::firstRow(9,10)==7);
+    assert(HomeLayout::firstRow(2,10)==1);
+    assert(HomeLayout::firstRow(3,10)==2);
+    assert(HomeLayout::firstRow(4,10)==3);
+    assert(HomeLayout::firstRow(9,10)==8);
     assert(HomeLayout::firstRow(7,10,7)==7);
     assert(HomeLayout::firstRow(6,10,7)==6);
     assert(HomeLayout::firstRow(0,10,7)==0);
-    assert(HomeLayout::headingY(3)==HomeLayout::viewportBottom);
+    assert(HomeLayout::headingY(2)==HomeLayout::viewportBottom);
     for(int from:{0,256}){
         const int to=256-from;
         assert(HomeLayout::scrollOffset(from,to,0)==from);

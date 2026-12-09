@@ -69,7 +69,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.31-dev";
+static const char *VERSION = "0.9.32-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -1116,7 +1116,6 @@ class NativeHomeCache {
                 const size_t size=patch.image.argb.capacity()*sizeof(uint32_t);
                 if(size<=frameBudget-used){used+=size;result.frames.emplace_back(key,std::move(patch));}
             };
-            add(HL::right,HL::detailY,HL::rightWidth,HL::detailBottom-HL::detailY,16,suiteosd::CinemaStyle::Panel);
             add(HL::heroX(false),HL::liveY,HL::heroW(false),HL::liveH,16,suiteosd::CinemaStyle::Focus);
             add(HL::left,HL::liveY,HL::neighborW(false),HL::liveH,16,suiteosd::CinemaStyle::Panel);
             add(HL::nextX(false),HL::liveY,HL::neighborW(false),HL::liveH,16,suiteosd::CinemaStyle::Panel);
@@ -1425,7 +1424,7 @@ public:
             const auto &snapshot=preparedSnapshot;
             for(size_t i=0;i<HL::columns&&i<snapshot.now.size();++i)programme(snapshot.now[i],false);
             for(size_t i=0;i<HL::columns&&i<snapshot.next.size();++i)programme(snapshot.next[i],false);
-            if(snapshot.live.channelNumber>0){requestLogo(snapshot.live.channel,false);requestFocus(snapshot.live,false);}
+            if(snapshot.live.channelNumber>0)requestLogo(snapshot.live.channel,false);
             // Suite recording artwork is prepared by the authorized public reader, not TVScraper.
             for(size_t i=HL::columns;i<2*HL::columns&&i<snapshot.now.size();++i)programme(snapshot.now[i],false);
             for(size_t i=HL::columns;i<2*HL::columns&&i<snapshot.next.size();++i)programme(snapshot.next[i],false);
@@ -1621,8 +1620,7 @@ private:
     Snapshot data;
     unsigned long seenNativeRevision=0,seenGraphicsRevision=0;
     suiteosd::HomeLru<std::string,RecordingMeta> recordingMeta;
-    suiteosd::DispatchFuture<RecordingDetailReadback> cardJob,publicFocusJob;
-    suiteosd::HomeLru<std::string,NativeFocusPreview> publicFocusPreviews;
+    suiteosd::DispatchFuture<RecordingDetailReadback> cardJob;
     std::map<std::string, RecordingDetailImage> recordingDetailImages;
     std::map<std::string,suiteosd::CoreSearchRecording> detailRows;
     suiteosd::DispatchFuture<RecordingDetailReadback> detailJob,detailArtworkJob;
@@ -1762,9 +1760,6 @@ private:
     cFont *fontCinemaBrand=nullptr,*fontCinemaCard=nullptr,*fontCinemaMeta=nullptr;
     suiteosd::HomeLru<std::string,suiteosd::Artwork> &cinematicLogos=nativeHome.logos;
     suiteosd::HomeLru<std::string,NativeFocusPreview> &focusPreviews=nativeHome.focusPreviews;
-    std::string focusKey;
-    std::chrono::steady_clock::time_point focusSince{};
-    bool focusPending=false;
     time_t focusClockMinute=-1;
     std::string notice;
     bool recordingDetails = false;
@@ -1797,7 +1792,6 @@ private:
         std::size_t total=nativeHome.pixelBytes()+nativeHome.graphicsPixelBytes()+nativeHome.focusPixelBytes()+nativeHome.privateArtwork.pixelBytes();
         total+=cinematicComposites.totalWeight([&](const auto &v){return bytes(v.image);});
         total+=publicHomePosters.totalWeight([&](const auto &v){return bytes(v.poster);});
-        total+=publicFocusPreviews.totalWeight(NativeHomeCache::focusBytes);
         total+=recordingMeta.totalWeight([&](const auto &v){return bytes(v.artwork);});
         for(const auto &v:recordingDetailImages)total+=bytes(v.second.poster)+bytes(v.second.fanart);
         for(const auto &v:channelLogos)total+=bytes(v.second);
@@ -1834,8 +1828,7 @@ private:
         }
         if(!initialHomeResolved&&initialRailsUs>=0&&nativeHome.graphicsReady()&&nativeHome.snapshot()&&
             !searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails&&
-            homeHeroVisible()&&!nav.sideFocused&&nav.section==0&&
-            (!selectedHomeProgramme()||(!focusPending&&focusPreviews.find(focusKey)!=focusPreviews.end()))){
+            homeHeroVisible()&&!nav.sideFocused&&nav.section==0){
             initialHomeResolved=true;suiteosd::homeTrace("initial_home_resolved");
         }
         if(keyPending){
@@ -2719,13 +2712,10 @@ private:
     void drawHeader()
     {
         print(104, 15, "VDR Suite", fontCinemaBrand, kText, 200);
-        fill(303,20,304,51,kLine);
-        print(338, 24, "TV · Aufnahmen · Mediathek", fontBody, kText, 650);
         const auto now=time(nullptr);
         tm date{};char buf[64]={};
         if(localtime_r(&now,&date))strftime(buf,sizeof(buf),"%a, %d. %b.",&date);
         print(1320,24,buf,fontBody,kText,143);
-        fill(1473,20,1474,51,kLine);
         print(1495,19,formatTime(now),fontLarge,kText,102);
     }
 
@@ -2900,7 +2890,7 @@ private:
         const auto &frame=cinemaFrame(x,y,w,h,r,focused?suiteosd::CinemaStyle::Focus:suiteosd::CinemaStyle::Poster);
         if(!art||!art->valid()){
             drawCinemaImage(frame.image,frame.x,frame.y);
-            if(art)missingArtwork(x,y,w,y+55,loading);
+            if(art)missingArtwork(x,y,w,y+(topAligned?HL::programmeArtworkH:HL::posterH)/2-15,loading);
             return;
         }
         const std::array<int,7> geom{{x,y,w,h,r,int(focused),int(nav.sideFocused)+2*int(topAligned)}};
@@ -2909,7 +2899,7 @@ private:
         if(it==cinematicComposites.end()){
             auto patch=frame;
             suiteosd::CinematicArtwork(patch,*art,X(x)+(X(w)-art->width)/2,
-                topAligned?Y(y+1):Y(y)+(Y(h)-art->height)/2,X(x),Y(y),X(w),Y(h),X(r),
+                Y(y+1),X(x),Y(y),X(w),Y(h),X(r),
                 std::max(1.0,(focused?3.5:1.2)*width/1600.0));
             const auto bytes=[](const auto &p){return p.image.argb.capacity()*sizeof(uint32_t);};
             while(cinematicComposites.size()&&(cinematicComposites.size()>=80||cinematicComposites.totalWeight(bytes)+bytes(patch)>16U*1024U*1024U))cinematicComposites.evictOldest();
@@ -2927,15 +2917,14 @@ private:
                        const std::string &episode={}) {
         const auto *f=fontCinemaCard?fontCinemaCard:fontSmall;
         auto lines=suiteosd::HeroLines(title,f,X(HL::cardWidth-16));
-        if(lines.size()==1&&!episode.empty()) {
-            auto episodes=suiteosd::HeroLines(episode,f,X(HL::cardWidth-16));
-            if(!episodes.empty())lines.push_back(episodes.front()+(episodes.size()>1?"…":""));
-        }
-        const int titleY=top+HL::cardHeight-(subtitle.empty()?(lines.size()>1?47:29):65);
-        for(int i=0;i<2&&i<int(lines.size());++i)
-            printFit(x+8,titleY+i*18,lines[i]+(i==1&&lines.size()>2?"…":""),f,kText,HL::cardWidth-16);
-        if(!subtitle.empty())
-            printFit(x+8,top+HL::cardHeight-28,subtitle,fontCinemaMeta?fontCinemaMeta:fontSmall,kMuted,HL::cardWidth-16);
+        // A separate opaque caption below the full 2:3 poster.
+        const int titleY=top+HL::posterH+5;
+        const auto &meta=subtitle.empty()?episode:subtitle;
+        const int maxLines=meta.empty()?2:1;
+        for(int i=0;i<maxLines&&i<int(lines.size());++i)
+            printFit(x+8,titleY+i*19,lines[i]+(i==maxLines-1&&int(lines.size())>maxLines?"…":""),f,kText,HL::cardWidth-16);
+        if(!meta.empty())
+            printFit(x+8,titleY+23,meta,fontCinemaMeta?fontCinemaMeta:fontSmall,kMuted,HL::cardWidth-16);
     }
     void cinematicHeading(int y,const std::string &heading)
     {
@@ -2963,18 +2952,17 @@ private:
             // The whole card is the only focus target. Metadata is below
             // the artwork, never on top of it. Full details remain on Info.
             const int inner=HL::cardWidth-16;
-            printFit(x+8,top+130,item.channel,fontCinemaMeta,kMuted,inner-(item.timerScheduled?10:0));
+            const int caption=top+HL::programmeArtworkH+5;
             const auto lines=suiteosd::HeroLines(item.title,fontCinemaCard,X(inner));
             for(int i=0;i<2&&i<int(lines.size());++i)
-                printFit(x+8,top+147+i*18,lines[i]+(i==1&&lines.size()>2?"…":""),fontCinemaCard,kText,inner);
-            printFit(x+8,top+183,item.time,fontCinemaMeta,kMuted,inner);
+                printFit(x+8,caption+i*19,lines[i]+(i==1&&lines.size()>2?"…":""),fontCinemaCard,kText,inner);
+            printFit(x+8,caption+42,item.time,fontCinemaMeta,kMuted,inner-(item.timerScheduled?10:0));
+            const auto logo=nativeHome.logos.find(item.channel);
+            if(logo==nativeHome.logos.end()||!logo->second.valid())
+                printFit(x+8,top+HL::programmeArtworkH-24,item.channel,fontCinemaMeta,kText,inner);
             if(item.timerScheduled)
-                fill(x+HL::cardWidth-13,top+132,x+HL::cardWidth-8,top+138,0xFFEF4444u);
-            if(section==1){
-                fill(x+8,top+199,x+HL::cardWidth-9,top+201,kLine);
-                const int done=inner*HL::progressPercent(item.start,item.end,time(nullptr))/100;
-                if(done>0)fill(x+8,top+199,x+7+done,top+201,suiteosd::webProgress);
-            }
+                fill(x+HL::cardWidth-13,caption+46,x+HL::cardWidth-8,caption+52,0xFFEF4444u);
+            if(section==1)cinemaProgress(x+8,top+HL::cardHeight-8,inner,HL::progressPercent(item.start,item.end,time(nullptr)));
         }
         if(items.empty())print(homeLeft(),y+94,"Keine EPG-Daten verfügbar",fontBody,kMuted);
     }
@@ -4441,154 +4429,31 @@ private:
             HL::progressPercent(current.start,current.end,time(nullptr)));
     }
     void drawHomeLivePanel() {if(homeHeroVisible())drawHomeHero(HL::top);}
-    bool finishPublicFocus(){
-        if(!publicFocusJob.valid()||publicFocusJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
-        try{
-            auto result=publicFocusJob.get();if(result.generation!=detailGeneration)return false;
-            NativeFocusPreview preview;preview.metadata=std::move(result.image.metadata);preview.fanart=std::move(result.image.fanart);
-            const size_t budget=16U*1024U*1024U;
-            const size_t panelBytes=size_t(X(HL::rightWidth+18))*Y(HL::detailBottom-HL::detailY+18)*4;
-            const auto limit=std::clamp<size_t>(budget/std::max<size_t>(1,2*panelBytes+preview.fanart.argb.capacity()*4),1,6);
-            while(publicFocusPreviews.size()>=limit)publicFocusPreviews.evictOldest();
-            publicFocusPreviews.insertOrAssign(result.fileName,std::move(preview));
-            return result.fileName==focusKey;
-        }catch(const std::exception &){esyslog("suiteosd: canonical recording focus read failed");}
-        return false;
-    }
     void drawHomeFocusPanel() {
+        // No right-hand detail column, no automatic fanart requests and
+        // no geometry changes on focus. Full detail pages keep their owners.
+        fill(homeLeft(),HL::viewportBottom,1581,849,kBackground);
+        if(nav.sideFocused)return;
         const Programme *p=homeCollections.empty()?selectedHomeProgramme():nullptr;
         const auto *card=p?nullptr:focusedCoreCard();
-        const Recording *rec=nullptr;
-        const auto *loaded=card?publicHomePoster(card->recording):nullptr;
-        if(card&&card->kind==suiteosd::CoreHomeCard::Kind::Recording&&card->recording.backendId=="default")
-            rec=findRecording(loaded&&!loaded->nativeId.empty()?loaded->nativeId:card->recording.nativeId);
-        if(!p&&!card&&homeCollections.empty()&&nav.section==suiteosd::Navigation::kNew){
-            const int i=nav.card[nav.section];
-            const auto it=homeRails.find(nav.section);
-            if((it==homeRails.end()||!it->second.status.ok)&&i>=0&&i<int(data.recordings.size()))
-                rec=&data.recordings[i];
-        }
-        const bool publicCard=card&&card->kind==suiteosd::CoreHomeCard::Kind::Recording&&card->recording.id.rfind("rec_",0)==0;
-        std::string key,title,description,facts,genre;
+        std::string title,facts;
         if(p){
-            key=NativeHomeCache::focusProgrammeKey(*p);
-            title=p->title;description=p->description;facts=p->channel;
-        }else if(publicCard){
-            key="public-focus:"+homePosterKey(card->recording);
-            title=card->title;description=card->recording.description;
-            if(card->recording.preferredArtworkId.empty()&&loaded&&loaded->detailStatus.ok){
-                if(!loaded->detail.title.empty())title=loaded->detail.title;
-                if(!loaded->detail.description.empty())description=loaded->detail.description;
-            }
-            facts=card->subtitle;
-        }else if(rec){
-            key="native-focus:"+rec->fileName;title=rec->baseName;description=rec->description;
+            title=p->title;facts=p->channel+" · "+p->time;
         }else if(card){
-            key="card:"+card->key;title=card->title;facts=card->subtitle;
-        }
-        auto &cache=p?focusPreviews:publicFocusPreviews;
-        if(key!=focusKey){focusKey=key;focusSince=std::chrono::steady_clock::now();focusPending=!key.empty()&&(p||rec||publicCard);}
-        auto cached=cache.find(key);
-        if(cached!=cache.end())focusPending=false;
-        if(focusPending&&std::chrono::steady_clock::now()-focusSince>=std::chrono::milliseconds(220)){
-            if(p){nativeHome.requestFocus(*p);focusPending=false;}
-            else if((rec||publicCard)&&!publicFocusJob.valid()){
-                Recording native;
-                suiteosd::CoreSearchRecording row;
-                if(publicCard){row=card->recording;native.baseName=card->title;}
-                else if(rec){native=*rec;if(auto it=detailRows.find(rec->fileName);it!=detailRows.end())row=it->second;}
-                const std::string origin=gCoreUrl,profile=deviceProfilePath();
-                const int fw=std::min(1024,X(HL::rightWidth-4)),fh=std::min(1024,Y(210));
-                const auto generation=detailGeneration;auto cancel=detailCancel;
-                publicFocusJob=suiteosd::dispatchAsync("focus_submit",[native,row,key,origin,profile,fw,fh,generation,cancel]{
-                    auto result=readCanonicalRecording(native,row,origin,profile,0,0,fw,fh,true,generation,cancel);
-                    result.fileName=key;return result;
-                },cancel);
-                focusPending=false;
-            }else if(!rec&&!publicCard)focusPending=false;
-        }
-        // A valid fanart composition already contains the complete panel
-        // frame. Draw that or the base panel, never both full rasters.
-        if(cached==cache.end()||!cached->second.fanart.valid())
-            cinemaPanel(HL::right,HL::detailY,HL::rightWidth,HL::detailBottom-HL::detailY,16,suiteosd::CinemaStyle::Panel);
-        if(cached!=cache.end()){
-            const auto &v=cached->second;
-            if(v.fanart.valid()){
-                const auto &frame=cinemaFrame(HL::right,HL::detailY,HL::rightWidth,HL::detailBottom-HL::detailY,16,suiteosd::CinemaStyle::Panel);
-                if(cached->second.compositionRevision!=nativeHome.graphicsRevision()){
-                    cached->second.composedFanart={};cached->second.compositionRevision=nativeHome.graphicsRevision();
-                }
-                auto &patch=cached->second.composedFanart[nav.sideFocused?1:0];
-                if(!patch.image.valid()){
-                    patch=frame;
-                    suiteosd::CinematicArtwork(patch,v.fanart,X(HL::right+2),Y(HL::detailY+2),
-                        X(HL::right),Y(HL::detailY),X(HL::rightWidth),Y(HL::detailBottom-HL::detailY),X(16),std::max(1,X(2)));
-                }
-                drawCinemaImage(patch.image,patch.x,patch.y);
-            }else print(HL::right+20,HL::detailY+92,"Keine Fanart verfügbar",fontSmall,kMuted,HL::rightWidth-40);
-            if(!v.metadata.title.empty())title=v.metadata.title;
-            if(!v.metadata.episode.empty()&&v.metadata.episode!=title)title+=" – "+v.metadata.episode;
-            if(!p&&!v.metadata.overview.empty())description=v.metadata.overview;
-            else if(description.empty())description=v.metadata.overview;
-            if(rec||publicCard){
-                facts=v.channel;
-                const int minutes=v.duration>0?(v.duration+59)/60:v.metadata.runtime;
-                if(minutes>0)facts+=(facts.empty()?"":" · ")+std::to_string(minutes)+" Min.";
+            title=card->title;facts=card->subtitle;
+            if(card->kind==suiteosd::CoreHomeCard::Kind::Recording&&card->recording.preferredArtworkId.empty()){
+                const auto *loaded=publicHomePoster(card->recording);
+                if(loaded&&loaded->detailStatus.ok&&!loaded->detail.title.empty())title=loaded->detail.title;
             }
-            if(!v.metadata.genres.empty())genre=v.metadata.genres.front();
-            if((rec||publicCard)&&v.metadata.season>0){
-                facts+=(facts.empty()?"":" · ")+std::string("Staffel ")+std::to_string(v.metadata.season);
-                if(v.metadata.episodeNumber>0)facts+=", Folge "+std::to_string(v.metadata.episodeNumber);
-            }
+        }else if(homeCollections.empty()&&nav.section==suiteosd::Navigation::kNew){
+            const auto it=homeRails.find(nav.section);
+            const int i=nav.card[nav.section];
+            if((it==homeRails.end()||!it->second.status.ok)&&i>=0&&i<int(data.recordings.size()))
+                title=homeRecordingTitle(data.recordings[i],data.recordings[i].baseName);
         }
-        const int tx=HL::right+20,tw=HL::rightWidth-40;
-        const auto titleLines=suiteosd::HeroLines(title.empty()?"Sendung oder Aufnahme auswählen":title,fontLarge,X(tw));
-        int y=HL::detailY+185;
-        for(int i=0;i<2&&i<int(titleLines.size());++i){
-            printFit(tx,y,titleLines[i]+(i==1&&titleLines.size()>2?"…":""),fontLarge,kText,tw);y+=30;
-        }
-        fill(tx,y+3,tx+tw-1,y+3,kLine);y+=12;
-        if(!facts.empty()){
-            const auto factLines=suiteosd::HeroLines(facts,fontSmall,X(tw));
-            for(size_t i=0;i<factLines.size()&&i<2;++i){
-                printFit(tx,y,factLines[i]+(i==1&&factLines.size()>2?"…":""),fontSmall,0xFFE2EDF8u,tw);y+=23;
-            }
-        }
-        if(p&&p->end>p->start){
-            const int left=HL::remainingMinutes(p->start,p->end,time(nullptr));
-            std::string timing=p->time+" · "+std::to_string((p->end-p->start+59)/60)+" Min.";
-            print(tx,y,timing,fontSmall,kText,tw);y+=23;
-            if(left>=0){print(tx,y,"Noch "+std::to_string(left)+" Min.",fontSmall,kFocus,tw);y+=23;}
-            else if(p->start>time(nullptr)){print(tx,y,"Beginn: "+formatTime(p->start),fontSmall,kFocus,tw);y+=23;}
-        }else if(rec){print(tx,y,recordingDate(rec->start),fontSmall,kMuted,tw);y+=23;}
-        if(!genre.empty()){print(tx,y,genre,fontCinemaMeta?fontCinemaMeta:fontSmall,kMuted,tw);y+=20;}
-        y+=8;
-        std::string director,cast;
-        if(cached!=cache.end()){
-            for(const auto &person:cached->second.metadata.people){
-                if(person.role=="Regie"&&director.empty())director=person.name;
-                if(person.role=="Schauspiel"||person.role=="Gastrolle"){
-                    cast+=(cast.empty()?"":", ")+person.name;
-                }
-            }
-        }
-        std::vector<std::string> credits;
-        if(!director.empty())credits.push_back("Regie: "+director);
-        if(!cast.empty()){
-            const auto castLines=suiteosd::HeroLines("Mit: "+cast,fontSmall,X(tw));
-            for(size_t i=0;i<castLines.size()&&i<2;++i)
-                credits.push_back(castLines[i]+(i==1&&castLines.size()>2?"…":""));
-        }
-        const int summaryBottom=HL::detailBottom-26-int(credits.size())*23;
-        const auto lines=suiteosd::HeroLines(description,fontSmall,X(tw));
-        for(size_t i=0;i<lines.size()&&y<=summaryBottom;++i){
-            if(!title.empty())printFit(tx,y,lines[i]+(y+23>summaryBottom&&i+1<lines.size()?" …":""),fontSmall,kText,tw);
-            y+=23;
-        }
-        for(const auto &credit:credits){
-            if(y>HL::detailBottom-26)break;
-            printFit(tx,y,credit,fontSmall,kMuted,tw);y+=23;
-        }
+        if(title.empty())return;
+        printFit(homeLeft()+4,HL::viewportBottom+4,title,fontBody,kText,760);
+        printFit(homeLeft()+780,HL::viewportBottom+5,facts,fontSmall,kMuted,1581-homeLeft()-790);
     }
     void drawHomeSidePanel() {
         focusClockMinute=time(nullptr)/60;
@@ -7283,7 +7148,7 @@ private:
         const int row=section-first;
         if(row<0||row>=HL::rows)return;
         if(clearRow){
-            const int x0=X(homeLeft()-12),x1=X(HL::right-9);
+            const int x0=X(homeLeft()-12),x1=X(HL::railRight-9);
             const int y0=Y(HL::headingY(row)),y1=Y(HL::headingY(row+1));
             drawCinemaImage(*homeBackgroundRegion(x0,y0,x1-x0,y1-y0),x0,y0);
         }
@@ -7343,7 +7208,7 @@ private:
     bool animateHeroChannels(int previous,bool forward){
         if(!osd||previous==nav.card[0])return false;
         suiteosd::PerfStage prep("hero_prep_begin","hero_prep_end");
-        const int x0=X(homeLeft()-12),x1=X(HL::right-9);
+        const int x0=X(homeLeft()-12),x1=X(HL::railRight-9);
         const int y0=Y(HL::top),y1=Y(HL::headingY(1));
         const int w=x1-x0,h=y1-y0;
         if(w<=0||h<=0)return false;
@@ -7362,14 +7227,14 @@ private:
         beginHomeAnimation(strip,false,from,to,0);
         return true;
     }
-    // Render four adjacent rails once, then move their native draw port inside
-    // the fixed three-rail viewport. No image decoding or API work per frame.
+    // Render adjacent rails once, then move their native draw port inside
+    // the fixed Home viewport. No image decoding or API work per frame.
     bool animateHomeRows(int previousFirst,int first)
     {
         if(!osd||std::abs(first-previousFirst)!=1)return false;
         suiteosd::PerfStage prep("rows_prep_begin","rows_prep_end");
         if(previousFirst==0||first==0)restoreLivePreview();
-        const int x0=X(homeLeft()-12),x1=X(HL::right-9);
+        const int x0=X(homeLeft()-12),x1=X(HL::railRight-9);
         const int y0=Y(HL::top),y1=Y(HL::viewportBottom);
         const int step=Y(HL::headingY(1))-y0;
         const int w=x1-x0,h=y1-y0;
@@ -7415,12 +7280,14 @@ private:
         }else if(timerFocus){
             printFit(282,858,"OK: Öffnen · Gelb: Timerkonflikte (epgsearch)",fontBody,kText,1280);
         }else if(p){
-            printFit(154,858,nav.section==2?"OK: Details":"OK: Live-TV",fontBody,kText,260);
+            printFit(154,858,nav.section==2?"OK: Details":"OK: Live-TV",fontSmall,kText,260);
             if(p->start>0){
                 fill(440,865,453,878,0xFFEF4444u);
-                printFit(465,858,p->timerScheduled?"Timer vorhanden":"Rot: Timer erstellen",fontBody,kText,420);
+                printFit(465,858,p->timerScheduled?"Timer vorhanden":"Rot: Timer erstellen",fontSmall,kText,420);
             }
-            printFit(920,858,"Info: Details",fontBody,kMuted,260);
+            printFit(920,858,"Info: Details · Zurück",fontSmall,kMuted,360);
+        }else if(!nav.sideFocused&&nav.section>=3){
+            printFit(154,858,"OK / Info: Öffnen · Zurück",fontSmall,kMuted,650);
         }
     }
 
@@ -7606,7 +7473,7 @@ public:
         if(!osd)return false;
         const bool dashboard=!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
         const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
-        const bool pending=detailGalleryJob.valid()||hierarchyEditJob.valid()||metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||seriesRepairJob.valid()||!homePosterJobs.empty()||publicFocusJob.valid()||focusPending||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
+        const bool pending=detailGalleryJob.valid()||hierarchyEditJob.valid()||metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||seriesRepairJob.valid()||!homePosterJobs.empty()||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
             ((dashboard||searchActive)&&searchJob.valid())||
             (searchActive&&(searchPublicArtJob.valid()||searchPublicPortraitJob.valid()||searchThumbJob.valid()))||
             (recordingDetail&&(detailJob.valid()||detailArtworkJob.valid()||portraitJob.valid()))||
@@ -7653,7 +7520,7 @@ public:
         nativeHome.retireDetail(std::move(detailArtworkJob));
         nativeHome.retireDetail(std::move(portraitJob));
         clearSearchEpgArtwork();
-        nativeHome.retireDetail(std::move(cardJob));nativeHome.retireDetail(std::move(publicFocusJob));
+        nativeHome.retireDetail(std::move(cardJob));
         nativeHome.closed();
         for(auto &entry:homePosterJobs)nativeHome.retireDetail(std::move(entry.second));
         nativeHome.retireDetail(std::move(homeReadJob));nativeHome.retireDetail(std::move(homeSeriesJob));nativeHome.retireDetail(std::move(seriesRepairJob));nativeHome.retireDetail(std::move(searchJob));
@@ -7703,7 +7570,7 @@ public:
         fontBody = cFont::CreateFont("Sans", std::max(14, Y(23)));
         fontSmall = cFont::CreateFont("Sans", std::max(12, Y(19)));
         fontCinemaBrand = cFont::CreateFont("Sans:Bold",std::max(20,Y(34)));
-        fontCinemaCard = cFont::CreateFont("Sans:Bold",std::max(12,Y(18)));
+        fontCinemaCard = cFont::CreateFont("Sans",std::max(12,Y(19)));
         fontCinemaMeta = cFont::CreateFont("Sans",std::max(11,Y(16)));
         const auto fontsDone=PerfClock::now();suiteosd::homeTrace("fonts_end");
         nav.section=0;
@@ -7759,7 +7626,6 @@ public:
             seenRecordingRevision=nativeHome.recordingRevision();metadataChanged=true;
             clearSearchThumbnails();
             ++detailGeneration;recordingDetailImages.clear();detailCastCache.clear();++detailCastSerial;detailPortraitDenied=false;cinematicComposites.clear();recordingMeta.clear();cancelGenreRead();
-            publicFocusPreviews.clear();focusPending=true;
             for(auto &entry:homeRails){entry.second.attempted=false;entry.second.loading=false;entry.second.requestId=0;}
             ++homePosterRevision;
             if(!homeCollections.empty()){
@@ -7838,7 +7704,6 @@ public:
         if(finishSearchEpgArtwork()&&osd)draw();
         const bool genreChanged=finishGenreRead();
         if(genreChanged&&osd&&recordingsActive)draw();
-        const bool publicFocusChanged=finishPublicFocus();
         if(homeAnimation.strip){
             // Consume completed jobs while the strip is visible. Apply any
             // accumulated content/graphics changes once at the destination.
@@ -7849,7 +7714,7 @@ public:
             });
             const bool graphicsChanged=seenGraphicsRevision!=nativeHome.graphicsRevision();
             if(graphicsChanged){seenGraphicsRevision=nativeHome.graphicsRevision();cinematicComposites.clear();}
-            homeAnimation.refreshAll|=homeChanged||!posterChanged.empty()||searchChanged||detailChanged||cardChanged||metadataChanged||publicFocusChanged||graphicsChanged||!keys.empty();
+            homeAnimation.refreshAll|=homeChanged||!posterChanged.empty()||searchChanged||detailChanged||cardChanged||metadataChanged||graphicsChanged||!keys.empty();
             advanceHomeAnimation();
             return osContinue;
         }
@@ -7869,7 +7734,7 @@ public:
             (std::find(localKeys.begin(),localKeys.end(),epgDetailFocusKey)!=localKeys.end()||
              (!epgDetailArtworkKey.empty()&&std::find(localKeys.begin(),localKeys.end(),epgDetailArtworkKey)!=localKeys.end())))draw();
         if(homeDashboard){
-            const bool any=homeChanged||cardChanged||graphicsChanged||publicFocusChanged||!localKeys.empty()||!posterChanged.empty();
+            const bool any=homeChanged||cardChanged||graphicsChanged||!localKeys.empty()||!posterChanged.empty();
             if(homeChanged||cardChanged||graphicsChanged||(!homeCollections.empty()&&any))draw();
             else {
                 // Coalesce simultaneous worker completions into one redraw of
@@ -7877,7 +7742,7 @@ public:
                 const bool events=std::any_of(localKeys.begin(),localKeys.end(),[](const auto &k){return k.rfind("epg:",0)==0;});
                 const bool recordings=std::any_of(localKeys.begin(),localKeys.end(),[](const auto &k){return k.rfind("rec:",0)==0;});
                 const bool logos=std::any_of(localKeys.begin(),localKeys.end(),[](const auto &k){return k.rfind("logo:",0)==0;});
-                bool changed=publicFocusChanged||std::find(localKeys.begin(),localKeys.end(),focusKey)!=localKeys.end();
+                bool changed=false;
                 const int first=nav.firstVisibleSection;
                 for(int section=first;section<first+HL::rows;++section){
                     bool rail=(logos&&section==0)||(recordings&&section>=3);
@@ -7981,10 +7846,7 @@ public:
                 prepareAdjacentHomeRails();
                 scheduleVisibleHomePoster();
             }
-            if(osd&&focusPending&&(!publicFocusJob.valid()||selectedHomeProgramme())&&std::chrono::steady_clock::now()-focusSince>=std::chrono::milliseconds(220)){
-                drawHomeFocusPanel();flushHomeOsd();
-            }
-            else if(osd&&notice.empty()&&focusClockMinute!=time(nullptr)/60){
+            if(osd&&notice.empty()&&focusClockMinute!=time(nullptr)/60){
                 drawHomeLivePanel();drawHomeSidePanel();flushHomeOsd(); // local clock only, no status polling
             }
             return osContinue;
@@ -8033,8 +7895,8 @@ public:
         if (base == k0) {
             refreshHomeSnapshot();
             recordingMeta.clear(); // explicit refresh checks for updated scraper results
-            ++detailGeneration;recordingDetailImages.clear();detailRows.clear();publicFocusPreviews.clear();
-            focusPreviews.clear();focusKey.clear();focusPending=false;
+            ++detailGeneration;recordingDetailImages.clear();detailRows.clear();
+            focusPreviews.clear();
             cinematicComposites.clear();nativeHome.reset();
             homeRails.clear();recommendedGenreId.clear();recommendedGenreTitle.clear();invalidatePublicHomePosters();
             homeReadQueue.clear();loadHomeRail(nav.section);

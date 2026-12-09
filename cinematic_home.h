@@ -48,8 +48,6 @@ inline Artwork CinematicBackground(int w,int h,int sideRight,
         for(int x=begin;x<end;++x){
             const double u=(x+.5)*1600/w;
             uint32_t c=v<71?0xFF020617u:u<sideRight?webSurface:webBackground;
-            if(std::abs(v-71)<.8||(v>=71&&std::abs(u-sideRight)<.8))
-                c=webLine;
             const double lx=u-46,ly=v-16;
             if(lx>=-10&&lx<=40&&ly>=-10&&ly<=55){
                 const double stem=CinemaRoundDistance(lx,ly,10,39,5);
@@ -87,7 +85,7 @@ inline CinemaPatch CinematicFrame(const Artwork &bg,int x,int y,int w,int h,
     const int ph=std::min(bg.height,y+h+margin)-out.y;
     if(pw<=0||ph<=0)return {};
     out.image={pw,ph,std::vector<uint32_t>(size_t(pw)*ph)};
-    const double border=(focus?2.8:sidebar?1.5:0.65)*scale;
+    const double border=(focus?2.0:sidebar?1.5:0.65)*scale;
     const double interior=std::max(radius,border+1.0);
     for(int j=0;j<ph;++j){
       const int gy=out.y+j;const double ly=gy+.5-y;
