@@ -69,7 +69,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.33-dev";
+static const char *VERSION = "0.9.34-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }

@@ -212,6 +212,10 @@ public:
         rect(x0, y, x1, y + 8, line);
         rect(x0, y, x0 + (x1 - x0) * pos / 100, y + 8, accent);
     }
+    void bitmap(int x, int y, const cBitmap &image)
+    {
+        if (osd) osd->DrawBitmap(W(x), H(y), image);
+    }
     void clear()
     {
         if (!osd) return;
@@ -348,7 +352,18 @@ public:
         canvas.label(367, 28, display.title.empty() ? title : display.title,0,white,869);
         canvas.label(369, 84, display.subtitle, 1, muted, 860);
         canvas.label(369, 120, currentTime + " / " + totalTime, 1, white, 741);
-        canvas.progress(369, 165, 1129, total > 0 ? int(100LL * current / total) : 0);
+        // VDR owns the marks and error list and updates them during replay.
+        // Use the same native bar as the standard VDR skins, in frame units.
+        if (total > 0) {
+            const int w = canvas.W(1129) - canvas.W(369) + 1;
+            const int h = canvas.H(183) - canvas.H(160) + 1;
+            cProgressBar bar(w, h, std::clamp(current, 0, total), total,
+                             marks, errors, accent, line, webPrimary, white,
+                             0xFFFFC857u, 0xFFF87171u);
+            canvas.bitmap(369, 160, bar);
+        } else {
+            canvas.rect(369, 160, 1129, 183, line);
+        }
         canvas.label(369, 192, !jump.empty() ? jump :
                      (!message.empty() ? message : display.facts()), 2, muted, 830);
         canvas.picture(canonical.fanart);

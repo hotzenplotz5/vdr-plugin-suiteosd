@@ -1,4 +1,8 @@
 #include "../home_layout.h"
+#include "../web_palette.h"
+#include <vdr/skins.h>
+#include <vdr/recording.h>
+#include <memory>
 /* Test-only native VDR memory OSD provider; no TV/display hardware. GPL-2.0-or-later. */
 #include <vdr/device.h>
 #include <vdr/osd.h>
@@ -22,6 +26,9 @@ public:
     cRect CanScaleVideo(const cRect &r,int) override {return r;}
     void ScaleVideo(const cRect &) override {}
 };
+// Explicit synthetic replay display probe, never edits a recording.
+static int replayFixturePhase=0;
+static bool replayFixtureSeen=false;
 class TestOsd final : public cOsd {
     const char *fixtureTitle=nullptr;
     const char *fixtureSearch=nullptr;
@@ -91,11 +98,28 @@ public:
         }
     }
     void Flush() override {
+        std::array<tColor,4> replayPixels{};
+        std::array<bool,4> replayKnown{};
         {
             LOCK_PIXMAPS;
             while(auto *pixmap=RenderPixmaps()){
                 if(auto *memory=dynamic_cast<cPixmapMemory *>(pixmap)){
                     const auto &r=memory->ViewPort();
+                    if(replayFixturePhase){
+                        const int x0=369*Width()/1600;
+                        const int w=1129*Width()/1600-x0+1;
+                        const int y0=160*Height()/230;
+                        const int y=y0+(183*Height()/230-y0+1)/2;
+                        const std::array<int,4> positions{{250,600,400,800}};
+                        for(size_t i=0;i<positions.size();++i){
+                            const int x=x0+w*positions[i]/1000;
+                            if(x>=r.X()&&x<r.X()+r.Width()&&y>=r.Y()&&y<r.Y()+r.Height()){
+                                const auto offset=(size_t(y-r.Y())*r.Width()+x-r.X())*sizeof(tColor);
+                                std::memcpy(&replayPixels[i],memory->Data()+offset,sizeof(tColor));
+                                replayKnown[i]=true;
+                            }
+                        }
+                    }
                     for(int i=0;i<6;++i){
                         const int x=(suiteosd::HomeLayout::cardX(i)+suiteosd::HomeLayout::cardWidth/2)*Width()/1600;
                         const int y=(suiteosd::HomeLayout::headingY(suiteosd::HomeLayout::rows-1)+suiteosd::HomeLayout::titleHeight+45)*Height()/900;
@@ -108,6 +132,14 @@ public:
                 }
                 DestroyPixmap(pixmap);
             }
+        }
+        if(replayFixturePhase){
+            using namespace suiteosd;
+            const std::array<tColor,4> expected=replayFixturePhase==1?
+                std::array<tColor,4>{{webText,webText,webPrimary,webLine}}:
+                std::array<tColor,4>{{webLine,webLine,webLine,webLine}};
+            replayFixtureSeen=replayPixels==expected;
+            for(bool known:replayKnown)replayFixtureSeen=replayFixtureSeen&&known;
         }
         if(!movieReported){
             const std::array<tColor,6> expected{{0xFFE01820u,0xFF18E020u,0xFFE0E020u,0xFF1820E0u,0xFFE020E0u,0xFF20E0E0u}};
@@ -150,5 +182,30 @@ public:
     const char *Version() override{return "0.1";}
     const char *Description() override{return "Native memory OSD timing fixture";}
     bool Initialize() override {new TestDevice;new TestProvider;return true;}
+    cString SVDRPCommand(const char *command,const char *,int &code) override {
+        if(std::strcmp(command,"REPL")!=0)return nullptr;
+        if(!Skins.Current()||std::strcmp(Skins.Current()->Name(),"suiteosd")!=0){
+            code=550;return "Suite replay skin not selected";
+        }
+        cMarks marks;
+        static_cast<cConfig<cMark>&>(marks).Add(new cMark(250));
+        static_cast<cConfig<cMark>&>(marks).Add(new cMark(600));
+        std::unique_ptr<cSkinDisplayReplay> display(Skins.Current()->DisplayReplay(false));
+        display->SetMarks(&marks);
+        display->SetTitle("Synthetic replay marks");
+        display->SetProgress(100,1000);
+        replayFixturePhase=1;
+        replayFixtureSeen=false;
+        display->Flush();
+        const bool withMarks=replayFixtureSeen;
+        marks.Clear();
+        replayFixturePhase=2;
+        replayFixtureSeen=false;
+        display->Flush();
+        const bool withoutMarks=replayFixtureSeen;
+        replayFixturePhase=0;
+        if(!withMarks||!withoutMarks){code=550;return "Replay mark pixel mismatch";}
+        return "Native replay mark pixels and removal PASS";
+    }
 };
 VDRPLUGINCREATOR(TestOutput);

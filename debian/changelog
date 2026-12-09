@@ -1,3 +1,9 @@
+vdr-plugin-suiteosd (0.9.34~dev) unstable; urgency=medium
+
+  * Render native VDR editing marks, selected ranges and recording errors in replay progress.
+
+ -- VDR-Suite contributors <noreply@github.com>  Wed, 09 Dec 2026 22:57:00 +0100
+
 vdr-plugin-suiteosd (0.9.33~dev) unstable; urgency=medium
 
   * Protect Home headings from opaque frame margins and tighten spacing.

@@ -325,6 +325,10 @@ def measure(mode):
     try:
         # This is an external observer, not a remote input used to wake a worker.
         stage("snapshot_submit")
+        if skin:
+            code, rows = svdrp_reply("PLUG suiteosdtestoutput REPL")
+            assert code == 250, rows
+            print("NATIVE_REPLAY_MARKS PASS rendered native marks and removal", flush=True)
         open_home()
         # Real navigation, not a synthetic worker wakeup. Test both native
         # animation directions and a second key during a pending transition.
