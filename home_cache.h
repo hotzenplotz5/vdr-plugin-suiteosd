@@ -10,6 +10,10 @@
 namespace suiteosd {
 // Small bounded concurrent working set; not a server-side request gate.
 inline constexpr std::size_t kHomePosterWorkers=4;
+// Native fallback remains visible while a changed snapshot retries it.
+inline constexpr bool HomeFallbackNeedsRefresh(bool tracked,bool attempted){return tracked&&!attempted;}
+// Never replace valid channel pixels with an empty result.
+inline constexpr bool HomeLogoAccept(bool exists,bool valid,bool incoming){return !exists||(!valid&&incoming);}
 // Preserve the visible range, but prepare the selected rail/card first.
 template<class F> void HomeFocusedFirst(int first,int count,int selected,F visit){
     const bool visible=selected>=first&&selected-first<count;

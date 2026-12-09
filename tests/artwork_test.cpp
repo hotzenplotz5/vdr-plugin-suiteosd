@@ -1,3 +1,4 @@
+#include "../home_cache.h"
 #include <future>
 #include "../artwork_decode.h"
 #include "../cinematic_home.h"
@@ -96,6 +97,12 @@ inline CinemaPatch CinematicFrame(const Artwork &bg,int x,int y,int w,int h,
 int main()
 {
     using suiteosd::HomeLayout;
+    static_assert(suiteosd::HomeFallbackNeedsRefresh(true,false));
+    static_assert(!suiteosd::HomeFallbackNeedsRefresh(true,true));
+    static_assert(!suiteosd::HomeFallbackNeedsRefresh(false,false));
+    static_assert(!suiteosd::HomeLogoAccept(true,true,false));
+    static_assert(suiteosd::HomeLogoAccept(true,false,true));
+    static_assert(suiteosd::HomeLogoAccept(false,false,true));
     static_assert(suiteosd::CinematicFrameBudget(1280,720)==16U*1024U*1024U);
     static_assert(suiteosd::CinematicFrameBudget(1920,1080)==16U*1024U*1024U);
     static_assert(suiteosd::CinematicFrameBudget(3840,2160)==32U*1024U*1024U);

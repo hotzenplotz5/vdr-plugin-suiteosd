@@ -961,6 +961,7 @@ class NativeHomeCache {
         std::string key;
         Programme programme;
         bool focus=false,logoOnly=false,visible=false;
+        suiteosd::Artwork cachedLogo;
         int w=0,h=0,logoW=0,logoH=0,pad=0;
         unsigned long generation=0;
     };
@@ -1061,11 +1062,16 @@ class NativeHomeCache {
                 const bool epg=it->first.rfind("epg:",0)==0;
                 if(epg||changed){
                     auto art=artwork.find(it->first);
-                    if(art!=artwork.end()&&(it->second||!art->second.valid())){
-                        if(menu)evicted.push_back(reinterpret_cast<std::uintptr_t>(&art->second));
-                        artwork.erase(it->first);
+                    if(art!=artwork.end()&&art->second.valid()){
+                        // Refresh the fallback in place; keep its pixels visible.
+                        it->second=false;++it;
+                    }else{
+                        if(art!=artwork.end()){
+                            if(menu)evicted.push_back(reinterpret_cast<std::uintptr_t>(&art->second));
+                            artwork.erase(it->first);
+                        }
+                        it=missing.erase(it);
                     }
-                    it=missing.erase(it);
                 }else ++it;
             }
         }
@@ -1141,7 +1147,8 @@ class NativeHomeCache {
         auto it=artwork.find(request.key);
         if(it!=artwork.end()){
             ++hits;
-            return it->second;
+            const auto retry=missing.find(request.key);
+            if(!suiteosd::HomeFallbackNeedsRefresh(retry!=missing.end(),retry!=missing.end()&&retry->second))return it->second;
         }else ++misses;
         if(stopped)return it==artwork.end()?empty:it->second;
         if(request.key==inFlight){inFlightVisible|=visible;return it==artwork.end()?empty:it->second;}
@@ -1185,6 +1192,10 @@ class NativeHomeCache {
             }
         }
         scraperUs+=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-began).count();
+        if(!work.focus&&!work.logoOnly){
+            auto cached=logos.find(work.programme.channel);
+            if(cached!=logos.end()&&cached->second.valid())work.cachedLogo=cached->second;
+        }
         inFlight=work.key;inFlightVisible=work.visible;
         job=suiteosd::dispatchAsync("native_art_submit",[work=std::move(work),path=std::move(path),preview=std::move(preview)]() mutable {
             Result result;result.work=std::move(work);
@@ -1203,7 +1214,7 @@ class NativeHomeCache {
             result.poster=suiteosd::CoverHomePoster(suiteosd::LoadArtwork(path,std::min(1024,w.w*2),std::min(1024,w.h*2)),w.w,w.h,0,suiteosd::webCard);
             result.missing=!result.poster.valid();
             const auto logoPath=suiteosd::FindChannelLogo(w.programme.channel,"");
-            result.logo=suiteosd::LoadArtwork(logoPath,w.logoW,w.logoH);
+            result.logo=w.cachedLogo.valid()?w.cachedLogo:suiteosd::LoadArtwork(logoPath,w.logoW,w.logoH);
             if(result.missing&&result.logo.valid()){
                 const int fallbackW=std::max(1,w.w*2/3),fallbackH=std::max(1,w.h/4);
                 auto largeLogo=suiteosd::LoadArtwork(logoPath,fallbackW,fallbackH);
@@ -1220,14 +1231,17 @@ class NativeHomeCache {
     void apply(Result result){
         if(result.work.generation!=generation)return;
         const auto &key=result.work.key;
-        if(result.work.logoOnly){
-            if(logos.find(result.work.programme.channel)==logos.end()){
-                if(logos.size()>=128)logos.evictOldest();
-                logos.emplace(result.work.programme.channel,std::move(result.logo));
-                if(menu)dirty.push_back(key);
+        if(!result.work.focus){
+            auto oldLogo=logos.find(result.work.programme.channel);
+            const bool exists=oldLogo!=logos.end();
+            if(suiteosd::HomeLogoAccept(exists,exists&&oldLogo->second.valid(),result.logo.valid())){
+                const bool changed=result.logo.valid();
+                if(!exists&&logos.size()>=128)logos.evictOldest();
+                logos.insertOrAssign(result.work.programme.channel,result.logo);
+                if(menu&&changed)dirty.push_back("logo:"+result.work.programme.channel);
             }
-            return;
         }
+        if(result.work.logoOnly)return;
         if(result.work.focus){
             const auto panelBytes=std::size_t(std::max(1,width*HL::rightWidth/1600))*std::max(1,height*(HL::detailBottom-HL::detailY)/900)*4;
             const auto count=std::clamp<std::size_t>((16U*1024U*1024U)/std::max<std::size_t>(1,2*panelBytes+bytes(result.preview.fanart)),1,12);
@@ -1241,7 +1255,7 @@ class NativeHomeCache {
         if(old!=artwork.end()){
             // Do not replace good pixels with a transient missing scraper file.
             if(result.missing&&old->second.valid()){
-                if(missing.find(key)==missing.end())missing[key]=false;
+                if(missing.find(key)!=missing.end())missing[key]=true;
                 return;
             }
             if(changed){discard(key,old->second);artwork.erase(key);}
@@ -1254,10 +1268,6 @@ class NativeHomeCache {
         artwork.emplace(key,std::move(result.poster));
         }
         if(result.missing)missing[key]=true;
-        if(logos.find(result.work.programme.channel)==logos.end()){
-            if(logos.size()>=128)logos.evictOldest();
-            logos.emplace(result.work.programme.channel,std::move(result.logo));
-        }
         if(menu&&changed)dirty.push_back(key);
     }
 public:
@@ -7870,7 +7880,15 @@ public:
                 bool changed=publicFocusChanged||std::find(localKeys.begin(),localKeys.end(),focusKey)!=localKeys.end();
                 const int first=nav.firstVisibleSection;
                 for(int section=first;section<first+HL::rows;++section){
-                    bool rail=(events&&(section==1||section==2))||(logos&&section<=2)||(recordings&&section>=3);
+                    bool rail=(logos&&section==0)||(recordings&&section>=3);
+                    if(events&&(section==1||section==2)){
+                        const auto &items=section==1?data.now:data.next;
+                        const int begin=nav.firstCard[section];
+                        for(int i=begin;i<begin+HL::visibleColumns(nav.sideFocused)&&i<int(items.size());++i){
+                            const auto key=NativeHomeCache::programmeKey(items[i]);
+                            if(std::find(localKeys.begin(),localKeys.end(),key)!=localKeys.end()){rail=true;break;}
+                        }
+                    }
                     const auto it=homeRails.find(section);
                     if(!rail&&!posterChanged.empty()&&it!=homeRails.end()){
                         const auto &cards=it->second.page.cards;
