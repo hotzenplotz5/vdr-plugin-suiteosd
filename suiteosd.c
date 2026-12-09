@@ -1200,7 +1200,7 @@ class NativeHomeCache {
                     w.w,w.h,0,0xFF0B2138u);
                 return result;
             }
-            result.poster=suiteosd::CoverHomePoster(suiteosd::LoadArtwork(path,std::min(1024,w.w*2),std::min(1024,w.h*2)),w.w,w.h,0,0xFF061626u);
+            result.poster=suiteosd::CoverHomePoster(suiteosd::LoadArtwork(path,std::min(1024,w.w*2),std::min(1024,w.h*2)),w.w,w.h,0,suiteosd::webCard);
             result.missing=!result.poster.valid();
             const auto logoPath=suiteosd::FindChannelLogo(w.programme.channel,"");
             result.logo=suiteosd::LoadArtwork(logoPath,w.logoW,w.logoH);
@@ -1209,7 +1209,7 @@ class NativeHomeCache {
                 auto largeLogo=suiteosd::LoadArtwork(logoPath,fallbackW,fallbackH);
                 if(!largeLogo.valid())largeLogo=result.logo;
                 suiteosd::ExpandArtwork(largeLogo,fallbackW,fallbackH);
-                result.poster={w.w,w.h,std::vector<uint32_t>(size_t(w.w)*w.h,0xFF061626u)};
+                result.poster={w.w,w.h,std::vector<uint32_t>(size_t(w.w)*w.h,suiteosd::webCard)};
                 suiteosd::CinematicLogo(result.poster,largeLogo,w.pad,true);
             }else{
                 suiteosd::CinematicLogo(result.poster,result.logo,w.pad);
@@ -1315,7 +1315,7 @@ public:
     std::size_t focusPixelBytes()const{return focusPreviews.totalWeight(focusBytes);}
     const suiteosd::Artwork &programme(const Programme &p,bool visible=true){
         Work w;w.key=programmeKey(p);w.programme=p;
-        w.w=HL::posterW*width/1600;w.h=HL::posterH*height/900;
+        w.w=HL::posterW*width/1600;w.h=HL::programmeArtworkH*height/900;
         w.logoW=std::max(1,49*width/1600);w.logoH=std::max(1,30*height/900);w.pad=std::max(2,8*width/1600);
         return queue(std::move(w),visible);
     }
@@ -1760,7 +1760,6 @@ private:
     bool recordingDetails = false;
     bool homeProgrammeDetails = false;
     bool homeTimerConfirm = false;
-    int homeProgrammeAction = 0; // 0 card, 1 Live TV, 2 timer
     std::string homeTimerNotice;
     int width = 1600;
     int height = 900;
@@ -2885,7 +2884,7 @@ private:
         for(int j=-11;j<=11;j+=8){fill(cx-14,cy+j,cx-11,cy+j+2,kMuted);fill(cx+11,cy+j,cx+14,cy+j+2,kMuted);}
         printFit(x+8,cy+26,suiteosd::MissingArtworkLabel(loading),fontCinemaMeta?fontCinemaMeta:fontSmall,kMuted,w-16);
     }
-    void portraitCard(int x,int y,bool focused,const suiteosd::Artwork *art=nullptr,bool loading=false)
+    void portraitCard(int x,int y,bool focused,const suiteosd::Artwork *art=nullptr,bool loading=false,bool topAligned=false)
     {
         const int w=HL::cardWidth,h=HL::cardHeight,r=HL::radius;
         const auto &frame=cinemaFrame(x,y,w,h,r,focused?suiteosd::CinemaStyle::Focus:suiteosd::CinemaStyle::Poster);
@@ -2894,13 +2893,13 @@ private:
             if(art)missingArtwork(x,y,w,y+55,loading);
             return;
         }
-        const std::array<int,7> geom{{x,y,w,h,r,int(focused),int(nav.sideFocused)}};
+        const std::array<int,7> geom{{x,y,w,h,r,int(focused),int(nav.sideFocused)+2*int(topAligned)}};
         const auto key=std::make_pair(geom,reinterpret_cast<std::uintptr_t>(art));
         auto it=cinematicComposites.find(key);
         if(it==cinematicComposites.end()){
             auto patch=frame;
             suiteosd::CinematicArtwork(patch,*art,X(x)+(X(w)-art->width)/2,
-                Y(y)+(Y(h)-art->height)/2,X(x),Y(y),X(w),Y(h),X(r),
+                topAligned?Y(y+1):Y(y)+(Y(h)-art->height)/2,X(x),Y(y),X(w),Y(h),X(r),
                 std::max(1.0,(focused?3.5:1.2)*width/1600.0));
             const auto bytes=[](const auto &p){return p.image.argb.capacity()*sizeof(uint32_t);};
             while(cinematicComposites.size()&&(cinematicComposites.size()>=80||cinematicComposites.totalWeight(bytes)+bytes(patch)>16U*1024U*1024U))cinematicComposites.evictOldest();
@@ -2938,9 +2937,9 @@ private:
     }
     void cinemaProgress(int x,int y,int w,int percent)
     {
-        fill(x,y,x+w-1,y+4,0xFF567088u);
+        fill(x,y,x+w-1,y+4,kLine);
         const int done=w*std::clamp(percent,0,100)/100;
-        if(done>0)fill(x,y,x+done-1,y+4,0xFF12E5F5u);
+        if(done>0)fill(x,y,x+done-1,y+4,suiteosd::webProgress);
     }
     void drawPrograms(int section, int y, const char *heading, const std::vector<Programme> &items)
     {
@@ -2950,25 +2949,22 @@ private:
             const auto &item=items[index];
             const bool focus=!nav.sideFocused&&nav.section==section&&nav.card[section]==index;
             const auto &poster=programmePoster(item);
-            portraitCard(x,top,focus,&poster);
-            // Keep the poster and its lower-left badge; the text and actions
-            // occupy the lower part of the same card, not another rail.
-            fill(x+7,top+5,x+HL::cardWidth-8,top+25,0xFF132437u);
-            printFit(x+9,top+6,item.channel,fontCinemaMeta,kText,HL::cardWidth-18);
-            printFit(x+8,top+128,item.title,fontCinemaCard,kText,HL::cardWidth-16);
-            printFit(x+8,top+146,item.subtitle,fontCinemaMeta,kText,HL::cardWidth-16);
-            printFit(x+8,top+162,item.time,fontCinemaMeta,kMuted,HL::cardWidth-16);
-            if(section==1)cinemaProgress(x+9,top+178,HL::cardWidth-18,
-                HL::progressPercent(item.start,item.end,time(nullptr)));
-            auto button=[&](int left,int w,int which,const char *label,bool enabled){
-                const bool active=focus&&homeProgrammeAction==which;
-                fill(left,top+185,left+w-1,top+201,active?kFocus:0xFF344A5Fu);
-                fill(left+1,top+186,left+w-2,top+200,active?0xFF185575u:0xFF132437u);
-                printFit(left+3,top+185,label,fontCinemaMeta,enabled?kText:kMuted,w-6);
-            };
-            if(section==1)button(x+7,57,1,"Live TV",true);
-            button(x+(section==1?66:7),section==1?63:122,2,
-                   item.timerScheduled?"Timer ✓":"Timer",item.start>0&&!item.timerScheduled);
+            portraitCard(x,top,focus,&poster,false,true);
+            // The whole card is the only focus target. Metadata is below
+            // the artwork, never on top of it. Full details remain on Info.
+            const int inner=HL::cardWidth-16;
+            printFit(x+8,top+130,item.channel,fontCinemaMeta,kMuted,inner);
+            const auto lines=suiteosd::HeroLines(item.title,fontCinemaCard,X(inner));
+            for(int i=0;i<2&&i<int(lines.size());++i)
+                printFit(x+8,top+147+i*18,lines[i]+(i==1&&lines.size()>2?"…":""),fontCinemaCard,kText,inner);
+            printFit(x+8,top+183,item.time,fontCinemaMeta,kMuted,inner);
+            if(item.timerScheduled)
+                fill(x+HL::cardWidth-13,top+132,x+HL::cardWidth-8,top+138,0xFFEF4444u);
+            if(section==1){
+                fill(x+8,top+199,x+HL::cardWidth-9,top+201,kLine);
+                const int done=inner*HL::progressPercent(item.start,item.end,time(nullptr))/100;
+                if(done>0)fill(x+8,top+199,x+7+done,top+201,suiteosd::webProgress);
+            }
         }
         if(items.empty())print(homeLeft(),y+94,"Keine EPG-Daten verfügbar",fontBody,kMuted);
     }
@@ -4390,7 +4386,7 @@ private:
             // Use the cached logo through the same draw target as the rail.
             const auto &logo=cinematicLogo(p->channel);
             if(logo.valid()){
-                auto art=logo;suiteosd::OpaqueArtwork(art,0xFF05172Au);
+                auto art=logo;suiteosd::OpaqueArtwork(art,suiteosd::webSurface);
                 drawCinemaImage(art,X(x+w/2)-art.width/2,Y(top+42)-art.height/2);
             }
             printFit(x+10,top+76,p->channel,fontBody,kText,w-20);
@@ -4410,14 +4406,14 @@ private:
         const auto &next=nav.card[0]<int(data.next.size())?data.next[nav.card[0]]:current;
         const bool tuned=current.channelNumber==data.live.channelNumber;
         const int vx=HL::videoX(expanded),vy=top+8;
-        fill(vx,vy,vx+HL::videoW-1,vy+HL::videoH-1,0xFF061626u);
+        fill(vx,vy,vx+HL::videoW-1,vy+HL::videoH-1,suiteosd::webSurface);
         if(tuned&&!railDrawPixmap&&y==HL::top&&scaledDevice&&!scaledRect.IsEmpty())
             osd->DrawRectangle(scaledRect.X(),scaledRect.Y(),scaledRect.X()+scaledRect.Width()-1,
                 scaledRect.Y()+scaledRect.Height()-1,clrTransparent);
         else {
             const auto &logo=cinematicLogo(current.channel);
             if(logo.valid()){
-                auto art=logo;suiteosd::OpaqueArtwork(art,0xFF061626u);
+                auto art=logo;suiteosd::OpaqueArtwork(art,suiteosd::webSurface);
                 drawCinemaImage(art,X(vx+HL::videoW/2)-art.width/2,Y(vy+HL::videoH/2)-art.height/2);
             }
             if(!tuned)printFit(vx+12,vy+HL::videoH-28,"OK: Live ansehen",fontSmall,kText,HL::videoW-24);
@@ -4541,7 +4537,7 @@ private:
         for(int i=0;i<2&&i<int(titleLines.size());++i){
             printFit(tx,y,titleLines[i]+(i==1&&titleLines.size()>2?"…":""),fontLarge,kText,tw);y+=30;
         }
-        fill(tx,y+3,tx+tw-1,y+3,0xFF294762u);y+=12;
+        fill(tx,y+3,tx+tw-1,y+3,kLine);y+=12;
         if(!facts.empty()){
             const auto factLines=suiteosd::HeroLines(facts,fontSmall,X(tw));
             for(size_t i=0;i<factLines.size()&&i<2;++i){
@@ -4552,10 +4548,10 @@ private:
             const int left=HL::remainingMinutes(p->start,p->end,time(nullptr));
             std::string timing=p->time+" · "+std::to_string((p->end-p->start+59)/60)+" Min.";
             print(tx,y,timing,fontSmall,kText,tw);y+=23;
-            if(left>=0){print(tx,y,"Noch "+std::to_string(left)+" Min.",fontSmall,0xFF16DDF2u,tw);y+=23;}
+            if(left>=0){print(tx,y,"Noch "+std::to_string(left)+" Min.",fontSmall,kFocus,tw);y+=23;}
             else if(p->start>time(nullptr)){print(tx,y,"Beginn: "+formatTime(p->start),fontSmall,kFocus,tw);y+=23;}
         }else if(rec){print(tx,y,recordingDate(rec->start),fontSmall,kMuted,tw);y+=23;}
-        if(!genre.empty()){print(tx,y,genre,fontCinemaMeta?fontCinemaMeta:fontSmall,0xFF70DBF5u,tw);y+=20;}
+        if(!genre.empty()){print(tx,y,genre,fontCinemaMeta?fontCinemaMeta:fontSmall,kMuted,tw);y+=20;}
         y+=8;
         std::string director,cast;
         if(cached!=cache.end()){
@@ -7321,7 +7317,7 @@ private:
             }else redrawHomeRail(0,0,true);
             osd->DestroyPixmap(state.strip);
             if(state.vertical&&state.first==0){startLivePreview(true);drawHomeHero(HL::top);}
-            drawHomeFocusPanel();flushHomeOsd();
+            drawHomeFocusPanel();drawHomeNotice();flushHomeOsd();
         }
         suiteosd::homeTrace(state.vertical?"home_rows_end":"home_hero_end");
     }
@@ -7403,12 +7399,21 @@ private:
     }
     void drawHomeNotice()
     {
-        // A contextual shortcut is shown only while focusing the timer entries.
+        // Reserve only the existing footer band; update it with the focus.
         const bool timerFocus=nav.sideFocused&&(nav.sideIndex==4||nav.sideIndex==5);
-        if(!notice.empty()||timerFocus){
-            fill(305,850,1550,888,0xFF061626u);
-            print(323,856,notice.empty()?"OK: Öffnen · Gelb: Timerkonflikte (epgsearch)":notice,
-                  fontSmall,kFocus,1200);
+        const auto *p=!nav.sideFocused?selectedHomeProgramme():nullptr;
+        fill(150,850,1581,895,kBackground);
+        if(!notice.empty()){
+            printFit(154,858,notice,fontBody,kText,1420);
+        }else if(timerFocus){
+            printFit(282,858,"OK: Öffnen · Gelb: Timerkonflikte (epgsearch)",fontBody,kText,1280);
+        }else if(p){
+            printFit(154,858,nav.section==2?"OK: Details":"OK: Live-TV",fontBody,kText,260);
+            if(p->start>0){
+                fill(440,865,453,878,0xFFEF4444u);
+                printFit(465,858,p->timerScheduled?"Timer vorhanden":"Rot: Timer erstellen",fontBody,kText,420);
+            }
+            printFit(920,858,"Info: Details",fontBody,kMuted,260);
         }
     }
 
@@ -7501,9 +7506,19 @@ private:
             }
             notice="Senderwechsel nicht verfügbar";break;
         }
-        case suiteosd::Activation::ChannelNow:
+        case suiteosd::Activation::ChannelNow: {
+            const auto *p=selectedHomeProgramme();
+            if(p){
+                if(p->channelNumber==cDevice::CurrentChannel())return osEnd;
+                restoreLivePreview();
+                bool switched=false;
+                {LOCK_CHANNELS_READ;switched=Channels&&Channels->SwitchTo(p->channelNumber);}
+                if(switched)return osEnd;
+            }
+            notice="Senderwechsel nicht verfügbar";break;
+        }
         case suiteosd::Activation::ChannelNext:
-            if(selectedHomeProgramme())homeProgrammeAction=nav.section==1?1:2;
+            if(selectedHomeProgramme()){resetEpgDetail();homeProgrammeDetails=true;}
             break;
         case suiteosd::Activation::Recording: {
             auto it=homeRails.find(nav.section);
@@ -7960,32 +7975,17 @@ public:
             return osContinue;
         }
         if(!homeCollections.empty())return homeCollectionKey(base);
-        if(!nav.sideFocused&&(nav.section==1||nav.section==2)&&selectedHomeProgramme()){
+        if(!nav.sideFocused&&selectedHomeProgramme()){
             const auto *p=selectedHomeProgramme();
-            if((base==kRecord||(homeProgrammeAction==2&&base==kOk))&&!(key&k_Repeat)){
+            if(base==kRed||base==kRecord){
+                if(key&k_Repeat)return osContinue;
                 if(p->timerScheduled){notice="Timer ist bereits vorhanden";draw();return osContinue;}
                 if(p->start<=0){notice="Keine Sendung ausgewählt";draw();return osContinue;}
                 resetEpgDetail();homeProgrammeDetails=true;homeTimerConfirm=true;homeTimerNotice.clear();
                 draw();return osContinue;
             }
-            if(homeProgrammeAction){
-                if((key&k_Repeat)&&base==kOk)return osContinue;
-                if(base==kLeft||base==kRight){
-                    if(nav.section==1)homeProgrammeAction=base==kLeft?1:2;
-                    draw();return osContinue;
-                }
-                if(base==kBack){homeProgrammeAction=0;draw();return osContinue;}
-                if(base==kOk&&homeProgrammeAction==1&&!(key&k_Repeat)){
-                    const int number=p->channelNumber;
-                    restoreLivePreview();
-                    bool switched=false;
-                    {LOCK_CHANNELS_READ;switched=Channels&&Channels->SwitchTo(number);}
-                    if(switched)return osEnd;
-                    notice="Senderwechsel nicht verfügbar";draw();return osContinue;
-                }
-                homeProgrammeAction=0;
-            }
-        }else homeProgrammeAction=0;
+            if(base==kOk&&(key&k_Repeat))return osContinue;
+        }
         if ((base == kInfo || base == kYellow) && !nav.sideFocused) {
             if(nav.section>=3) {
                 const auto result=action(nav.section==suiteosd::Navigation::kNew?
@@ -8079,6 +8079,7 @@ public:
             // redrawHomeRail already painted the visible hero if section 0
             // is involved; a second draw of the same hero is redundant.
             drawHomeFocusPanel();
+            drawHomeNotice();
             flushHomeOsd();
         }else draw();
         return osContinue;

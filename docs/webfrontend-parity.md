@@ -6,6 +6,14 @@ Stand: 2026-12-07 · Produktcode [4d7de19](https://github.com/hotzenplotz5/vdr-p
 
 Funktionale und optische Webfrontend-Parität **für den lokalen VDR**. Native VDR-/Plugin-Menüs und -Aktionen zählen als funktional integriert, wenn sie die Aufgabe per Fernbedienung erfüllen; keine zweite Fachlogik und keine Pflicht zur API-v1-Migration. Die Public API v1/SSE dient ausschließlich den vereinbarten Suite-eigenen Funktionen. Der Core-Daemon darf entfernt laufen, die lokale VDR-Wiedergabe und native Aktions-Ownership bleiben unverändert. Verbindlich: [AGENTS.md](../AGENTS.md), [Architektur](architecture.md), [Restplan](roadmap.md).
 
+## TV-Gestaltungsabnahme 09.12.2026
+
+Neue Freigabe: gleicher Kachelrahmen und gleiche Geometrie, ruhiges dunkles
+Webfrontend-Farbschema, getrenntes EPG-Artwork/Metadaten und sichtbare
+Fernbedienungshinweise statt Mini-Buttons. OK auf Jetzt startet lokales TV,
+OK auf Als Nächstes öffnet Details, Rot/Record öffnet den nativen Timerdialog,
+Info öffnet Details. Keine HTTP-Migration; TV- und CI-Nachweis separat.
+
 ## Aktuelle Funktionsmatrix
 
 Quellcode-Stand, keine pauschale Hardwareabnahme. Web-Owner-Dateien der ursprünglichen Matrix bleiben im historischen Teil nachlesbar.

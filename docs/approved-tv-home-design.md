@@ -2,6 +2,22 @@
 
 **Freigabe:** Nutzer am 23.11.2026, nach mehreren Entwürfen. Die finale visuelle Vorlage ist die ausdrücklich mit „Perfekt!!! Los!“ bestätigte TV-OSD-Ansicht, abgeleitet aus dem echten VDR-Suite-Webfrontend-Home.
 
+## Maintainer-Freigabe 09.12.2026 – ruhiges Webfrontend-Design
+
+Direkter Fotovergleich am TV und im realen Webfrontend: Home-Layout,
+Kachelgröße (136 × 204), sechs Kacheln, Live-Karussell und rechte Detailspalte
+bleiben unverändert. Dunkle Flächen, dezente Rahmen und klarer Fokus ohne
+Neon-/Glow-Effekte; EPG-Artwork mit Logo und getrenntem opakem Textbereich.
+Keine Mini-Buttons und keine separate Aktionsfokusebene innerhalb der EPG-Kacheln.
+OK auf laufender Sendung: nativer Senderwechsel; OK auf folgender Sendung:
+Details. Rot/Record: vorhandener nativer Timerdialog, Info: Details.
+Kontextabhängige Bedienhilfe im bereits freien unteren Rand. Native Timer-,
+Wiedergabe- und Plugin-Owner, Caches und Berechtigungen bleiben erhalten.
+Diese Freigabe ersetzt frühere widersprechende Licht-/Button-Entwürfe.
+Referenz: Webfrontend `home-live-hero.js` (Blob
+`6bb23d09a5a09669b3752e3111030805a2df85e9`) und `style.css` sowie
+der Fotovergleich. Reale TV-Abnahme bleibt separat.
+
 ## Layout
 
 - Dunkles, ruhiges **VDR-Suite-Design**; keine neue Streaming-App-Ästhetik.

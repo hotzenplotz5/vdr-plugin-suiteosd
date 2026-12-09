@@ -16,6 +16,15 @@ SuiteOSD bleibt die native TV-Bedien- und Darstellungsoberfläche des lokalen VD
 
 Produktcode: [SuiteOSD 4d7de19](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/commit/4d7de19ceb725346fba19f8d795604629362a200), [CI #311](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/47882896240): 14/14 erfolgreich, einschließlich VDR 2.8.3 und 2.8.4. Seriencover-Core: [2939263](https://github.com/hotzenplotz5/vdr-suite/commit/293926355b62a32f568255af1eac3a06e644df52), [API-Vertragstests #3515](https://github.com/hotzenplotz5/vdr-suite/actions/runs/47883257829) erfolgreich. [Core-Gesamt-CI #13954](https://github.com/hotzenplotz5/vdr-suite/actions/runs/47883257867) ist nicht vollständig erfolgreich (Build-Artefaktpfadprüfung); keine Core-Gesamtabnahme ableiten. Kein neuer Paket-/Installations- oder REAL-VDR/TV-Nachweis für diesen Produktcode. Detaillierte aktuelle Funktionsmatrix: [Webfrontend-Parität](webfrontend-parity.md).
 
+## TV-Feinschliff 09.12.2026 (bestehende Gestaltung/Bedienung)
+
+Freigegebener Fotovergleich: ruhige Webfrontend-Palette statt blauem Glow,
+unveränderte Kachelgröße und Geometrie, EPG-Metadaten unter Artwork,
+direkte native OK-/Rot-/Info-Bedienung ohne Mini-Buttons.
+Abnahme: Raster-/Navigationsregressionen, VDR-2.8.3/2.8.4-Build,
+isolierter nativer Aktionsnachweis und realer Fernseher.
+Kein neues Architekturprojekt; siehe [Designvertrag](approved-tv-home-design.md).
+
 ## Verbindlicher Restplan
 
 Die bestehenden Phasen-IDs bleiben erhalten; kein Neustart und keine neue API-Finalisierungsphase. Prioritäten beziehen sich auf die verbleibende Arbeit, nicht auf eine Wiederholung implementierter Features.

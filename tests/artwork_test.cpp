@@ -13,8 +13,8 @@
 #include <fstream>
 #include <iterator>
 
-// Pre-optimization raster reference. The entire output (not just selected
-// colors) must remain identical across styles and both sidebar layouts.
+// Independent scalar raster reference for the approved quiet Home design.
+// Cached and optimized output must match for all frame styles and sidebar layouts.
 namespace raster_reference {
 using suiteosd::Artwork;
 inline uint32_t CinemaMix(uint32_t a,uint32_t b,double t) {
@@ -39,36 +39,9 @@ inline Artwork CinematicBackground(int w,int h,int sideRight) {
     Artwork out{w,h,std::vector<uint32_t>(size_t(w)*h)};
     for(int y=0;y<h;++y)for(int x=0;x<w;++x) {
         const double u=(x+.5)*1600/w,v=(y+.5)*900/h;
-        uint32_t c=0xFF031020u;
-        c=CinemaMix(c,0xFF08233Eu,.38*CinemaGaussian(u-670,530)*CinemaGaussian(v-90,320));
-        c=CinemaMix(c,0xFF123353u,.25*CinemaGaussian(u-90,380)*CinemaGaussian(v-710,340));
-        // Wide blue illumination and a concentrated cyan curve in the
-        // header only. Do not run a bright diagonal through the posters.
-        if(v<71) {
-            const double top=-35+.28*(u-590)+.00014*(u-590)*(u-590);
-            const double fade=CinemaGaussian(u-690,215);
-            c=CinemaMix(c,0xFF08508Eu,.65*fade*CinemaGaussian(v-top,37));
-            c=CinemaMix(c,0xFF0088BBu,.55*CinemaGaussian(u-650,155)*CinemaGaussian(v+9,26));
-            c=CinemaMix(c,0xFF30D0E5u,.62*fade*CinemaGaussian(v-top,4));
-        }
-        if(v>=71&&u<sideRight) {
-            c=CinemaMix(c,0xFF031225u,.55);
-            // Lower ribbon stays in the sidebar, like the approved reference.
-            const double d=v-(696-.34*u+.00022*u*u);
-            const double lower=v-(692-.48*u+.00155*u*u);
-            c=CinemaMix(c,0xFF005ABAu,.84*CinemaGaussian(d,64));
-            c=CinemaMix(c,0xFF0063ACu,.57*CinemaGaussian(d,23));
-            c=CinemaMix(c,0xFF00F0FFu,.97*CinemaGaussian(d,5)*CinemaGaussian(u-95,155));
-            const double foreground=std::clamp((lower+1.5)/3.0,0.0,1.0);
-            c=CinemaMix(c,CinemaMix(0xFF063D78u,0xFF031328u,std::clamp(lower/140,0.0,1.0)),
-                foreground*.95);
-        }
-        if(v>=71&&u>=sideRight)c=CinemaMix(c,0xFF000B19u,.20);
-        if(v>=71&&u>1154)c=CinemaMix(c,0xFF020D1Bu,.32);
-        if(v<71)c=CinemaMix(c,0xFF061C39u,.19);
-        if(std::abs(v-71)<.8)c=CinemaMix(c,0xFF20618Fu,.65);
-        if(v>=71&&(std::abs(u-sideRight)<.8||std::abs(u-1154)<.8))
-            c=CinemaMix(c,0xFF1483AFu,.55);
+        uint32_t c=v<71?0xFF020617u:u<sideRight?suiteosd::webSurface:suiteosd::webBackground;
+        if(std::abs(v-71)<.8||(v>=71&&std::abs(u-sideRight)<.8))
+            c=suiteosd::webLine;
         // Original play-mark, rasterized with the same antialiased edges.
         const double lx=u-46,ly=v-16;
         const double stem=CinemaRoundDistance(lx,ly,10,39,5);
@@ -76,7 +49,7 @@ inline Artwork CinematicBackground(int w,int h,int sideRight) {
             std::hypot(std::max(0.0,std::abs(lx-20)-8),ly-(9+.48*(lx-12))),
             std::hypot(std::max(0.0,std::abs(lx-20)-8),ly-(30-.48*(lx-12))));
         const double mark=std::max(std::clamp(.5-stem,0.0,1.0),std::clamp(4.5-arrow,0.0,1.0));
-        c=CinemaMix(c,CinemaMix(0xFF008EECu,0xFF00F1F7u,1-ly/39),mark);
+        c=CinemaMix(c,suiteosd::webProgress,mark);
         out.argb[size_t(y)*w+x]=c;
     }
     return out;
@@ -98,7 +71,7 @@ inline CinemaPatch CinematicFrame(const Artwork &bg,int x,int y,int w,int h,
     const int ph=std::min(bg.height,y+h+margin)-out.y;
     if(pw<=0||ph<=0)return {};
     out.image={pw,ph,std::vector<uint32_t>(size_t(pw)*ph)};
-    const double border=(focus?2.8:sidebar?1.5:0.85)*scale;
+    const double border=(focus?2.8:sidebar?1.5:0.65)*scale;
     for(int j=0;j<ph;++j)for(int i=0;i<pw;++i) {
         const int gx=out.x+i,gy=out.y+j;
         const double lx=gx+.5-x,ly=gy+.5-y;
@@ -108,14 +81,10 @@ inline CinemaPatch CinematicFrame(const Artwork &bg,int x,int y,int w,int h,
         // Fade to the exact background at the patch boundary. Adjacent
         // opaque patches therefore never leave a hard rectangular edge.
         const double edge=std::clamp(double(std::min({i,j,pw-1-i,ph-1-j}))/std::max(1.0,2.5*scale),0.0,1.0);
-        c=CinemaMix(c,0xFF00040Bu,edge*.58*CinemaGaussian(std::max(0.0,sh),3.6*scale));
-        if(focus||sidebar)c=CinemaMix(c,0xFF00C9FFu,edge*(focus?.85:.45)*CinemaGaussian(std::max(0.0,d),3.4*scale));
-        const double t=std::clamp(ly/h,0.0,1.0);
-        const uint32_t rim=focus?0xFF20ECFFu:sidebar?0xFF00BDEAu:
-            CinemaMix(0xFF4D6378u,0xFF233A51u,t);
-        const uint32_t inside=sidebar?CinemaMix(0xFF0889ADu,0xFF053452u,t):
-            pill?0xFF102C41u:style==CinemaStyle::Panel?CinemaMix(0xFF102B48u,0xFF041426u,t):
-            0xFF061626u;
+        c=CinemaMix(c,0xFF00040Bu,edge*.25*CinemaGaussian(std::max(0.0,sh),3.6*scale));
+        const uint32_t rim=focus||sidebar?suiteosd::webFocus:0xFF242E40u;
+        const uint32_t inside=sidebar?suiteosd::webCardAlt:pill?suiteosd::webCardAlt:
+            style==CinemaStyle::Panel?suiteosd::webSurface:suiteosd::webCard;
         c=CinemaMix(c,rim,std::clamp(.5-d,0.0,1.0));
         c=CinemaMix(c,inside,std::clamp(.5-d-border,0.0,1.0));
         out.image.argb[size_t(j)*pw+i]=c;
@@ -148,7 +117,9 @@ int main()
         }
     }
     const auto bg=suiteosd::CinematicBackground(800,450,272);
-    assert(bg.valid()&&bg.argb[0]!=bg.argb[400]);
+    assert(bg.valid()&&bg.argb[0]==0xFF020617u&&bg.argb[400]==0xFF020617u);
+    assert(bg.argb[100*800+200]==suiteosd::webBackground);
+    assert(bg.argb[350*800+40]==suiteosd::webSurface); // no sidebar ribbon
     for(auto px:bg.argb)assert((px>>24)==255);
     const int cx=HomeLayout::cardX(0,true)/2,cy=(HomeLayout::top+HomeLayout::titleHeight)/2;
     auto normal=suiteosd::CinematicFrame(bg,cx,cy,66,99,8,suiteosd::CinemaStyle::Poster,.5);
@@ -158,6 +129,9 @@ int main()
     assert(normal.image.argb!=focused.image.argb);
     const auto sample=focused.image.argb[size_t(cy+20-focused.y)*focused.image.width+cx-focused.x];
     assert((sample&255u)>200u);
+    // A selected card has no additional light outside its edge.
+    assert(focused.image.argb[size_t(cy+20-focused.y)*focused.image.width+cx-focused.x-2]==
+           normal.image.argb[size_t(cy+20-normal.y)*normal.image.width+cx-normal.x-2]);
     suiteosd::Artwork fixture{64,97,std::vector<uint32_t>(64*97,0xFFFF0000u)};
     suiteosd::CinematicArtwork(focused,fixture,cx+1,cy+1,cx,cy,66,99,8,2);
     assert(focused.image.argb[size_t(cy+30-focused.y)*focused.image.width+cx+30-focused.x]==0xFFFF0000u);
@@ -225,9 +199,9 @@ int main()
     suiteosd::Artwork logo{49,30,std::vector<uint32_t>(49*30,0)};
     logo.argb[15*49+24]=0xFFED3010u;
     suiteosd::CinematicLogo(epgPoster,logo,8);
-    assert(epgPoster.argb[107*134+36]==0xFFED3010u);
-    assert(epgPoster.argb[107*134+20]==0xFFF4F6F8u);
-    assert(epgPoster.argb[107*134+100]==0xFF205080u);
+    assert(epgPoster.argb[175*134+36]==0xFFED3010u);
+    assert(epgPoster.argb[175*134+20]==0xFFF4F6F8u);
+    assert(epgPoster.argb[175*134+100]==0xFF205080u);
     assert(epgPoster.argb[10*134+110]==0xFF205080u); // no duplicate top-right logo
     suiteosd::Artwork logoOnly{134,202,std::vector<uint32_t>(134*202,0xFF061626u)};
     suiteosd::Artwork largeLogo{88,50,std::vector<uint32_t>(88*50,0xFFED3010u)};
