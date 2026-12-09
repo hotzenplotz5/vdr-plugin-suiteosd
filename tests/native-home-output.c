@@ -25,6 +25,7 @@ class TestOsd final : public cOsd {
     const char *fixtureTitle=nullptr;
     const char *fixtureSearch=nullptr;
     const char *fixtureTimerMenu=nullptr;
+    const char *fixtureHomeAction=nullptr;
     bool fixtureConflictUnavailable=false;
     // Sample actual composited dirty rectangles from RenderPixmaps(), not
     // draw calls or HTTP/worker counters. Keep the last displayed pixels.
@@ -67,6 +68,18 @@ public:
                 fixtureTimerMenu="fixture_epgsearch_child";
             else if(std::strcmp(s,"Fixture native conflicts")==0)
                 fixtureTimerMenu="fixture_epgsearch_conflicts";
+        }
+        // Observe actual Home OSD text and native timer confirmation.
+        if(s){
+            if(x==154*Width()/1600&&y==858*Height()/900){
+                if(std::strcmp(s,"OK: Details")==0)fixtureHomeAction="fixture_home_next_hint";
+                else if(std::strcmp(s,"OK: Live-TV")==0)fixtureHomeAction="fixture_home_live_hint";
+            }else if(x==301*Width()/1600&&y==190*Height()/900){
+                if(std::strcmp(s,"Suite timer fixture")==0)fixtureHomeAction="fixture_home_next_detail";
+                else if(std::strcmp(s,"Suite current fixture")==0)fixtureHomeAction="fixture_home_now_detail";
+            }else if(x==301*Width()/1600&&y==643*Height()/900&&
+                     std::strcmp(s,"OK: Timer bestätigen · Zurück: Abbrechen")==0)
+                fixtureHomeAction="fixture_home_timer_confirm";
         }
         // Fixed fixture-only title markers, never log arbitrary strings.
         // Match the detail hero title row, not Home/genre labels.
@@ -114,7 +127,7 @@ public:
                 movieReported=true;
             }
         }
-        for(const auto *marker:{fixtureTitle,fixtureSearch,fixtureTimerMenu,
+        for(const auto *marker:{fixtureTitle,fixtureSearch,fixtureTimerMenu,fixtureHomeAction,
             fixtureConflictUnavailable?"fixture_native_timer_conflict_unavailable":nullptr})if(marker){
             if(const char *mode=std::getenv("VDR_SUITEOSD_TIMING")){
                 const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -123,7 +136,7 @@ public:
                              mode,marker,static_cast<long long>(ns));
             }
         }
-        fixtureTitle=nullptr;fixtureSearch=nullptr;fixtureTimerMenu=nullptr;
+        fixtureTitle=nullptr;fixtureSearch=nullptr;fixtureTimerMenu=nullptr;fixtureHomeAction=nullptr;
         fixtureConflictUnavailable=false;
     }
 };

@@ -618,6 +618,44 @@ def measure(mode):
                 assert time.monotonic()<deadline,"confirmed native timer was not deleted"
                 time.sleep(0.05)
             print("NATIVE_TIMER_MENU PASS Suite columns, missing optional epgsearch, native toggle, editor, delete cancel/confirm and readback",flush=True)
+            # Home's direct remote actions: use the same local future event,
+            # with a real current event on its channel. No production timer.
+            current_start=int(time.time())-60
+            current_epg=folder/"home-current-fixture.epg"
+            current_epg.write_text(f"C {channel} RTL Television\nE 12346 {current_start} {start_time-current_start} 50 FF\n"
+                                   "T Suite current fixture\nD Native Home remote test\ne\nc\n")
+            assert svdrp("PUTE "+str(current_epg))==250
+            open_home()
+            key("0")  # explicit native snapshot refresh after PUTE
+            start=cursor()
+            key("Down");key("Down")
+            stage("fixture_home_next_hint",start)
+            start=cursor()
+            key("Ok");stage("fixture_home_next_detail",start)
+            key("Back")
+            start=cursor()
+            key("Red");stage("fixture_home_timer_confirm",start)
+            key("Back")
+            assert svdrp("LSTT ID")==550,"cancelled Home timer was created"
+            key("Back")
+            start=cursor()
+            key("Red");stage("fixture_home_timer_confirm",start)
+            start=cursor()
+            key("Ok");stage("fixture_timer_created",start)
+            code,home_rows=svdrp_reply("LSTT ID")
+            assert code==250 and len(home_rows)==1 and channel in home_rows[0] and "Suite timer fixture" in home_rows[0],home_rows
+            key("Back")
+            start=cursor()
+            key("Up");stage("fixture_home_live_hint",start)
+            start=cursor()
+            key("Info");stage("fixture_home_now_detail",start)
+            key("Back")
+            start=cursor()
+            key("Ok");stage("close_end",start)
+            print("NATIVE_HOME_REMOTE PASS next OK details, direct Red cancel/create, native LSTT, now Info and direct OK Live-TV",flush=True)
+            # Remove only the timer created in this isolated test instance.
+            assert svdrp("DELT "+home_rows[0].split(" ",1)[0])==250
+            assert svdrp("LSTT ID")==550
         if search_owner_fixture:
             # No epgsearchonly wrapper is loaded. A real VDR menu from the
             # named owner must open, not its general MainMenuAction.

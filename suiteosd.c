@@ -69,7 +69,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.29-dev";
+static const char *VERSION = "0.9.30-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -2953,7 +2953,7 @@ private:
             // The whole card is the only focus target. Metadata is below
             // the artwork, never on top of it. Full details remain on Info.
             const int inner=HL::cardWidth-16;
-            printFit(x+8,top+130,item.channel,fontCinemaMeta,kMuted,inner);
+            printFit(x+8,top+130,item.channel,fontCinemaMeta,kMuted,inner-(item.timerScheduled?10:0));
             const auto lines=suiteosd::HeroLines(item.title,fontCinemaCard,X(inner));
             for(int i=0;i<2&&i<int(lines.size());++i)
                 printFit(x+8,top+147+i*18,lines[i]+(i==1&&lines.size()>2?"…":""),fontCinemaCard,kText,inner);
