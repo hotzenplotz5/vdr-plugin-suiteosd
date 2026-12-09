@@ -2,6 +2,8 @@
 
 OSD.16 Home v2 (09.12.2026): größere Karten, separater Postertext, kompakter Fokuskontext ohne feste rechte Spalte; Native-Logo-Fallback bei Snapshot-Aktualisierung erhalten. Siehe Designvertrag. Build, CI und TV-Abnahme gesondert nachweisen.
 
+OSD.16 TV-Feedback nach Home v2 (09.12.2026): Überschriften vor opaken Rahmen schützen, Abstände/Sidebar verkleinern, echten VDR-Mute-Zustand zeigen. Live-Vorschau eines anderen Senders und schnelles Umschalten benötigen nachgewiesene Tuner-/Ausgabe-Integration; kein eigener Player. Leere Historien-Rails: nativen Replay-Baseline-/Bridge-/POST-Pfad mit datensparsamen Statusmeldungen diagnostizieren, tatsächlichen Host-Fehler und SSE-Readback nachweisen. Keine Historien-Fallback-Daten erfinden.
+
 Stand: 2026-12-08 · Verbindliche Konsolidierung des Maintainers · Repository `hotzenplotz5/vdr-plugin-suiteosd`, `main`.
 
 ## Aktuelle Produktgrenze

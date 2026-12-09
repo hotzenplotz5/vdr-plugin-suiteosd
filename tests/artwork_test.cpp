@@ -104,6 +104,20 @@ int main()
     static_assert(suiteosd::CinematicFrameBudget(1280,720)==16U*1024U*1024U);
     static_assert(suiteosd::CinematicFrameBudget(1920,1080)==16U*1024U*1024U);
     static_assert(suiteosd::CinematicFrameBudget(3840,2160)==32U*1024U*1024U);
+    // The full opaque patch, not merely the card rectangle, must leave
+    // the Home heading unobscured at TV output resolutions.
+    for(int width:{1280,1920,3840}){
+        const int height=width*9/16;
+        const auto home=suiteosd::CinematicBackground(width,height,HomeLayout::sidebarWidth);
+        for(int row=0;row<HomeLayout::rows;++row){
+            const int heading=HomeLayout::headingY(row), cardTop=heading+HomeLayout::titleHeight;
+            const auto frame=suiteosd::CinematicFrame(home,HomeLayout::left*width/1600,cardTop*height/900,
+                HomeLayout::cardWidth*width/1600,HomeLayout::cardHeight*height/900,HomeLayout::radius*width/1600,
+                suiteosd::CinemaStyle::Focus,double(width)/1600,HomeLayout::frameMargin);
+            assert(frame.y>= (heading+HomeLayout::headingFont)*height/900);
+            assert(frame.y+frame.image.height<=HomeLayout::headingY(row+1)*height/900+1);
+        }
+    }
     const auto normalBg=suiteosd::CinematicBackground(800,450,112);
     const auto expandedBg=suiteosd::CinematicBackground(800,450,272,&normalBg,112);
     assert(expandedBg.argb==raster_reference::CinematicBackground(800,450,272).argb);

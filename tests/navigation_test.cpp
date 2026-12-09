@@ -122,9 +122,12 @@ int main()
     static_assert(HomeLayout::columns==6 && HomeLayout::rows==2);
     static_assert(HomeLayout::cardWidth==184 && HomeLayout::cardHeight==326);
     static_assert(HomeLayout::posterW*3==HomeLayout::posterH*2);
+    static_assert(HomeLayout::titleHeight-HomeLayout::frameMargin>HomeLayout::headingFont);
+    static_assert(HomeLayout::left>HomeLayout::sidebarWidth);
+    static_assert(HomeLayout::expandedLeft>HomeLayout::expandedSidebarWidth);
     for(bool expanded:{false,true}){
         for(int i=1;i<HomeLayout::visibleColumns(expanded);++i)
-            assert(HomeLayout::cardX(i,expanded)-HomeLayout::cardX(i-1,expanded)-HomeLayout::cardWidth==(expanded?27:42));
+            assert(HomeLayout::cardX(i,expanded)-HomeLayout::cardX(i-1,expanded)-HomeLayout::cardWidth==(expanded?24:39));
         assert(HomeLayout::cardX(HomeLayout::visibleColumns(expanded)-1,expanded)+HomeLayout::cardWidth+7<=HomeLayout::railRight-9);
     }
     posterRails.Move(Direction::Down,12,Navigation::kHomeVisibleCards);

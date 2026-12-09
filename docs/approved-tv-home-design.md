@@ -6,6 +6,10 @@
 
 Zwei größere sichtbare Rails, sechs Karten mit eigenständigem 2:3-Poster und opakem Titelbereich darunter. Keine permanente rechte Detailspalte; kompakter Fokuskontext im unteren Band, vollständige Details über Info bzw. bestehende OK-Aktion. Die native Live-TV-/Timer-/Aufnahmenavigation und sämtliche Rails bleiben erhalten. EPG-Fallbackbilder bleiben bei nativer Invalidierung sichtbar bis zum gültigen Ersatz. Webreferenz: `home-recording-discovery.js`, `.media-home-discovery-artwork` und `.media-home-discovery-copy`. Reale TV-Abnahme und Performance-Messung offen. Diese Entscheidung ersetzt widersprechende historische Größen- und Detailspaltenvorgaben.
 
+### TV-Feedback nach Home v2 (09.12.2026)
+
+Überschriften vollständig sichtbar: die opaken Kartenrahmen dürfen den Textbereich nicht überzeichnen. Sechs Karten bleiben erhalten, Abstände und eingeklappte Iconleiste etwas schmaler. Die Leiste öffnet sich weiterhin bei Fokus und schließt bei Verlassen. Das bestehende Header-Zeichen bleibt vorerst. VDR bleibt Owner der Mute-Taste; Home zeigt den tatsächlichen Stummzustand an. Alternative Sender im Live-Hero sollen bei verfügbarer Ressource als echte Vorschau mit Audio/Mute und möglichst vorgewärmtem Empfang erscheinen. Kein eigener Decoder/Player; hierfür ist ein belegter nativer Ausgabe-/Tuner-Vertrag erforderlich. ScaleVideo allein skaliert nur den aktuellen Sender. Reale Abnahme offen.
+
 ## Maintainer-Freigabe 09.12.2026 – ruhiges Webfrontend-Design (historisch)
 
 Direkter Fotovergleich am TV und im realen Webfrontend: Home-Layout,

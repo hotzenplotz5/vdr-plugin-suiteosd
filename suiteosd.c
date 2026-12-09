@@ -69,7 +69,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.32-dev";
+static const char *VERSION = "0.9.33-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -811,7 +811,10 @@ class cSuiteReplayControl final : public cReplayControl {
     {
         auto *bridge=cPluginManager::GetPlugin("suitebridge");
         using namespace vdrsuite::agent::native_replay;
-        if(!bridge||!bridge->Service(ServiceId,nullptr)||recording.fileName.empty())return;
+        if(!bridge||!bridge->Service(ServiceId,nullptr)){
+            isyslog("suiteosd: native replay history unavailable: suitebridge evidence service missing");return;
+        }
+        if(recording.fileName.empty())return;
         const std::string origin=gCoreUrl,profile=deviceProfilePath();
         const auto revision=historyProfileRevision;
         auto cancel=historyCancel;
@@ -819,15 +822,25 @@ class cSuiteReplayControl final : public cReplayControl {
             baselineJob=suiteosd::dispatchAsync("native_replay_history_read",[recording,known,origin,profile,revision,cancel]{
                 NativeReplayBaseline result;
                 suiteosd::DeviceCredential credential;
-                if(cancel->load()||gProfileRevision.load()!=revision||
-                   !suiteosd::loadDeviceProfile(profile,origin,credential))return result;
+                if(cancel->load()||gProfileRevision.load()!=revision)return result;
+                if(!suiteosd::loadDeviceProfile(profile,origin,credential)){
+                    isyslog("suiteosd: native replay history unavailable: device profile");return result;
+                }
                 // Reuse the canonical exact native-match reader, without artwork.
                 auto canonical=readCanonicalRecording(recording,known,origin,profile,0,0,0,0,false,0,cancel);
                 suiteosd::CoreAdminClient client(origin);
-                if(cancel->load()||gProfileRevision.load()!=revision||!canonical.image.canonical||
-                   !client.setDeviceCredential(credential)||
-                   !client.publicRecordingProgress(canonical.row,result.progress).ok||
-                   result.progress.playbackAccountRevision<0)return NativeReplayBaseline{};
+                if(cancel->load()||gProfileRevision.load()!=revision)return NativeReplayBaseline{};
+                if(!canonical.image.canonical){
+                    isyslog("suiteosd: native replay history unavailable: canonical recording match");return NativeReplayBaseline{};
+                }
+                if(!client.setDeviceCredential(credential)){
+                    isyslog("suiteosd: native replay history unavailable: device credential");return NativeReplayBaseline{};
+                }
+                const auto status=client.publicRecordingProgress(canonical.row,result.progress);
+                if(!status.ok||result.progress.playbackAccountRevision<0){
+                    isyslog("suiteosd: native replay history unavailable: progress baseline HTTP %ld account_revision=%d",
+                        status.http,int(result.progress.playbackAccountRevision>=0));return NativeReplayBaseline{};
+                }
                 unsigned char nonce[16];
                 if(RAND_bytes(nonce,sizeof(nonce))!=1)return NativeReplayBaseline{};
                 static constexpr char hex[]="0123456789abcdef";
@@ -848,6 +861,9 @@ class cSuiteReplayControl final : public cReplayControl {
            (position->positionSeconds==position->durationSeconds&&!position->lastFrame)||
            gProfileRevision.load()!=historyProfileRevision||
            baselineJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready){
+            isyslog("suiteosd: native replay history not written: terminal_position=%d profile_current=%d baseline_ready=%d",
+                int(position.has_value()),int(gProfileRevision.load()==historyProfileRevision),
+                int(baselineJob.wait_for(std::chrono::seconds(0))==std::future_status::ready));
             historyCancel->store(true);retireRecordingDetail(owner,std::move(baselineJob));return;
         }
         try {
@@ -860,9 +876,13 @@ class cSuiteReplayControl final : public cReplayControl {
                 nativePath,baseline.operationId,position->positionSeconds,position->durationSeconds,
                 baseline.progress.revision,baseline.progress.playbackAccountRevision};
             std::string payload;
-            if(!bridge||!encode(sample,payload))return;
+            if(!bridge||!encode(sample,payload)){
+                isyslog("suiteosd: native replay history not written: evidence unavailable");return;
+            }
             ServiceData data;data.payload=payload.data();data.payloadBytes=payload.size();
-            if(!bridge->Service(ServiceId,&data))return;
+            if(!bridge->Service(ServiceId,&data)){
+                isyslog("suiteosd: native replay history not written: evidence rejected");return;
+            }
             const auto revision=historyProfileRevision;
             auto write=suiteosd::dispatchAsync("native_replay_history_write",[baseline=std::move(baseline),observed=*position,revision]{
                 if(gProfileRevision.load()!=revision)return;
@@ -871,7 +891,7 @@ class cSuiteReplayControl final : public cReplayControl {
                 const auto status=client.commitNativeRecordingProgress(baseline.row,baseline.progress,observed,baseline.operationId);
                 // A failed/uncertain write is never blindly retried. No title,
                 // native path, token or account identity is written to the log.
-                if(status.ok)suiteosd::homeTrace("native_replay_history_confirmed");
+                if(status.ok){suiteosd::homeTrace("native_replay_history_confirmed");isyslog("suiteosd: native replay history confirmed");}
                 else esyslog("suiteosd: native replay history not confirmed (HTTP %ld)",status.http);
             });
             retireRecordingDetail(owner,std::move(write));
@@ -1098,21 +1118,21 @@ class NativeHomeCache {
         backgroundW=width;backgroundH=height;
         backgroundJob=suiteosd::dispatchAsync("background_submit",[w=width,h=height]{
             PreparedGraphics result;
-            result.backgrounds[0]=suiteosd::CinematicBackground(w,h,112);
-            result.backgrounds[1]=suiteosd::CinematicBackground(w,h,272,&result.backgrounds[0],112);
+            result.backgrounds[0]=suiteosd::CinematicBackground(w,h,HL::sidebarWidth);
+            result.backgrounds[1]=suiteosd::CinematicBackground(w,h,HL::expandedSidebarWidth,&result.backgrounds[0],HL::sidebarWidth);
             const auto frameBudget=suiteosd::CinematicFrameBudget(w,h);
             size_t used=0;
             auto add=[&](int x,int y,int fw,int fh,int radius,suiteosd::CinemaStyle style){
                 const std::array<int,7> key{{x,y,fw,fh,radius,int(style),0}};
                 auto patch=suiteosd::CinematicFrame(result.backgrounds[0],x*w/1600,y*h/900,fw*w/1600,fh*h/900,
-                    std::max(1,radius*w/1600),style,std::max(.5,double(w)/1600),9);
+                    std::max(1,radius*w/1600),style,std::max(.5,double(w)/1600),HL::frameMargin);
                 const size_t size=patch.image.argb.capacity()*sizeof(uint32_t);
                 if(size<=frameBudget-used){used+=size;result.frames.emplace_back(key,std::move(patch));}
             };
             add(HL::heroX(false),HL::liveY,HL::heroW(false),HL::liveH,16,suiteosd::CinemaStyle::Focus);
             add(HL::left,HL::liveY,HL::neighborW(false),HL::liveH,16,suiteosd::CinemaStyle::Panel);
             add(HL::nextX(false),HL::liveY,HL::neighborW(false),HL::liveH,16,suiteosd::CinemaStyle::Panel);
-            add(19,112,112-38,48,13,suiteosd::CinemaStyle::Sidebar);
+            add(19,112,HL::sidebarWidth-38,48,13,suiteosd::CinemaStyle::Sidebar);
             for(int rail=1;rail<HL::rows;++rail)for(int col=0;col<HL::columns;++col)
                 add(HL::cardX(col),HL::headingY(rail)+HL::titleHeight,HL::cardWidth,HL::cardHeight,HL::radius,suiteosd::CinemaStyle::Poster);
             return result;
@@ -1759,6 +1779,7 @@ private:
     suiteosd::HomeLru<std::string,suiteosd::Artwork> &cinematicLogos=nativeHome.logos;
     suiteosd::HomeLru<std::string,NativeFocusPreview> &focusPreviews=nativeHome.focusPreviews;
     time_t focusClockMinute=-1;
+    int homeMuteShown=-1;
     std::string notice;
     bool recordingDetails = false;
     bool homeProgrammeDetails = false;
@@ -2799,7 +2820,7 @@ private:
     {
         return nativeHome.requestLogo(name);
     }
-    int cinematicSidebarWidth() const {return nav.sideFocused?272:112;}
+    int cinematicSidebarWidth() const {return nav.sideFocused?HL::expandedSidebarWidth:HL::sidebarWidth;}
     int homeCardX(int col) const {return HL::cardX(col,nav.sideFocused);}
     int homeLeft() const {return homeCardX(0);}
     const suiteosd::Artwork &cinematicBackground()
@@ -2854,7 +2875,7 @@ private:
             suiteosd::PerfStage frame("frame_begin","frame_end");
             patch=suiteosd::CinematicFrame(bg,X(x),Y(y),X(w),Y(h),
                 std::max(1,X(radius)),style,std::max(.5,double(width)/1600),
-                nav.sideFocused&&(style==suiteosd::CinemaStyle::Poster||style==suiteosd::CinemaStyle::Focus)?7:9);
+                HL::frameMargin);
         }else{
             // Neutral, bounded cold placeholder; the prepared raster replaces it once.
             patch.x=X(x);patch.y=Y(y);
@@ -2926,9 +2947,12 @@ private:
     }
     void cinematicHeading(int y,const std::string &heading)
     {
-        print(homeLeft(),y,heading,fontLarge,kText,800);
-        if(!fontLarge)return;
-        const int x=homeLeft()+fontLarge->Width(heading.c_str())*1600/std::max(1,width)+15;
+        // Card patches are opaque, including their outer margin. Keep the
+        // actual font height above the first patch pixel even at small OSD sizes.
+        const auto *font=fontLarge&&fontLarge->Height()<=Y(HL::titleHeight-HL::frameMargin-1)?fontLarge:fontBody;
+        if(!font)return;
+        print(homeLeft(),y,heading,font,kText,800);
+        const int x=homeLeft()+font->Width(heading.c_str())*1600/std::max(1,width)+15;
         for(int j=0;j<8;++j){fill(x+j,y+8+j,x+j+1,y+9+j,kText);
             fill(x+7-j,y+16+j,x+8-j,y+17+j,kText);}
     }
@@ -7136,9 +7160,9 @@ private:
             auto glyph=cinematicGlyphs.find(key);
             if(glyph==cinematicGlyphs.end())
                 glyph=cinematicGlyphs.emplace(key,suiteosd::CinematicGlyphPatch(
-                    cinematicBackground(),frame,X(43),Y(y+9),std::max(1,X(30)),i)).first;
+                    cinematicBackground(),frame,X(37),Y(y+10),std::max(1,X(28)),i)).first;
             drawCinemaImage(glyph->second.image,glyph->second.x,glyph->second.y);
-            if(nav.sideFocused)print(96,y+11,kSidebar[i],fontBody,kText,right-104);
+            if(nav.sideFocused)print(90,y+11,kSidebar[i],fontBody,kText,right-98);
         }
     }
     void redrawHomeRail(int section,int first,bool clearRow)
@@ -7272,7 +7296,9 @@ private:
         // Reserve only the existing footer band; update it with the focus.
         const bool timerFocus=nav.sideFocused&&(nav.sideIndex==4||nav.sideIndex==5);
         const auto *p=!nav.sideFocused?selectedHomeProgramme():nullptr;
-        fill(150,850,1581,895,kBackground);
+        fill(HL::left,850,1581,895,kBackground);
+        const auto *device=cDevice::PrimaryDevice();
+        homeMuteShown=device?int(device->IsMute()):-1;
         if(!notice.empty()){
             printFit(154,858,notice,fontBody,kText,1420);
         }else if(timerFocus){
@@ -7284,6 +7310,7 @@ private:
                 printFit(465,858,p->timerScheduled?"Timer vorhanden":"Rot: Timer erstellen",fontSmall,kText,420);
             }
             printFit(920,858,"Info: Details · Zurück",fontSmall,kMuted,360);
+            if(homeMuteShown>=0)printFit(1265,858,homeMuteShown?"Mute: Ton aus":"Mute: Ton an",fontSmall,kMuted,310);
         }else if(!nav.sideFocused&&nav.section>=3){
             printFit(154,858,"OK / Info: Öffnen · Zurück",fontSmall,kMuted,650);
         }
@@ -7564,7 +7591,7 @@ public:
         // Cover the entire output before exposing any intentional video slot.
         osd->DrawRectangle(0,0,width-1,height-1,kBackground);
         fontTitle = cFont::CreateFont("Sans:Bold", std::max(20, Y(50)));
-        fontLarge = cFont::CreateFont("Sans:Bold", std::max(16, Y(29)));
+        fontLarge = cFont::CreateFont("Sans:Bold", std::max(16, Y(HL::headingFont)));
         fontBody = cFont::CreateFont("Sans", std::max(14, Y(23)));
         fontSmall = cFont::CreateFont("Sans", std::max(12, Y(19)));
         fontCinemaBrand = cFont::CreateFont("Sans:Bold",std::max(20,Y(34)));
@@ -7843,6 +7870,10 @@ public:
                 if(loadVisibleHomeRails(true)){drawHomeFocusPanel();flushHomeOsd();}
                 prepareAdjacentHomeRails();
                 scheduleVisibleHomePoster();
+            }
+            if(homeDashboard&&homeCollections.empty()&&!nav.sideFocused&&selectedHomeProgramme()){
+                const auto *device=cDevice::PrimaryDevice();
+                if(device&&homeMuteShown!=int(device->IsMute())){drawHomeNotice();flushHomeOsd();}
             }
             if(osd&&notice.empty()&&focusClockMinute!=time(nullptr)/60){
                 drawHomeLivePanel();drawHomeSidePanel();flushHomeOsd(); // local clock only, no status polling
