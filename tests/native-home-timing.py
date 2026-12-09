@@ -640,12 +640,14 @@ def measure(mode):
             channel_before=svdrp_reply("CHAN")
             start=cursor()
             key("Yellow");stage("fixture_schedule_today",start)
-            # If the existing two-hours-ahead event crosses midnight it may
-            # precede the noon fixture. Navigate to the noon event if needed.
+            # Both earlier events can intersect tomorrow, including the
+            # current event that ends at start_time after midnight.
+            midnight=int(time.mktime((local.tm_year,local.tm_mon,local.tm_mday+1,0,0,0,0,0,-1)))
             start=cursor()
             key("Yellow")
-            if time.localtime(start_time).tm_mday!=local.tm_mday or time.localtime(start_time+1800-1).tm_mday!=local.tm_mday:
-                key("Down")
+            for end in (start_time,start_time+1800):
+                if end>midnight:
+                    key("Down")
             stage("fixture_schedule_tomorrow",start)
             start=cursor()
             key("Green")
