@@ -69,6 +69,10 @@ class Core(http.server.ThreadingHTTPServer):
         self.movie_detail_attempted = threading.Event()
         self.movie_detail_blocked = threading.Event()
         self.movie_detail_release = threading.Event()
+        self.movie_rail_reads = 0
+        self.hold_movie_rail = False
+        self.movie_rail_blocked = threading.Event()
+        self.movie_rail_release = threading.Event()
         self.corrected_details = 0
         self.timer_fixture = None
     def update_recordings(self):
@@ -98,6 +102,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = u.path
         with self.server.lock:
             self.server.requests[path] += 1
+            movie_rail=path=="/api/v1/recordings" and q.get("view")==["movies"] and q.get("limit")==["12"]
+            if movie_rail: self.server.movie_rail_reads+=1
+            hold_movie_rail=movie_rail and self.server.hold_movie_rail
             if path.startswith(f"/api/v1/recordings/rec_{101:032x}"):
                 self.server.movie_request_order.append(path)
         def reply(value, code=200, cache="no-store"):
@@ -151,6 +158,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         if domain=="recordings": self.server.recording_stream_ready.clear()
             self.close_connection=True
             return
+        if hold_movie_rail:
+            self.server.movie_rail_blocked.set()
+            self.server.movie_rail_release.wait(12)
         if self.server.offline:
             return reply({"code":"backend_unavailable"},503)
         if self.server.hold:
@@ -559,15 +569,28 @@ def measure(mode):
                 assert prior_detail_reads>0,"missing failed detail attempt"
                 cacheable_path=f"/api/v1/recordings/rec_{101:032x}/artwork/"+"a"*32
                 cacheable_reads=core.requests[cacheable_path]
+                movie_rail_reads=core.movie_rail_reads
                 core.fail_movie_detail=False
+                core.hold_movie_rail=True
             start=cursor()
             core.update_recordings()
+            assert core.movie_rail_blocked.wait(15),"movie rail GET not held"
+            # Two hints while one GET is active must produce one replacement,
+            # not one GET per event or one request for each old projection.
+            for _ in range(2):
+                revision_start=cursor()
+                core.update_recordings()
+                stage("recording_revision_readback",revision_start)
+            with core.lock: core.hold_movie_rail=False
+            core.movie_rail_release.set()
             stage("poster_revision_cache_hit",start)
             stage("fixture_home_papillon",start)
             with core.lock:
                 assert core.requests.get(f"/api/v1/recordings/rec_{101:032x}",0)>prior_detail_reads
                 assert core.requests[cacheable_path]==cacheable_reads,(cacheable_path,core.requests[cacheable_path],cacheable_reads)
+                assert core.movie_rail_reads==movie_rail_reads+2,(movie_rail_reads,core.movie_rail_reads)
             print("NATIVE_HOME_REVISION_CACHE PASS exact private poster retained, canonical metadata refreshed",flush=True)
+            print("NATIVE_HOME_RAIL_COALESCE PASS one held read and one replacement for three hints",flush=True)
             snap("01c-home-filme-papillon","home")
             start=cursor()
             key("Right");stage("fixture_home_rom",start)
@@ -575,6 +598,7 @@ def measure(mode):
             with core.lock:
                 assert core.requests.get(f"/api/v1/recordings/rec_{101:032x}",0)>0,"missing canonical detail fallback"
                 assert not core.requests.get(f"/api/v1/recordings/rec_{102:032x}",0),"compact canonical title fetched unnecessary detail"
+                assert core.movie_rail_reads==movie_rail_reads+2,"navigation reloaded unchanged movie rail"
             start=cursor()
             for _ in range(3):key("Up")
             stage("fixture_history_series_flushed",start)

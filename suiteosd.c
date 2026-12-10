@@ -73,7 +73,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.47-dev";
+static const char *VERSION = "0.9.48-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -7218,6 +7218,7 @@ private:
     void invalidateHomeRail(HomeRail &rail,bool profileChanged=false){
         if(!profileChanged&&rail.loading&&std::any_of(homeReadQueue.begin(),homeReadQueue.end(),
             [&](const auto &req){return req.id==rail.requestId;}))return;
+        if(rail.loading&&rail.attempted&&!profileChanged)suiteosd::homeTrace("rail_inflight_invalidated");
         rail.attempted=false;
         if(profileChanged){rail.loading=false;rail.requestId=0;}
     }
@@ -7318,7 +7319,21 @@ private:
         bool changed=false;
         if(rail){
             rail->loading=false;
-            if(result.request.section>=0&&!rail->attempted){launchHomeRead();return false;}
+            if(!rail->attempted){
+                // The old request has finished. Exactly one replacement is
+                // needed if its rail/collection is still being displayed.
+                if(result.request.section<0){
+                    if(!homeCollections.empty()&&rail==&homeCollections.back().rail)
+                        queueHomeRead(*rail,-1,result.request.kind,result.request.key,result.request.offset,result.request.localHistory);
+                }else {
+                    const int s=result.request.section;
+                    const bool rootOpen=!homeCollections.empty()&&
+                        ((s==suiteosd::Navigation::kSeries&&homeCollections.back().kind==suiteosd::HomeKind::Series)||
+                         (s==suiteosd::Navigation::kFolders&&homeCollections.back().kind==suiteosd::HomeKind::Root));
+                    if(rootOpen||(homeCollections.empty()&&s>=nav.firstVisibleSection&&s<nav.firstVisibleSection+HL::rows))loadHomeRail(s);
+                }
+                launchHomeRead();return false;
+            }
             rail->lastReadFailure=result.status.ok?suiteosd::CoreStatus{}:result.status;
             const auto kind=result.request.kind;
             if(suiteosd::UseNativeHomeHistory(kind,result.status.ok,result.page.historyScope,
@@ -7542,7 +7557,6 @@ private:
                 auto *cached=publicHomePoster(card.recording);
                 if(!cached){candidate=&card.recording;return;}
                 const auto &wanted=card.recording.preferredArtworkId;
-                const bool currentProjection=true;
                 // A fresh authorized compact projection confirms the exact
                 // image. Reuse its still-private, unexpired pixels directly
                 // instead of dispatching another job/copy. no-store and
@@ -7555,20 +7569,28 @@ private:
                 }
                 const bool unseenExact=!wanted.empty()&&wanted!=cached->assetId&&
                     !cached->attemptedArtworkIds.count(wanted);
-                if(!retry&&currentProjection&&cached->revision==homePosterRevision&&!unseenExact&&
+                if(!retry&&cached->revision==homePosterRevision&&!unseenExact&&
                    !cached->poster.valid()&&suiteosd::RetryHomePoster(
                        cached->artStatus.ok,cached->artStatus.http,cached->artStatus.message,cached->retries))
                     retry=&card.recording;
-                if(!stale&&currentProjection&&(cached->revision!=homePosterRevision||unseenExact))stale=&card.recording;
-                if(visible&&!metadata&&currentProjection&&!unseenExact&&cached->revision==homePosterRevision&&
+                if(!stale&&(cached->revision!=homePosterRevision||unseenExact))stale=&card.recording;
+                if(visible&&!metadata&&!unseenExact&&cached->revision==homePosterRevision&&
                    (!cached->detailAttempted||cached->detailRevision!=homePosterRevision)&&
                    (history||(!wanted.empty()&&!card.recording.canonicalTitle&&!card.recording.title.empty()))&&
                    cached->artStatus.http!=401&&cached->artStatus.http!=403)
                     metadata=&card.recording;
             });
         };
-        if(!homeCollections.empty())scan(homeCollections.back().rail,homeCollections.back().first,homeCollections.back().selected,true,suiteosd::IsPersonalHistory(homeCollections.back().kind));
-        else {
+        if(!homeCollections.empty()){
+            const auto &collection=homeCollections.back();
+            const int root=collection.kind==suiteosd::HomeKind::Series?suiteosd::Navigation::kSeries:
+                collection.kind==suiteosd::HomeKind::Root&&!collection.key.empty()?suiteosd::Navigation::kFolders:-1;
+            if(root>=0){
+                const auto it=homeRails.find(root);
+                if(it==homeRails.end()||!it->second.attempted||it->second.loading||it->second.stale)return;
+            }
+            scan(collection.rail,collection.first,collection.selected,true,suiteosd::IsPersonalHistory(collection.kind));
+        }else {
             const int first=nav.firstVisibleSection;
             suiteosd::HomeFocusedFirst(first,HL::rows,nav.section,[&](int section){
                 auto it=homeRails.find(section);
@@ -7578,6 +7600,16 @@ private:
         // Complete visible image work before optional title enrichment and
         // adjacent prefetch. A metadata-only read occupies at most one slot
         // and cannot hold a known image hostage until its HTTP response.
+        // The same recording can occur in history and a compact rail. A
+        // later exact-ID cache hit may have satisfied an earlier stale pick.
+        auto stillStale=[&](const auto *row){
+            if(!row)return false;
+            const auto *cached=publicHomePoster(*row);
+            return !cached||cached->revision!=homePosterRevision||
+                (!row->preferredArtworkId.empty()&&row->preferredArtworkId!=cached->assetId&&
+                 !cached->attemptedArtworkIds.count(row->preferredArtworkId));
+        };
+        if(!stillStale(stale))stale=nullptr;
         bool retrying=!candidate&&retry;
         if(retrying)candidate=retry;
         if(!candidate)candidate=stale;
@@ -7591,6 +7623,7 @@ private:
                 if(it!=homeRails.end())scan(it->second,nav.firstCard[section],nav.card[section],false);
                 if(candidate)break;
             }
+            if(!stillStale(stale))stale=nullptr;
             retrying=!candidate&&retry;
             if(retrying)candidate=retry;
             if(!candidate)candidate=stale;
@@ -8546,6 +8579,7 @@ public:
         if(profileChanged){seenHomeProfileRevision=gProfileRevision.load();invalidatePublicHomePosters();homeReadQueue.clear();}
         if(profileChanged||seenRecordingRevision!=nativeHome.recordingRevision()){
             seenRecordingRevision=nativeHome.recordingRevision();metadataChanged=true;
+            suiteosd::homeTrace("recording_revision_readback");
             clearSearchThumbnails();
             ++detailGeneration;recordingDetailImages.clear();detailCastCache.clear();++detailCastSerial;detailPortraitDenied=false;cinematicComposites.clear();recordingMeta.clear();cancelGenreRead();
             for(auto &entry:homeRails)invalidateHomeRail(entry.second,profileChanged);
@@ -8554,7 +8588,10 @@ public:
                 auto &collection=homeCollections.back();
                 if(collection.kind==suiteosd::HomeKind::Series)loadHomeRail(suiteosd::Navigation::kSeries);
                 else if(collection.kind==suiteosd::HomeKind::Root&&!collection.key.empty())loadHomeRail(suiteosd::Navigation::kFolders);
-                else queueHomeRead(collection.rail,-1,collection.kind,collection.key,collection.offset,collection.localHistory);
+                else {
+                    invalidateHomeRail(collection.rail,profileChanged);
+                    if(!collection.rail.loading)queueHomeRead(collection.rail,-1,collection.kind,collection.key,collection.offset,collection.localHistory);
+                }
             }
         }
         const bool progressScopeChanged=seenProgressScopeRevision!=nativeHome.progressScopeRevision();
@@ -8787,7 +8824,16 @@ public:
             if(osd&&homeCollections.empty()){
                 if(seenNativeRevision!=nativeHome.snapshotRevision()){
                     refreshHomeSnapshot(false,true);
-                    draw();
+                    // EPG/timer changes are frequent even while the user is
+                    // looking at public recording rails. Update the native
+                    // snapshot, but do not paint unchanged remote cards.
+                    bool nativeVisible=nav.firstVisibleSection<3;
+                    for(int s=std::max(3,nav.firstVisibleSection);s<nav.firstVisibleSection+HL::rows;++s){
+                        const auto it=homeRails.find(s);
+                        if((s==suiteosd::Navigation::kNew&&(it==homeRails.end()||!it->second.status.ok))||
+                           (it!=homeRails.end()&&it->second.status.ok&&it->second.status.http==0))nativeVisible=true;
+                    }
+                    if(nativeVisible)draw();
                 }
                 if(loadVisibleHomeRails(true)){drawHomeFocusPanel();flushHomeOsd();}
                 prepareAdjacentHomeRails();

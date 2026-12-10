@@ -1,3 +1,9 @@
+vdr-plugin-suiteosd (0.9.48~dev) unstable; urgency=medium
+
+  * Preserve single-flight refreshes in collections, reconcile overlapping rail candidates and skip public Home repaint for unrelated native snapshot changes; native SSE burst test.
+
+ -- VDR-Suite contributors <noreply@github.com>  Thu, 10 Dec 2026 16:00:00 +0100
+
 vdr-plugin-suiteosd (0.9.47~dev) unstable; urgency=medium
 
   * Coalesce queued Home reads, avoid redundant dependent rails and stale poster requests, reuse still-valid private pixels and redraw only changed rails.
