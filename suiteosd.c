@@ -391,14 +391,17 @@ Snapshot readVdrSnapshot(bool prime=false,int liveOverride=0)
 }
 
 
-suiteosd::Timeline ReadNativeTimeline()
+suiteosd::Timeline ReadNativeTimeline(time_t retainedBase=0)
 {
     suiteosd::Timeline timeline;
     const time_t now = time(nullptr);
     const int tunedChannel = cDevice::CurrentChannel();
+    const auto lower=retainedBase?std::min(retainedBase,now-3600):now-3600;
+    const auto upper=retainedBase?std::max(retainedBase+2*suiteosd::Timeline::kPageSeconds,now+49*3600):now+49*3600;
     // Read and copy actual schedules. cChannel and cEvent pointers never
     // escape VDR's read lock or enter the EPG navigation model.
     {
+        LOCK_TIMERS_READ;
         LOCK_CHANNELS_READ;
         LOCK_SCHEDULES_READ;
         if (Channels) {
@@ -416,14 +419,16 @@ suiteosd::Timeline ReadNativeTimeline()
                 row.name = channel->Name() ? channel->Name() : "";
                 row.shortName = channel->ShortName(true) ? channel->ShortName(true) : "";
                 row.group = currentGroup;
+                const cString nativeId=channel->GetChannelID().ToString();
+                if(*nativeId)row.nativeId=*nativeId;
                 const cSchedule *schedule = Schedules ?
                     Schedules->GetSchedule(channel) : nullptr;
                 if (schedule) {
                     for (const cEvent *event = schedule->Events()->First();
                          event; event = schedule->Events()->Next(event)) {
-                        if (event->EndTime() <= now - 3600)
+                        if (event->EndTime() <= lower)
                             continue;
-                        if (event->StartTime() >= now + 49 * 3600)
+                        if (event->StartTime() >= upper)
                             break;
                         if (event->EndTime() <= event->StartTime())
                             continue;
@@ -434,6 +439,8 @@ suiteosd::Timeline ReadNativeTimeline()
                         e.title = event->Title() ? event->Title() : "";
                         e.subtitle = event->ShortText() ? event->ShortText() : "";
                         e.description = event->Description() ? event->Description() : "";
+                        eTimerMatch match=tmNone;
+                        e.timerScheduled=Timers&&Timers->GetMatch(event,&match)&&match==tmFull;
                         row.events.push_back(std::move(e));
                     }
                 }
@@ -1658,6 +1665,13 @@ private:
     std::vector<suiteosd::CoreItem> coreDevices;
     std::string coreNotice;
     bool timelineActive = false;
+    struct TimelineRefresh {
+        suiteosd::Timeline snapshot;
+        int scheduleNumber=0;
+        std::vector<suiteosd::TimelineEvent> schedule;
+    };
+    suiteosd::DispatchFuture<TimelineRefresh> timelineRefreshJob;
+    unsigned long seenTimelineRevision=0;
     bool timelineFromHero = false;
     suiteosd::ChannelSchedule channelSchedule;
     std::vector<std::string> channelScheduleArtworkKeys;
@@ -2309,7 +2323,7 @@ private:
         if(!e||timeline.channel<0||timeline.channel>=int(timeline.channels.size()))return p;
         const auto &ch=timeline.channels[timeline.channel];
         p.channelNumber=ch.number;p.channel=ch.name;p.eventId=e->id;
-        p.start=e->start;p.end=e->end;p.title=e->title;p.subtitle=e->subtitle;p.description=e->description;
+        p.start=e->start;p.end=e->end;p.title=e->title;p.subtitle=e->subtitle;p.description=e->description;p.timerScheduled=e->timerScheduled;
         return p;
     }
 
@@ -2469,7 +2483,14 @@ private:
         const int channelNumber = timeline.channels[timeline.channel].number;
         const tEventID eventID = selected->id;
         const time_t eventStart = selected->start;
-        return createNativeTimer(channelNumber,eventID,eventStart);
+        bool scheduled=false;
+        const auto notice=createNativeTimer(channelNumber,eventID,eventStart,&scheduled);
+        if(scheduled){
+            timeline.MarkTimer(eventID,eventStart);
+            if(channelScheduleActive()&&channelSchedule.Selected())
+                channelSchedule.events[channelSchedule.visible[channelSchedule.selected]].timerScheduled=true;
+        }
+        return notice;
     }
 
     std::string createNativeTimer(int channelNumber,tEventID eventID,time_t eventStart,bool *scheduled=nullptr,
@@ -2663,6 +2684,42 @@ private:
         drawSidebar();
     }
 
+    bool refreshTimeline()
+    {
+        if(timelineDetails)return false;
+        bool changed=false;
+        if(timelineRefreshJob.valid()&&timelineRefreshJob.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+            try{
+                auto fresh=timelineRefreshJob.get();
+                // NativeHome uses the authoritative VDR revision keys. No
+                // periodic full schedule read, HTTP request or new EPG store.
+                const int oldNumber=timeline.channels.empty()?0:timeline.channels[timeline.channel].number;
+                timeline.AdoptSnapshot(std::move(fresh.snapshot));
+                const int number=timeline.channels.empty()?0:timeline.channels[timeline.channel].number;
+                if(channelScheduleActive()){
+                    if(number&&number==fresh.scheduleNumber&&number==oldNumber)
+                        channelSchedule.AdoptSnapshot(std::move(fresh.schedule),time(nullptr));
+                    else if(number!=oldNumber)loadChannelSchedule();
+                }
+                changed=true;
+            }catch(const std::exception &){esyslog("suiteosd: native EPG refresh failed");}
+        }
+        const auto revision=nativeHome.snapshotRevision();
+        if(!timelineRefreshJob.valid()&&seenTimelineRevision!=revision){
+            seenTimelineRevision=revision;
+            const auto base=timeline.baseStart;
+            const int number=channelScheduleActive()&&!timeline.channels.empty()?timeline.channels[timeline.channel].number:0;
+            timelineRefreshJob=suiteosd::dispatchAsync("native_epg_refresh",[base,number]{
+                TimelineRefresh result;
+                result.snapshot=ReadNativeTimeline(base);
+                result.scheduleNumber=number;
+                if(number)result.schedule=ReadChannelSchedule(number,suiteosd::ChannelSchedule::Midnight(time(nullptr)));
+                return result;
+            });
+        }
+        return changed;
+    }
+
     void openTimeline(int heroChannel=0)
     {
         timelineFromHero=heroChannel>0;
@@ -2672,6 +2729,8 @@ private:
 
         settingsActive = false;
         if (recordingsActive) closeRecordingBrowser();
+        nativeHome.retireDetail(std::move(timelineRefreshJob));
+        seenTimelineRevision=nativeHome.snapshotRevision();
         timeline = ReadNativeTimeline();
         timelineActive = true;
         if(heroChannel>0){
@@ -2696,7 +2755,7 @@ private:
         // open. Never retarget a timer because the clock crossed a boundary.
         if(base==kNone){
             if(!timelineDetails){
-                bool changed=minuteChanged;
+                bool changed=refreshTimeline()||minuteChanged;
                 if(timeline.CombinedList()||timeline.view==suiteosd::Timeline::View::Next){
                     for(int i=timeline.firstChannel;i<std::min(timeline.firstChannel+suiteosd::Timeline::kRows,int(timeline.channels.size()));++i){
                         const auto &row=timeline.channels[i];
@@ -2712,8 +2771,6 @@ private:
             if (timelineTimerConfirm) {
                 if (base == kOk) {
                     timelineTimerNotice = createSelectedVdrTimer();
-                    if(channelScheduleActive()&&timelineTimerNotice=="Aufnahme programmiert"&&channelSchedule.Selected())
-                        channelSchedule.events[channelSchedule.visible[channelSchedule.selected]].timerScheduled=true;
                     timelineTimerConfirm = false;
                 } else if (base == kBack || base == kInfo) {
                     timelineTimerConfirm = false;
@@ -2763,6 +2820,7 @@ private:
         switch (base) {
         case kBack:
             clearChannelScheduleArtwork();
+            nativeHome.retireDetail(std::move(timelineRefreshJob));
             timelineActive = false;
             nav.sideFocused = false;
             if(!timelineFromHero)nav.section = 0;
@@ -2817,11 +2875,12 @@ private:
             else
                 timeline.MoveEvent(1);
             break;
+        case kRecord:
         case kInfo:
         case kOk:
             if (timelineSelectedEvent()) {
                 timelineDetails = true;
-                resetEpgDetail();timelineTimerConfirm = false;
+                resetEpgDetail();timelineTimerConfirm = base==kRecord;
                 timelineTimerNotice.clear();
             }
             break;
@@ -7794,7 +7853,7 @@ public:
         if(!osd)return false;
         const bool dashboard=!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
         const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
-        const bool pending=detailGalleryJob.valid()||hierarchyEditJob.valid()||metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||seriesRepairJob.valid()||!homePosterJobs.empty()||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
+        const bool pending=(timelineActive&&!timelineDetails&&timelineRefreshJob.valid())||detailGalleryJob.valid()||hierarchyEditJob.valid()||metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||seriesRepairJob.valid()||!homePosterJobs.empty()||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
             ((dashboard||searchActive)&&searchJob.valid())||
             (searchActive&&(searchPublicArtJob.valid()||searchPublicPortraitJob.valid()||searchThumbJob.valid()))||
             (recordingDetail&&(detailJob.valid()||detailArtworkJob.valid()||portraitJob.valid()))||
@@ -7843,6 +7902,7 @@ public:
         nativeHome.retireDetail(std::move(portraitJob));
         clearSearchEpgArtwork();
         nativeHome.retireDetail(std::move(cardJob));
+        nativeHome.retireDetail(std::move(timelineRefreshJob));
         nativeHome.closed();
         for(auto &entry:homePosterJobs)nativeHome.retireDetail(std::move(entry.second));
         nativeHome.retireDetail(std::move(homeReadJob));nativeHome.retireDetail(std::move(homeSeriesJob));nativeHome.retireDetail(std::move(seriesRepairJob));nativeHome.retireDetail(std::move(searchJob));

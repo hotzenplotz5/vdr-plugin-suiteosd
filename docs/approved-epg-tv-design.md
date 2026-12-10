@@ -20,3 +20,11 @@ noch keine implementierten Funktionen. Weitere Arbeit: exakte Mockup-Treue
 Auswahlstabilität, Timer-Readback und echte TV-Abnahme. Kein main-Merge.
 
 Nachweis: UNIT/CONTRACT, BUILD, CI, PACKAGE/INSTALL, REAL-VDR/TV separat.
+
+## Native Aktualisierung und Timerstatus
+
+EPG-Snapshots werden bei der vorhandenen NativeHome-VDR-Revision asynchron
+nachgeführt. Senderidentität, Gruppe, Zeitfenster und ausgewähltes Event
+bleiben bei Readback erhalten; offene Details/Timerbestätigung werden nicht
+umadressiert. Timeranzeige stammt ausschließlich aus nativen VDR-Timern und
+deren bestätigtem Readback. Keine zusätzlichen API- oder Polling-Verträge.

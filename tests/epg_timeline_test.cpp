@@ -133,6 +133,30 @@ int main()
     schedule.Reset({},now,later);
     assert(schedule.days.size()==1 && !schedule.Selected());
 
+    // Refresh retains the selected channel, group, view, time window and event
+    // even when new entries were inserted ahead of it or the channel renumbered.
+    Timeline refresh;
+    refresh.channels={{4,"One","","Group",{{11,now,now+3600,"Selected"}},"native:one"},
+                      {5,"Two","","Other",{},"native:two"}};
+    refresh.InitializeGroups();refresh.Reset(now,4);refresh.CycleGroup();
+    refresh.view=Timeline::View::Vertical;
+    const auto window=refresh.visibleStart;
+    Timeline incoming;
+    incoming.channels={{8,"One","","Group",{{10,now-3600,now,"New previous"},
+                        {11,now,now+3600,"Updated", "", "",true}},"native:one"}};
+    incoming.InitializeGroups();
+    refresh.AdoptSnapshot(std::move(incoming));
+    assert(refresh.GroupLabel()=="Group"&&refresh.view==Timeline::View::Vertical);
+    assert(refresh.visibleStart==window&&refresh.channels[refresh.channel].number==8);
+    assert(refresh.Selected()->id==11&&refresh.Selected()->title=="Updated"&&refresh.Selected()->timerScheduled);
+    refresh.MarkTimer(10,now-3600);
+    assert(refresh.channels[0].events[0].timerScheduled&&refresh.allChannels[0].events[0].timerScheduled);
+    schedule.Reset({{1,now-3600,now-60,"Ended"},{2,now+60,now+3600,"Upcoming"}},now);
+    assert(schedule.Selected()->id==2);
+    schedule.AdoptSnapshot({{1,now-3600,now-60,"Ended"},{3,now,now+60,"Inserted"},
+                            {2,now+60,now+3600,"Updated upcoming"}},now);
+    assert(schedule.Selected()->id==2&&schedule.Selected()->title=="Updated upcoming");
+
     // Real local calendar arithmetic across spring and autumn DST changes.
     setenv("TZ","Europe/Berlin",1);tzset();
     tm spring{};spring.tm_year=126;spring.tm_mon=2;spring.tm_mday=29;spring.tm_isdst=-1;

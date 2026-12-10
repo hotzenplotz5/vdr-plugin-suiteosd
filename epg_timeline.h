@@ -27,6 +27,7 @@ struct TimelineChannel {
     std::string shortName;
     std::string group;
     std::vector<TimelineEvent> events;
+    std::string nativeId;
 };
 
 struct Timeline {
@@ -85,6 +86,51 @@ struct Timeline {
                 groups.push_back(group);
         }
         groupIndex = 0;
+    }
+
+    void AdoptSnapshot(Timeline fresh)
+    {
+        const auto group=GroupLabel();
+        const int oldChannel=channel,oldFirst=firstChannel;
+        const int number=channel>=0&&channel<int(channels.size())?channels[channel].number:0;
+        const auto nativeId=channel>=0&&channel<int(channels.size())?channels[channel].nativeId:std::string{};
+        const auto *selected=Selected();
+        const bool hadEvent=selected!=nullptr;
+        const uint32_t id=selected?selected->id:0;
+        const time_t start=selected?selected->start:0;
+        allChannels=std::move(fresh.allChannels);
+        groups=std::move(fresh.groups);
+        const auto it=std::find(groups.begin(),groups.end(),group);
+        groupIndex=it==groups.end()?0:int(it-groups.begin());
+        channels.clear();
+        for(const auto &ch:allChannels){
+            const auto name=ch.group.empty()?"Weitere Sender":ch.group;
+            if(groupIndex==0||name==groups[groupIndex])channels.push_back(ch);
+        }
+        channel=std::clamp(oldChannel,0,std::max(0,int(channels.size())-1));
+        firstChannel=oldFirst;
+        bool sameChannel=false;
+        for(int i=0;i<int(channels.size());++i){
+            if(nativeId.empty()?channels[i].number==number:channels[i].nativeId==nativeId){
+                channel=i;sameChannel=true;break;
+            }
+        }
+        PickAt(focusTime);
+        if(hadEvent&&sameChannel){
+            const auto &events=channels[channel].events;
+            for(int i=0;i<int(events.size());++i)
+                if(events[i].id==id&&events[i].start==start){event=i;break;}
+        }
+        KeepVisible();
+    }
+
+    void MarkTimer(uint32_t id,time_t start)
+    {
+        if(channel<0||channel>=int(channels.size()))return;
+        const int number=channels[channel].number;
+        for(auto *rows:{&channels,&allChannels})
+            for(auto &row:*rows)if(row.number==number)
+                for(auto &e:row.events)if(e.id==id&&e.start==start)e.timerScheduled=true;
     }
 
     void CycleGroup()
@@ -300,13 +346,20 @@ struct ChannelSchedule {
         visible.clear(); selected = first = 0;
         if (days.empty()) return;
         const auto start = days[day], end = Midnight(start, 1);
+        int present=-1,following=-1,last=-1;
         for (int i = 0; i < int(events.size()); ++i) {
             const auto &e = events[i];
             if (e.start < end && e.end > start) {
-                if (focus && e.start <= focus) selected = int(visible.size());
+                const int index=int(visible.size());
+                if(focus){
+                    if(e.start<=focus&&focus<e.end)present=index;
+                    else if(e.start>focus&&following<0)following=index;
+                    else if(e.end<=focus)last=index;
+                }
                 visible.push_back(i);
             }
         }
+        if(focus)selected=present>=0?present:following>=0?following:std::max(0,last);
         KeepVisible();
     }
     void Reset(std::vector<TimelineEvent> source, time_t now, time_t wantedDay = 0) {
@@ -326,6 +379,22 @@ struct ChannelSchedule {
         const auto it = std::lower_bound(days.begin(), days.end(), wantedDay ? wantedDay : today);
         const int index = it == days.end() ? int(days.size()) - 1 : int(it - days.begin());
         SelectDay(index, index == 0 ? now : 0);
+    }
+    void AdoptSnapshot(std::vector<TimelineEvent> source,time_t now) {
+        const auto wantedDay=days.empty()?Midnight(now):days[day];
+        const int oldFirst=first;
+        const auto *old=Selected();
+        const bool hadEvent=old!=nullptr;
+        const uint32_t id=old?old->id:0;
+        const time_t start=old?old->start:0;
+        Reset(std::move(source),now,wantedDay);
+        if(hadEvent&&days[day]==wantedDay){
+            for(int i=0;i<int(visible.size());++i){
+                const auto *e=At(i);
+                if(e->id==id&&e->start==start){selected=i;break;}
+            }
+        }
+        first=oldFirst;KeepVisible();
     }
     void MoveDay(int step) {
         const int next = std::clamp(day + step, 0, std::max(0, int(days.size()) - 1));
