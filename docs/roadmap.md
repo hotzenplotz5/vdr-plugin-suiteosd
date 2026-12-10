@@ -1,5 +1,14 @@
 # Suite-OSD – Roadmap
 
+## OSD.14/16/17 – Integrations- und Titelkorrektur (10.12.2026)
+
+[CI #407](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/48549340706), `754f748`: bisherige nicht blockierende Replay-Mark- und EPG-only-Fehler behoben. Tatsächlicher VDR-Default-OSD-Owner wird vor Replay-Probe freigegeben; EPG-only wartet auf die gezeichnete native Sendung statt auf einen durch Refresh-Notice ersetzten Footer. Unveränderte Pixel-Assertions und Home-Timing-Barriere. Protokoll bestätigt native Schnittmarken/Entfernung, Timeranlage/Abbruch/LSTT/externes DELT, tatsächlichen VDR-Editor mit Speichern/Abbruch/Rückkehr, Senderprogramm und epgsearch-Handoff mit simulierter Owner-Fixture.
+
+[CI #409](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/48549714876), `a43e869`: 14/14 reguläre Jobs, Replay- und EPG-only-Diagnosen bestanden. [72 native PNGs](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/48549714876/artifacts/16406893427), 24 je HD/FHD/4K, Hashes/Dimensionen/Commit geprüft. Tatsächliche Auswahl ARD und ZDF, Vorschau und gefilterte horizontale Zeitleiste mit genau zwei Sendern visuell in allen drei Größen bestätigt, laufender Kanal unverändert.
+
+0.9.41-dev: [7706de3](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/commit/7706de347f339a654e0a6d3e4048076d0be85c7d) repariert die Aktualisierung des erfolgreichen Detailstatus im Home-Poster-Cache und gibt kanonischem Kompakttitel in Karte und Fokus Vorrang. Keine neue HTTP-Route, kein zusätzlicher Abruf, keine Änderung der Identität, Dateinamen oder History-/Replay-Lifecycle. [6ac28e6](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/commit/6ac28e6318688d6b144916f9851720ec8dec3de5) testet konkret DE - Papillon (1973) mit vorhandenem Artwork und temporärem Detailfehler/SSE-Recovery sowie DE - Rom (2005) (US) mit kanonischen Kompaktmetadaten ohne redundanten Detailrequest. Der neue Test- und Paketnachweis steht bei diesem Eintrag noch aus; reale TV-Optik und History-End-to-End bleiben separat NOT_VERIFIED. Kein Merge nach main.
+
+
 ## OSD.14/16/17 – Native EPG-/Designabnahme (10.12.2026)
 
 Entwicklungsbranch `work/osd-epg-redesign`, 0.9.40-dev. Produktstand [2ca9cc2](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/commit/2ca9cc2fcdd83c54f3c9121e7e8a3e062b9153f2), [CI #402](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/48542015861): 14/14 reguläre Jobs erfolgreich; beide Resolute-Pakete vorhanden. [Native PNGs](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/48542015861/artifacts/16404018146): 22 Aufnahmen je HD/FHD/4K, alle 66 Manifest-Hashes, Abmessungen und Commit-Zuordnung geprüft. Horizontale EPG-Zeitachse: getrennte Uhrzeit-/Jetzt-Zeilen, sieben Senderzeilen sichtbar. Die PNGs zeigen echte native OSD-Pixel aus synthetischen Testdaten, keine echte TV-/Artwork-Abnahme. Der Gruppen-Screenshot mit Rückkehr per Back belegt keine geänderte Gruppenfilterung.

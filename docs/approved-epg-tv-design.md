@@ -179,3 +179,17 @@ vollständige Artwork-Readiness ist weiterhin eine separate Diagnose.
 Auch der Home-Fokustitel respektiert den bereits aufgelösten kanonischen
 Titel bei vorhandener Artwork-ID. Native Timer-Skin respektiert weiterhin
 VDRs konfigurierten OSD-Rand; kein globaler Geometrieeingriff.
+
+## Ergänzter nativer Nachweis (10.12.2026)
+
+CI #407 (`754f748`) bestätigt den unveränderten Schnittmarken-Pixeltest und
+die unabhängige EPG-/Timer-/Konfliktstrecke. Die Fixture respektiert den
+VDR-Default-OSD-Owner und prüft tatsächlich gezeichnete EPG-Daten unabhängig
+von transienten Home-Hinweisen. CI #409 (`a43e869`) ergänzt zwei PNGs je
+Auflösung: Vorschau ARD und ZDF und gefilterte horizontale Zeitleiste.
+72 PNGs mit geprüften Manifest-Hashes/Abmessungen, native Auswahl zweier
+Sender und unveränderter laufender Kanal; kein TV-Gerätenachweis.
+0.9.41-dev korrigiert kanonische Home-Titel nach erfolgreichem Detail-Readback,
+ohne zusätzliche Requests oder History-Lifecycle-Änderung. Zusätzlicher
+SSE-Recovery- und Kompakttiteltest für Papillon und Rom implementiert;
+neue CI-/Paket-/TV-Abnahme getrennt nachweisen. Siehe Roadmap.
