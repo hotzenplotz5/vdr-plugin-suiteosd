@@ -64,6 +64,7 @@ class Core(http.server.ThreadingHTTPServer):
         self.sequence = 0
         self.offline = False
         self.metadata_title = "Papillon"
+        self.fail_movie_detail = False
         self.corrected_details = 0
         self.timer_fixture = None
     def update_recordings(self):
@@ -166,6 +167,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             fields=path.split("/")
             rid=fields[4]
             if len(fields)==5:
+                with self.server.lock:
+                    fail_movie=self.server.fail_movie_detail and rid==f"rec_{101:032x}"
+                if fail_movie: return reply({"code":"backend_unavailable"},503)
                 proof=""
                 if q.get("nativeMatch")==["1"] and self.server.native_file:
                     # Only the first result maps to a real native file. The
@@ -280,6 +284,7 @@ def measure(mode):
         (rec/"info").write_text(f"T Synthetic {i:06d}\nD Disposable timing fixture\n")
         (rec/"00001.ts").touch()
     core=Core()
+    core.fail_movie_detail=bool(shots)
     if args.recordings:
         core.native_file=str(folder/"video"/"Synthetic 000000"/"2026-01-01.20.00.1-0.rec")
     server=threading.Thread(target=core.serve_forever,daemon=True)
@@ -511,8 +516,19 @@ def measure(mode):
             key("0");stage("fixture_visual_home_program",visual_start)
             start=cursor()
             for _ in range(6):key("Down")
-            stage("fixture_home_papillon",start)
             stage("fixture_movie_posters_flushed",start)
+            # The first Papillon detail failed while its exact artwork was
+            # displayed. Existing SSE invalidation must recover the title
+            # in the same OSD/cache without a new navigation key.
+            with core.lock:
+                prior_detail_reads=core.requests.get(f"/api/v1/recordings/rec_{101:032x}",0)
+                assert prior_detail_reads>0,"missing failed detail attempt"
+                core.fail_movie_detail=False
+            start=cursor()
+            core.update_recordings()
+            stage("fixture_home_papillon",start)
+            with core.lock:
+                assert core.requests.get(f"/api/v1/recordings/rec_{101:032x}",0)>prior_detail_reads
             snap("01c-home-filme-papillon","home")
             start=cursor()
             key("Right");stage("fixture_home_rom",start)
