@@ -47,6 +47,7 @@ public:
 // Explicit synthetic replay display probe, never edits a recording.
 static int replayFixturePhase=0;
 static bool replayFixtureSeen=false;
+static std::string replayFixtureDiagnostic;
 class TestOsd;
 static TestOsd *lastVisualOsd=nullptr;
 
@@ -314,6 +315,17 @@ public:
                 std::array<tColor,4>{{webLine,webLine,webLine,webLine}};
             replayFixtureSeen=replayPixels==expected;
             for(bool known:replayKnown)replayFixtureSeen=replayFixtureSeen&&known;
+            if(!replayFixtureSeen){
+                char diagnostic[384]={};
+                std::snprintf(diagnostic,sizeof(diagnostic),
+                    "NATIVE_REPLAY_PIXELS phase=%d osd=%dx%d active=%d expected=%08x,%08x,%08x,%08x actual=%08x,%08x,%08x,%08x known=%d,%d,%d,%d\n",
+                    replayFixturePhase,Width(),Height(),int(Active()),
+                    unsigned(expected[0]),unsigned(expected[1]),unsigned(expected[2]),unsigned(expected[3]),
+                    unsigned(replayPixels[0]),unsigned(replayPixels[1]),unsigned(replayPixels[2]),unsigned(replayPixels[3]),
+                    int(replayKnown[0]),int(replayKnown[1]),int(replayKnown[2]),int(replayKnown[3]));
+                replayFixtureDiagnostic+=diagnostic;
+                std::fputs(diagnostic,stderr);
+            }
         }
         if(!movieReported){
             const std::array<tColor,6> expected{{0xFFE01820u,0xFF18E020u,0xFFE0E020u,0xFF1820E0u,0xFFE020E0u,0xFF20E0E0u}};
@@ -403,6 +415,7 @@ public:
         display->SetMarks(&marks);
         display->SetTitle("Synthetic replay marks");
         display->SetProgress(100,1000);
+        replayFixtureDiagnostic.clear();
         replayFixturePhase=1;
         replayFixtureSeen=false;
         display->Flush();
@@ -414,7 +427,10 @@ public:
         display->Flush();
         const bool withoutMarks=replayFixtureSeen;
         replayFixturePhase=0;
-        if(!withMarks||!withoutMarks){code=550;return "Replay mark pixel mismatch";}
+        if(!withMarks||!withoutMarks){
+            code=550;
+            return cString::sprintf("Replay mark pixel mismatch: %s",replayFixtureDiagnostic.c_str());
+        }
         code=250;
         return "Native replay mark pixels and removal PASS";
     }
