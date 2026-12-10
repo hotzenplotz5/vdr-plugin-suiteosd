@@ -17,6 +17,20 @@ struct CoreStatus {
     bool ok = false;
     long http = 0;
     std::string message;
+
+    // Only fixed, known API codes may cross into the native replay log.
+    const char *nativeReplayDiagnosticCode() const {
+        if(message=="recording_playback_account_revision_conflict") return "recording_playback_account_revision_conflict";
+        if(message=="recording_native_evidence_unmatched") return "recording_native_evidence_unmatched";
+        if(message=="recording_native_identity_changed") return "recording_native_identity_changed";
+        if(message=="recording_progress_revision_conflict") return "recording_progress_revision_conflict";
+        if(message=="recording_progress_session_not_owned") return "recording_progress_session_not_owned";
+        if(message=="recording_native_evidence_unavailable") return "recording_native_evidence_unavailable";
+        if(message=="recording_native_history_write_failed") return "recording_native_history_write_failed";
+        if(message=="recording_progress_context_forbidden") return "recording_progress_context_forbidden";
+        if(message=="recording_progress_context_unavailable") return "recording_progress_context_unavailable";
+        return "unclassified";
+    }
 };
 struct CoreItem {
     std::string id;
@@ -107,6 +121,24 @@ std::string matchNativeRecording(const CoreSearchRecording &recording, const std
                                  const std::vector<std::string> &nativeNames);
 
 enum class HomeKind { Continue, Recent, New, Genres, Genre, Folders, Root, Movies, Series, MovieCollection };
+// Server history and native VDR resume are distinct, explicitly labelled sources.
+inline bool IsPersonalHistory(HomeKind kind) {
+    return kind==HomeKind::Continue||kind==HomeKind::Recent;
+}
+inline bool MayRetainHomeProjectionOnError(HomeKind kind,long http) {
+    return !IsPersonalHistory(kind)&&http!=401&&http!=403;
+}
+// A confirmed shared account is authoritative even when empty. A nonempty
+// independent device history is also authoritative: never replace its
+// canonical cards, ordering and progress with a native resume projection.
+// Native playback remains available with no Core or an empty device history.
+inline bool UseNativeHomeHistory(HomeKind kind,bool coreOk,const std::string &scope,
+                                 std::int64_t total,bool localCollection=false) {
+    if(!IsPersonalHistory(kind))return false;
+    if(localCollection||!coreOk)return true;
+    if(scope=="account")return false;
+    return total==0;
+}
 struct CoreSeriesHierarchy {
     bool available=false;
     std::string groupType,groupLabel;
@@ -135,6 +167,7 @@ struct CoreHomePage {
     std::int64_t total = 0;
     int nextOffset = 0;
     bool hasMore = false;
+    std::string historyScope; // account, device, local (native projection), or empty (older Core)
 };
 // Only Home card presentation groups movies. Raw recording pages remain
 // available to the native recording browser and all recording actions.
@@ -156,7 +189,7 @@ inline bool SameHomeCards(const std::vector<CoreHomeCard> &a,const std::vector<C
     return true;
 }
 inline bool SameHomePage(const CoreHomePage &a,const CoreHomePage &b){
-    return a.total==b.total&&a.nextOffset==b.nextOffset&&a.hasMore==b.hasMore&&SameHomeCards(a.cards,b.cards);
+    return a.total==b.total&&a.nextOffset==b.nextOffset&&a.hasMore==b.hasMore&&a.historyScope==b.historyScope&&SameHomeCards(a.cards,b.cards);
 }
 struct DevicePairing {
     std::string origin, requestId, userCode, token, state;

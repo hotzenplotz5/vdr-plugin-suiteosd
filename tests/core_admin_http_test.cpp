@@ -745,6 +745,31 @@ int main() {
     assert(reopened.publicHomePage("default",suiteosd::HomeKind::MovieCollection,movieKey,1,1,2026,movieMembers).ok);
     assert(!movieMembers.hasMore&&movieMembers.cards.front().recording.id=="rec_"+std::string(32,'2'));
     assert(reopened.publicHomePage("default",suiteosd::HomeKind::MovieCollection,movieKey,1,0,2026,movieMembers).http==403);
+    using suiteosd::HomeKind;
+    assert(suiteosd::IsPersonalHistory(HomeKind::Continue));
+    assert(suiteosd::IsPersonalHistory(HomeKind::Recent));
+    assert(!suiteosd::IsPersonalHistory(HomeKind::New));
+    assert(!suiteosd::MayRetainHomeProjectionOnError(HomeKind::Continue,503));
+    assert(!suiteosd::MayRetainHomeProjectionOnError(HomeKind::Recent,0));
+    assert(suiteosd::MayRetainHomeProjectionOnError(HomeKind::New,503));
+    assert(!suiteosd::MayRetainHomeProjectionOnError(HomeKind::New,403));
+    using suiteosd::UseNativeHomeHistory;
+    assert(UseNativeHomeHistory(HomeKind::Continue,false,"",0));
+    assert(!UseNativeHomeHistory(HomeKind::Continue,true,"device",7));
+    assert(UseNativeHomeHistory(HomeKind::Continue,true,"device",0));
+    assert(!UseNativeHomeHistory(HomeKind::Continue,true,"account",0));
+    assert(!UseNativeHomeHistory(HomeKind::Continue,true,"account",7));
+    assert(!UseNativeHomeHistory(HomeKind::Recent,true,"account",7));
+    assert(!UseNativeHomeHistory(HomeKind::Recent,true,"account",0));
+    assert(!UseNativeHomeHistory(HomeKind::Recent,true,"device",1));
+    assert(UseNativeHomeHistory(HomeKind::Recent,true,"device",0));
+    assert(UseNativeHomeHistory(HomeKind::Continue,true,"",0));
+    assert(!UseNativeHomeHistory(HomeKind::Continue,true,"",1));
+    assert(UseNativeHomeHistory(HomeKind::Continue,true,"account",10,true));
+    assert(!UseNativeHomeHistory(HomeKind::New,false,"",0));
+    suiteosd::CoreHomePage localScope,sharedScope;
+    localScope.historyScope="local";sharedScope.historyScope="account";
+    assert(!suiteosd::SameHomePage(localScope,sharedScope));
     suiteosd::CoreRecordingProgress progress;
     assert(reopened.publicRecordingProgress(imageRow,progress).ok&&progress.revision==7&&
         progress.hasProgress&&progress.positionSeconds==120&&progress.durationSeconds==3600&&progress.playbackAccountRevision==3);
@@ -761,7 +786,16 @@ int main() {
     assert(!reopened.commitNativeRecordingProgress(imageRow,oldBaseline,{240,3600},"native-op").ok);
     assert(!reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{0,3600},"native-op").ok);
     assert(reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{240,3600},"native-op-1").ok);
-    assert(reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{240,3600},"native-op-2").http==409);
+    const auto conflict=reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{240,3600},"native-op-2");
+    assert(!conflict.ok&&conflict.http==409);
+    assert(std::string(conflict.nativeReplayDiagnosticCode())=="recording_progress_revision_conflict");
+    const suiteosd::CoreStatus unknown{false,409,"private diagnostic\nsecret"};
+    assert(std::string(unknown.nativeReplayDiagnosticCode())=="unclassified");
+    for(const char *code:{"recording_native_evidence_unmatched","recording_native_identity_changed",
+                          "recording_playback_account_revision_conflict"}){
+        const suiteosd::CoreStatus known{false,409,code};
+        assert(std::string(known.nativeReplayDiagnosticCode())==code);
+    }
     assert(!reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{240,3600},"native-op-3").ok);
     assert(!reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{3600,3600},"native-not-attested").ok);
     assert(reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{3600,3600,true},"native-completed").ok);

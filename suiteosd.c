@@ -64,6 +64,7 @@
 #include <thread>
 #include <ctime>
 #include <cstring>
+#include <cstdint>
 #include <map>
 #include <sstream>
 #include <utility>
@@ -822,10 +823,14 @@ struct NativeReplayBaseline {
     std::string operationId;
 };
 
-class cSuiteReplayControl final : public cReplayControl {
+class NativeReplayHistory {
     NativeHomeCache *owner;
     const std::string nativePath;
     const unsigned long historyProfileRevision;
+    Recording recording;
+    suiteosd::CoreSearchRecording known;
+    bool started=false;
+    std::optional<suiteosd::NativeReplayPosition> terminalPosition;
     std::shared_ptr<std::atomic<bool>> historyCancel=std::make_shared<std::atomic<bool>>(false);
     suiteosd::DispatchFuture<NativeReplayBaseline> baselineJob;
     void startHistory(const Recording &recording,const suiteosd::CoreSearchRecording &known)
@@ -872,37 +877,32 @@ class cSuiteReplayControl final : public cReplayControl {
             },cancel);
         }catch(const std::exception &){suiteosd::homeTrace("native_replay_history_read_failed");}
     }
-    void commitHistory(const std::optional<suiteosd::NativeReplayPosition> &position)
+    bool commitHistory()
     {
         using namespace vdrsuite::agent::native_replay;
-        if(!baselineJob.valid())return;
-        // Never block the VDR control thread or obtain a new baseline after
-        // the terminal position: that could overwrite another client's write.
-        if(!position||position->positionSeconds<=0||position->positionSeconds>position->durationSeconds||
-           (position->positionSeconds==position->durationSeconds&&!position->lastFrame)||
-           gProfileRevision.load()!=historyProfileRevision||
-           baselineJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready){
-            isyslog("suiteosd: native replay history not written: terminal_position=%d profile_current=%d baseline_ready=%d",
-                int(position.has_value()),int(gProfileRevision.load()==historyProfileRevision),
-                int(baselineJob.wait_for(std::chrono::seconds(0))==std::future_status::ready));
-            historyCancel->store(true);retireRecordingDetail(owner,std::move(baselineJob));return;
+        const auto &position=terminalPosition;
+        const bool current=gProfileRevision.load()==historyProfileRevision;
+        const bool valid=baselineJob.valid();
+        const bool ready=valid&&baselineJob.wait_for(std::chrono::seconds(0))==std::future_status::ready;
+        switch(suiteosd::NativeReplayWriteState(position,current,valid,ready)){
+        case suiteosd::NativeReplayWriteDecision::Wait:return false;
+        case suiteosd::NativeReplayWriteDecision::Discard:cancel();return true;
+        case suiteosd::NativeReplayWriteDecision::Ready:break;
         }
         try {
             auto baseline=baselineJob.get();
-            if(baseline.row.id.empty()||baseline.operationId.empty())return;
-            const char *path=cReplayControl::LastReplayed();
-            if(!path||nativePath!=path)return;
+            if(baseline.row.id.empty()||baseline.operationId.empty())return true;
             auto *bridge=cPluginManager::GetPlugin("suitebridge");
             Observation sample{baseline.credential.deviceId,baseline.row.backendId,baseline.row.id,
                 nativePath,baseline.operationId,position->positionSeconds,position->durationSeconds,
                 baseline.progress.revision,baseline.progress.playbackAccountRevision};
             std::string payload;
             if(!bridge||!encode(sample,payload)){
-                isyslog("suiteosd: native replay history not written: evidence unavailable");return;
+                isyslog("suiteosd: native replay history not written: evidence unavailable");return true;
             }
             ServiceData data;data.payload=payload.data();data.payloadBytes=payload.size();
             if(!bridge->Service(ServiceId,&data)){
-                isyslog("suiteosd: native replay history not written: evidence rejected");return;
+                isyslog("suiteosd: native replay history not written: evidence rejected");return true;
             }
             const auto revision=historyProfileRevision;
             auto write=suiteosd::dispatchAsync("native_replay_history_write",[baseline=std::move(baseline),observed=*position,revision]{
@@ -913,74 +913,55 @@ class cSuiteReplayControl final : public cReplayControl {
                 // A failed/uncertain write is never blindly retried. No title,
                 // native path, token or account identity is written to the log.
                 if(status.ok){suiteosd::homeTrace("native_replay_history_confirmed");isyslog("suiteosd: native replay history confirmed");}
-                else esyslog("suiteosd: native replay history not confirmed (HTTP %ld)",status.http);
+                else esyslog("suiteosd: native replay history not confirmed (HTTP %ld) code=%s",
+                    status.http,status.nativeReplayDiagnosticCode());
             });
             retireRecordingDetail(owner,std::move(write));
         }catch(const std::exception &){esyslog("suiteosd: native replay history dispatch failed");}
-    }
-    using Clock=std::chrono::steady_clock;
-    Clock::time_point nextObservation{};
-    bool terminalObserved=false;
-    std::optional<suiteosd::NativeReplayPosition> observe(bool forced=false)
-    {
-        if(terminalObserved)return {};
-        const auto now=Clock::now();
-        if(!forced&&now<nextObservation)return {};
-        nextObservation=now+std::chrono::seconds(5);
-        // GetFrameNumber respects presentation order (including H264 B frames).
-        // The VDR control is used on its own main-thread callback only.
-        int current=-1,total=-1;
-        const bool measured=GetFrameNumber(current,total);
-        auto position=suiteosd::ObserveNativeReplayPosition(measured,current,total,FramesPerSecond());
-        if(position)suiteosd::homeTrace("native_replay_sample");
-        return position;
-    }
-    void observeTerminal(const std::optional<suiteosd::NativeReplayPosition> &finalPosition)
-    {
-        if(terminalObserved)return;
-        terminalObserved=true;
-        suiteosd::homeTrace(finalPosition?"native_replay_terminal_sample":"native_replay_terminal_unavailable");
-        commitHistory(finalPosition);
+        return true;
     }
 public:
-    explicit cSuiteReplayControl(NativeHomeCache &cache,const Recording &recording,
-        const suiteosd::CoreSearchRecording &known):owner(&cache),nativePath(recording.fileName),
-        historyProfileRevision(gProfileRevision.load()){startHistory(recording,known);}
-    ~cSuiteReplayControl() override {if(!terminalObserved)observeTerminal(observe(true));}
-    eOSState ProcessKey(eKeys key) override
-    {
-        const auto base=static_cast<eKeys>(key&~(k_Repeat|k_Release));
-        // VDR 2.8.x intercepts keys in TimeSearchProcess before Stop().
-        // Capture while the player exists, but do not finish the history
-        // merely because a key that could stop was pressed.
-        const bool inactive=!Active();
-        const bool mayEnd=key==kStop||key==kBack||key==kBlue||inactive;
-        const auto before=mayEnd?observe(true):std::optional<suiteosd::NativeReplayPosition>{};
-        bool play=false,forward=false;int speed=0;
-        const bool automatic=inactive&&key==kNone&&before&&before->lastFrame;
-        const bool normalForward=automatic&&GetReplayMode(play,forward,speed)&&play&&forward&&speed==-1;
+    NativeReplayHistory(NativeHomeCache &cache,Recording rec,unsigned long revision)
+        :owner(&cache),nativePath(rec.fileName),historyProfileRevision(revision),recording(std::move(rec)){}
+    void configure(const Recording &rec,const suiteosd::CoreSearchRecording &row){
+        if(!started&&rec.fileName==nativePath){recording=rec;known=row;}
+    }
+    void begin(){
+        if(started)return;
+        started=true;
+        if(gProfileRevision.load()==historyProfileRevision)startHistory(recording,known);
+    }
+    void finish(std::optional<suiteosd::NativeReplayPosition> position,bool inactive,bool normalForward){
+        // Recording/timer inspection is deliberately performed on the main
+        // thread, not from an arbitrary VDR status callback thread.
         bool finished=false;
         if(normalForward&&!cRecordControls::GetRecordControl(nativePath.c_str())){
-            // VDR also records a timer marker for shared recording directories.
             const auto timer=GetRecordingTimerId(nativePath.c_str());
             finished=!*timer||!**timer;
         }
-        const auto result=cReplayControl::ProcessKey(key);
-        if(result==osEnd||result==osRecordings)
-            observeTerminal(suiteosd::NativeTerminalProgress(before,automatic&&result==osRecordings,normalForward,finished));
-        else if(!terminalObserved&&!mayEnd)observe(base==kPause||base==kPlayPause);
-        return result;
+        terminalPosition=suiteosd::NativeTerminalProgress(position,inactive,normalForward,finished);
     }
+    bool flush(){return commitHistory();}
+    void cancel(){
+        historyCancel->store(true);
+        retireRecordingDetail(owner,std::move(baselineJob));
+    }
+};
+
+class cSuiteReplayControl final : public cReplayControl {
+    NativeHomeCache *owner;
+public:
+    explicit cSuiteReplayControl(NativeHomeCache &cache,const Recording &recording,
+        const suiteosd::CoreSearchRecording &known);
     cOsdObject *GetInfo() override
     {
-        const auto position=observe(true);
-        // As in VDR's default cReplayControl::GetInfo(), look up the
-        // current replay by its canonical name, not a parallel player.
+        int current=-1,total=-1;
+        const bool measured=GetFrameNumber(current,total);
+        const auto position=suiteosd::ObserveNativeReplayPosition(measured,current,total,FramesPerSecond());
         LOCK_RECORDINGS_READ;
-        const char *path = cReplayControl::LastReplayed();
-        const cRecording *recording = path && Recordings ?
-            Recordings->GetByName(path) : nullptr;
-        return recording ? new cSuiteReplayInfo(recording,owner,position) : nullptr;
+        const char *path=cReplayControl::LastReplayed();
+        const cRecording *recording=path&&Recordings?Recordings->GetByName(path):nullptr;
+        return recording?new cSuiteReplayInfo(recording,owner,position):nullptr;
     }
 };
 
@@ -1020,21 +1001,26 @@ class NativeHomeCache {
     // Remember the profile whose successful preview cannot be retained.
     std::atomic<unsigned long> publicPrimeUncacheableProfile{0};
     bool publicPrimeRequested=true;
-    std::atomic<bool> eventStop{false},recordingEvent{false},progressEvent{false};
+    std::atomic<bool> eventStop{false},recordingEvent{false},progressEvent{false},progressScopeEvent{false};
     std::future<void> recordingStream,progressStream;
     std::mutex reconnectMutex;
     std::condition_variable reconnectWake;
     unsigned long profileRevision=0,recordingRevision_=0,progressRevision_=0;
+    unsigned long scopeProfileRevision=0,progressScopeRevision_=0;
     void stopStreams(){eventStop.store(true);reconnectWake.notify_all();}
     void observeSuiteEvents(){
         const auto requested=gProfileRevision.load();
+        // Invalidate actor-scoped views immediately, even while old streams stop.
+        if(scopeProfileRevision!=requested){
+            scopeProfileRevision=requested;++progressScopeRevision_;++progressRevision_;
+        }
         if(profileRevision!=requested){
             stopStreams();
             auto done=[](auto &f){return !f.valid()||f.wait_for(std::chrono::seconds(0))==std::future_status::ready;};
             if(!done(recordingStream)||!done(progressStream))return;
             if(recordingStream.valid())recordingStream.get();
             if(progressStream.valid())progressStream.get();
-            profileRevision=requested;recordingEvent.store(false);progressEvent.store(false);
+            profileRevision=requested;recordingEvent.store(false);progressEvent.store(false);progressScopeEvent.store(false);
             ++recordingRevision_;++progressRevision_;
             publicPrimeCancel.store(true);publicPrimeRequested=true;privateArtwork.clear();
             suiteosd::DeviceCredential credential;
@@ -1045,8 +1031,17 @@ class NativeHomeCache {
                     suiteosd::CoreAdminClient client(origin);
                     if(!client.setDeviceCredential(credential))return;
                     long lastDenied=0;
+                    bool disconnected=false;
                     while(!eventStop.load()){
                         const auto http=client.recordingEvents("default",eventStop,changed,domain);
+                        // Core disconnects Device SSE on a successful account binding
+                        // mutation. A disconnect can also be routine expiration or
+                        // transport failure: discard personal projections once per
+                        // outage and allow the existing hello/readback to resync.
+                        if(domain=="continueWatching"&&!eventStop.load()&&(!disconnected||http==200)){
+                            progressScopeEvent.store(true);
+                        }
+                        disconnected=true;
                         if(http==401||http==403){if(lastDenied!=http)changed.store(true);lastDenied=http;}
                         else if(http==200)lastDenied=0;
                         std::unique_lock<std::mutex> lock(reconnectMutex);
@@ -1058,6 +1053,7 @@ class NativeHomeCache {
             }
         }
         if(recordingEvent.exchange(false)){++recordingRevision_;publicPrimeRequested=true;}
+        if(progressScopeEvent.exchange(false)){++progressScopeRevision_;++progressRevision_;}
         if(progressEvent.exchange(false))++progressRevision_;
     }
     std::atomic<bool> nativeChanged{true};
@@ -1077,12 +1073,77 @@ class NativeHomeCache {
     unsigned long graphicsRevision_=0;
     bool nativePrimeRequested=true;
     unsigned long snapshotRevision_=0;
+    // VDR 2.8.4 can construct cReplayControl on the SVDRP thread. The
+    // callback may copy player data while the control exists, but must never
+    // mutate the main-thread session containers or dispatch HTTP workers.
+    struct ReplayEvent {
+        std::uintptr_t control=0;
+        bool on=false;
+        Recording recording;
+        suiteosd::CoreSearchRecording known;
+        unsigned long revision=0;
+        std::optional<suiteosd::NativeReplayPosition> position;
+        bool inactive=false,normalForward=false;
+    };
+    std::mutex replayEventMutex;
+    std::deque<ReplayEvent> replayEvents;
+    std::map<std::uintptr_t,std::unique_ptr<NativeReplayHistory>> replayHistories;
+    std::vector<std::unique_ptr<NativeReplayHistory>> finishedReplayHistories;
+    void observeReplay(const cControl *control,const char *name,const char *fileName,bool on){
+        const auto *replay=dynamic_cast<const cReplayControl *>(control);
+        if(!replay)return;
+        ReplayEvent event;
+        event.control=reinterpret_cast<std::uintptr_t>(control);
+        event.on=on;event.revision=gProfileRevision.load();
+        if(on){
+            if(!name||!fileName||!*fileName)return;
+            event.recording.title=name;event.recording.fileName=fileName;
+            const auto sep=event.recording.title.find_last_of(FOLDERDELIMCHAR);
+            event.recording.baseName=sep==std::string::npos?event.recording.title:event.recording.title.substr(sep+1);
+        }else{
+            // VDR calls Replaying(false) before deleting the native player.
+            // Copy the actual frame now; never dereference the control later.
+            int current=-1,total=-1;
+            const bool measured=control->GetFrameNumber(current,total);
+            event.position=suiteosd::ObserveNativeReplayPosition(measured,current,total,control->FramesPerSecond());
+            bool play=false,forward=false;int speed=0;
+            event.inactive=!const_cast<cReplayControl *>(replay)->Active();
+            event.normalForward=event.inactive&&event.position&&event.position->lastFrame&&
+                control->GetReplayMode(play,forward,speed)&&play&&forward&&speed==-1;
+        }
+        std::lock_guard<std::mutex> lock(replayEventMutex);
+        if(!stopped)replayEvents.push_back(std::move(event));
+    }
+    void processReplayEvents(){
+        std::deque<ReplayEvent> events;
+        {std::lock_guard<std::mutex> lock(replayEventMutex);events.swap(replayEvents);}
+        for(auto &event:events){
+            const auto found=replayHistories.find(event.control);
+            if(event.on){
+                if(found!=replayHistories.end())continue;
+                auto history=std::make_unique<NativeReplayHistory>(*this,event.recording,event.revision);
+                history->configure(event.recording,event.known);
+                replayHistories.emplace(event.control,std::move(history));
+            }else{
+                // Explicit Stop and the destructor can both notify. Consume
+                // the active entry exactly once, by control identity.
+                if(found==replayHistories.end())continue;
+                found->second->finish(event.position,event.inactive,event.normalForward);
+                finishedReplayHistories.push_back(std::move(found->second));
+                replayHistories.erase(found);
+            }
+        }
+    }
     class StatusMonitor final : public cStatus {
         NativeHomeCache &owner;
         void ChannelChange(const cChannel *) override {owner.nativeChanged.store(true);}
         void ChannelSwitch(const cDevice *,int number,bool live) override {if(live&&number>0)owner.nativeChanged.store(true);}
         void Recording(const cDevice *,const char *,const char *,bool) override {owner.recordingChanged.store(true);}
-        void Replaying(const cControl *,const char *,const char *,bool) override {owner.nativeChanged.store(true);}
+        void Replaying(const cControl *control,const char *name,const char *fileName,bool on) override {
+            owner.nativeChanged.store(true);
+            if(!on)owner.progressEvent.store(true); // native VDR resume changed, independent of Core
+            owner.observeReplay(control,name,fileName,on);
+        }
     public:
         explicit StatusMonitor(NativeHomeCache &cache):owner(cache){}
     } monitor{*this};
@@ -1342,6 +1403,16 @@ public:
     const Snapshot *snapshot()const{return hasPreparedSnapshot?&preparedSnapshot:nullptr;}
     unsigned long recordingRevision()const{return recordingRevision_;}
     unsigned long progressRevision()const{return progressRevision_;}
+    unsigned long progressScopeRevision()const{return progressScopeRevision_;}
+    void configureReplay(const cControl *control,const Recording &rec,const suiteosd::CoreSearchRecording &row){
+        const auto key=reinterpret_cast<std::uintptr_t>(control);
+        std::lock_guard<std::mutex> lock(replayEventMutex);
+        for(auto it=replayEvents.rbegin();it!=replayEvents.rend();++it){
+            if(it->control!=key)continue;
+            if(it->on&&it->recording.fileName==rec.fileName){it->recording=rec;it->known=row;}
+            break;
+        }
+    }
     template<class T> void retireDetail(suiteosd::DispatchFuture<T> job){
         if(!job.valid())return;
         auto owned=std::make_shared<suiteosd::DispatchFuture<T>>(std::move(job));
@@ -1455,6 +1526,10 @@ public:
     }
     void tick(){
         if(stopped)return;
+        processReplayEvents();
+        for(auto &entry:replayHistories)entry.second->begin();
+        finishedReplayHistories.erase(std::remove_if(finishedReplayHistories.begin(),finishedReplayHistories.end(),
+            [](auto &history){return history->flush();}),finishedReplayHistories.end());
         retiredReads.erase(std::remove_if(retiredReads.begin(),retiredReads.end(),[](auto &ready){return ready();}),retiredReads.end());
         if(job.valid()&&job.wait_for(std::chrono::seconds(0))==std::future_status::ready){
             try{apply(job.get());++completed;}catch(const std::exception &){esyslog("suiteosd: native Home preparation failed");}
@@ -1496,7 +1571,12 @@ public:
         }
     }
     void stop(){
-        stopped=true;stopStreams();publicPrimeCancel.store(true);pending.clear();
+        {std::lock_guard<std::mutex> lock(replayEventMutex);stopped=true;replayEvents.clear();}
+        stopStreams();publicPrimeCancel.store(true);pending.clear();
+        for(auto &entry:replayHistories)entry.second->cancel();
+        replayHistories.clear();
+        for(auto &history:finishedReplayHistories)if(!history->flush())history->cancel();
+        finishedReplayHistories.clear();
         if(recordingStream.valid())recordingStream.wait();
         if(progressStream.valid())progressStream.wait();
         if(job.valid())job.wait();
@@ -1506,6 +1586,12 @@ public:
         retiredReads.clear(); // joining outstanding cancelled reads is safe at plugin shutdown
     }
 };
+
+cSuiteReplayControl::cSuiteReplayControl(NativeHomeCache &cache,const Recording &recording,
+        const suiteosd::CoreSearchRecording &known):owner(&cache)
+{
+    cache.configureReplay(this,recording,known);
+}
 
 NativeHomeCache *skinReadOwner=nullptr;
 
@@ -1535,7 +1621,7 @@ private:
         std::string origin, profile, query;
         suiteosd::CoreSearchRecording recording;
         int offset=0, selected=0;
-        bool epg=false, detail=false, people=false, namedPerson=false, home=false, resume=false;
+        bool epg=false, detail=false, people=false, namedPerson=false, home=false, resume=false, history=false;
         std::int64_t position=-1;
         std::vector<std::string> nativeNames;
         unsigned long generation=0;
@@ -1564,12 +1650,13 @@ private:
         unsigned long requestId=0;
     };
     std::map<int,HomeRail> homeRails;
-    unsigned long seenRecordingRevision=0,seenProgressRevision=0;
+    unsigned long seenRecordingRevision=0,seenProgressRevision=0,seenProgressScopeRevision=0;
     struct HomeRead {
         unsigned long id=0;
         int section=-1, offset=0, year=0;
         suiteosd::HomeKind kind=suiteosd::HomeKind::New;
         std::string origin,profile,key;
+        bool localHistory=false;
     };
     struct HomeReadback { HomeRead request; suiteosd::CoreStatus status; suiteosd::CoreHomePage page; };
     suiteosd::DispatchFuture<HomeReadback> homeReadJob,homeSeriesJob;
@@ -1605,11 +1692,12 @@ private:
         HomeRail rail;
         int offset=0,selected=0,first=0;
         std::vector<int> previous;
+        bool localHistory=false;
     };
     std::vector<HomeCollection> homeCollections;
     Recording homeDetailRecording;
     std::int64_t homeResumeSeconds=-1;
-    bool homeResumeDetail=false;
+    bool homeResumeDetail=false,homeHistoryDetail=false;
     bool searchFromReplay = false;
     int detailScroll = 0, searchOriginScroll = 0;
     std::string searchNotice;
@@ -6034,7 +6122,7 @@ private:
                     suiteosd::CoreHomeCard card;
                     card.recording=result.request.recording;card.recording.nativeId=result.nativeId;
                     card.position=result.request.position;
-                    openHomeRecording(card,result.request.resume);
+                    openHomeRecording(card,result.request.resume,result.request.history);
                 }else notice=result.status.ok?"Aufnahme konnte nicht exakt dem lokalen VDR zugeordnet werden":
                     "HTTP "+std::to_string(result.status.http)+" · "+result.status.message;
                 redraw=true;
@@ -6572,13 +6660,18 @@ private:
             card.recording.backendId="default";card.recording.nativeId=rec.fileName;
             card.subtitle=recordingDate(rec.start);return card;
         };
-        if(kind==HomeKind::Continue){
+        // Project VDR's existing resume files only. Do not write, import or
+        // masquerade as a Core account history. Also works with the native
+        // recordings menu / output plugin, without a Suite device profile.
+        if(suiteosd::IsPersonalHistory(kind)){
             LOCK_RECORDINGS_READ;
+            const char *last=kind==HomeKind::Recent?cReplayControl::LastReplayed():nullptr;
             if(Recordings)for(const auto &rec:data.recordings){
+                if(kind==HomeKind::Recent&&(!last||rec.fileName!=last))continue;
                 const auto *r=Recordings->GetByName(rec.fileName.c_str());
                 if(!r)continue;
                 const int resume=r->GetResume();const double fps=r->FramesPerSecond();
-                if(resume<=0||fps<=0)continue;
+                if(resume<=0||!std::isfinite(fps)||fps<=0)continue;
                 const int duration=r->LengthInSeconds();
                 const auto position=static_cast<std::int64_t>(resume/fps);
                 if(position<=0||(duration>0&&position>=duration))continue;
@@ -6617,6 +6710,7 @@ private:
             }
         }else return false;
         page={};page.total=cards.size();
+        if(suiteosd::IsPersonalHistory(kind))page.historyScope="local";
         const int first=std::clamp(offset,0,int(cards.size()));
         const int end=(kind==HomeKind::Genres||(kind==HomeKind::Folders&&key.empty()))?int(cards.size()):std::min(first+12,int(cards.size()));
         for(int i=first;i<end;++i)page.cards.push_back(std::move(cards[i]));
@@ -6648,6 +6742,7 @@ private:
         const auto cancel=detailCancel;
         job=suiteosd::dispatchAsync("rail_submit",[request,cancel]{
             HomeReadback result;result.request=request;
+            if(request.localHistory)return result;
             suiteosd::CoreAdminClient client(request.origin);
             suiteosd::DeviceCredential saved;
             if(!suiteosd::loadDeviceProfile(request.profile,client.origin(),saved)||!client.setDeviceCredential(saved)){
@@ -6672,11 +6767,11 @@ private:
         };
         launch(homeReadJob,false);launch(homeSeriesJob,true);
     }
-    void queueHomeRead(HomeRail &rail,int section,suiteosd::HomeKind kind,const std::string &key,int offset){
+    void queueHomeRead(HomeRail &rail,int section,suiteosd::HomeKind kind,const std::string &key,int offset,bool localHistory=false){
         rail.attempted=true;rail.loading=true; // keep the existing projection visible during normal readback
         rail.requestId=++homeReadSerial;
         HomeRead request;request.id=rail.requestId;request.section=section;
-        request.kind=kind;request.key=key;request.offset=offset;request.year=currentYear();
+        request.kind=kind;request.key=key;request.offset=offset;request.year=currentYear();request.localHistory=localHistory;
         request.origin=gCoreUrl;request.profile=deviceProfilePath();
         if(section>=0)homeReadQueue.erase(std::remove_if(homeReadQueue.begin(),homeReadQueue.end(),
             [&](const auto &old){return old.section==section;}),homeReadQueue.end());
@@ -6761,7 +6856,7 @@ private:
     void loadHomeCollection(HomeCollection &collection) {
         collection.rail.page={};collection.rail.status={};
         collection.selected=collection.first=0;
-        queueHomeRead(collection.rail,-1,collection.kind,collection.key,collection.offset);
+        queueHomeRead(collection.rail,-1,collection.kind,collection.key,collection.offset,collection.localHistory);
     }
 
     bool finishHomeRead(suiteosd::DispatchFuture<HomeReadback> &job){
@@ -6779,8 +6874,19 @@ private:
         bool changed=false;
         if(rail){
             rail->loading=false;
-            if(!result.status.ok&&result.status.http==0&&result.status.message=="Keine Geräteanmeldung"&&
-                nativeHomePage(result.request.kind,result.request.key,result.request.offset,result.page))
+            const auto kind=result.request.kind;
+            if(suiteosd::UseNativeHomeHistory(kind,result.status.ok,result.page.historyScope,
+                    result.page.total,result.request.localHistory)){
+                suiteosd::CoreHomePage local;
+                if(nativeHomePage(kind,result.request.key,result.request.offset,local)){
+                    // An available canonical history wins; a local projection
+                    // supplements an empty/unavailable history only.
+                    if(!result.status.ok||result.request.localHistory||local.total>0){
+                        result.page=std::move(local);result.status={true,0,"Lokaler VDR"};
+                    }
+                }
+            }else if(!result.status.ok&&result.status.http==0&&result.status.message=="Keine Geräteanmeldung"&&
+                nativeHomePage(kind,result.request.key,result.request.offset,result.page))
                 result.status={true,0,"Lokaler VDR"};
             if(result.status.ok){
                 changed=!rail->status.ok||rail->stale||!suiteosd::SameHomePage(rail->page,result.page);
@@ -6797,7 +6903,7 @@ private:
                 *selected=locate(selection,*selected);*first=locate(scroll,*first);
                 if(*selected<*first)*first=*selected;
                 if(*selected>=*first+HL::columns)*first=*selected-HL::columns+1;
-            }else if(rail->status.ok&&result.status.http!=401&&result.status.http!=403){
+            }else if(rail->status.ok&&suiteosd::MayRetainHomeProjectionOnError(result.request.kind,result.status.http)){
                 changed=!rail->stale;rail->stale=true;
             }else{
                 changed=true;rail->page={};rail->status=result.status;rail->stale=false;*selected=*first=0;
@@ -7193,16 +7299,21 @@ private:
         if(section==suiteosd::Navigation::kNew&&(it==homeRails.end()||!it->second.status.ok)){
             drawRecordings(y);return;
         }
-        cinematicHeading(y,homeRailTitle(section));
+        auto title=homeRailTitle(section);
+        if(it!=homeRails.end()&&it->second.page.historyScope=="local")
+            title=section==suiteosd::Navigation::kRecent?"Zuletzt lokal fortgesetzt":"Weiterschauen · Lokal";
+        cinematicHeading(y,title);
         if(it!=homeRails.end()&&it->second.stale)
             print(homeLeft()+520,y+4,"Wird aktualisiert …",fontCinemaMeta,kMuted,440);
         static const HomeRail empty;
         drawCoreCards(it==homeRails.end()?empty:it->second,nav.firstCard[section],nav.card[section],y,
             !nav.sideFocused&&nav.section==section,true);
     }
-    bool openHomeRecording(const suiteosd::CoreHomeCard &card,bool resume) {
+    bool openHomeRecording(const suiteosd::CoreHomeCard &card,bool resume,bool history=false) {
+        const bool local=card.recording.id.empty()&&!card.recording.nativeId.empty();
+        homeHistoryDetail=history&&!local;
         if(card.recording.nativeId.empty()&&card.recording.id.rfind("rec_",0)==0){
-            SearchRead request;request.detail=true;request.home=true;request.resume=resume;
+            SearchRead request;request.detail=true;request.home=true;request.resume=resume;request.history=history;
             request.position=card.position;request.recording=card.recording;
             homeDetailPending=true;notice="Aufnahmedetails werden geladen …";
             queueSearchRead(std::move(request));return false;
@@ -7212,7 +7323,12 @@ private:
         }
         if(!card.recording.id.empty())detailRows[homeDetailRecording.fileName]=card.recording;
         detailCastNav.Close();detailScroll=0;recordingDetails=true;
-        homeResumeDetail=resume;homeResumeSeconds=resume?card.position:-1;
+        homeResumeDetail=resume;
+        // Recent playback starts at the beginning unless an explicit Continue
+        // card supplied the current actor's position. Never inherit another
+        // account's global VDR resume file from a history card.
+        // Native cards use the exact VDR frame resume, not rounded seconds.
+        homeResumeSeconds=local?-1:history?(resume?std::max<std::int64_t>(0,card.position):0):(resume?card.position:-1);
         notice.clear();return true;
     }
     eOSState playHomeRecording(bool fromStart=false) {
@@ -7227,7 +7343,7 @@ private:
         if(fromStart||homeResumeSeconds>=0){
             cResumeFile resume(path.c_str(),pes);
             // VDR's own resume file, written only on an explicit playback action.
-            if(fromStart)resume.Delete();
+            if(fromStart||homeResumeSeconds==0)resume.Delete();
             else if(fps>0){
                 const double position=std::max(0.0,double(homeResumeSeconds)*fps);
                 const int target=int(std::min(position,frames>0?double(frames-1):double(2147483647)));
@@ -7271,9 +7387,9 @@ private:
             collection.first=std::clamp(collection.first,std::max(0,index-HL::columns+1),index);
         }
     }
-    void openHomeCard(const suiteosd::CoreHomeCard &card,bool resume=false){
+    void openHomeCard(const suiteosd::CoreHomeCard &card,bool resume=false,bool history=false){
         using Kind=suiteosd::CoreHomeCard::Kind;using suiteosd::HomeKind;
-        if(card.kind==Kind::Recording){openHomeRecording(card,resume);return;}
+        if(card.kind==Kind::Recording){openHomeRecording(card,resume,history);return;}
 
         HomeCollection collection;
         if(card.kind==Kind::MovieCollection){
@@ -7305,11 +7421,13 @@ private:
             return osContinue;
         }else if(nav.card[s]<int(rail.page.cards.size())){
             const auto card=rail.page.cards[nav.card[s]];
-            openHomeCard(card,s==suiteosd::Navigation::kContinue);
-            if(rail.status.http==0&&s==suiteosd::Navigation::kContinue)homeResumeSeconds=-1;
+            openHomeCard(card,s==suiteosd::Navigation::kContinue,
+                suiteosd::IsPersonalHistory(homeRailKind(s)));
         }else if(rail.page.hasMore){
             HomeCollection c;
             c.kind=homeRailKind(s);c.title=homeRailTitle(s);
+            c.localHistory=rail.page.historyScope=="local";
+            if(c.localHistory)c.title=suiteosd::Navigation::kRecent==s?"Zuletzt lokal fortgesetzt":"Weiterschauen · Lokal";
             if(s==suiteosd::Navigation::kRecommendation)c.key=recommendedGenreId;
             if(s==suiteosd::Navigation::kRandomFolder)c.key=randomFolderKey;
             loadHomeCollection(c);homeCollections.push_back(std::move(c));
@@ -7331,7 +7449,8 @@ private:
         else if(key==kOk||key==kInfo){
             if(!c.rail.status.ok){return osContinue;}
             else if(c.selected<int(c.rail.page.cards.size())){
-                const auto card=c.rail.page.cards[c.selected];openHomeCard(card);
+                const auto card=c.rail.page.cards[c.selected];
+                openHomeCard(card,c.kind==suiteosd::HomeKind::Continue,suiteosd::IsPersonalHistory(c.kind));
             }
         }else if(key==kBlue&&c.rail.page.hasMore){
             c.previous.push_back(c.offset);c.offset=c.rail.page.nextOffset;loadHomeCollection(c);
@@ -7648,7 +7767,7 @@ private:
             if(it!=homeRails.end()&&it->second.status.ok)return activateHomeRail();
             const int index=nav.card[nav.section];
             if(index>=0&&index<int(data.recordings.size())){
-                homeDetailRecording=data.recordings[index];homeResumeDetail=false;homeResumeSeconds=-1;
+                homeDetailRecording=data.recordings[index];homeResumeDetail=false;homeHistoryDetail=false;homeResumeSeconds=-1;
                 detailCastNav.Close();detailScroll=0;recordingDetails=true;
             }
             break;
@@ -7826,6 +7945,7 @@ public:
         nav.section=0;
         seenRecordingRevision=nativeHome.recordingRevision();
         seenProgressRevision=nativeHome.progressRevision();
+        seenProgressScopeRevision=nativeHome.progressScopeRevision();
         if (!gReplayPersonSearch.empty()) {
             searchFromReplay=true;
             const std::string name=std::exchange(gReplayPersonSearch,"");
@@ -7883,7 +8003,27 @@ public:
                 auto &collection=homeCollections.back();
                 if(collection.kind==suiteosd::HomeKind::Series)loadHomeRail(suiteosd::Navigation::kSeries);
                 else if(collection.kind==suiteosd::HomeKind::Root&&!collection.key.empty())loadHomeRail(suiteosd::Navigation::kFolders);
-                else queueHomeRead(collection.rail,-1,collection.kind,collection.key,collection.offset);
+                else queueHomeRead(collection.rail,-1,collection.kind,collection.key,collection.offset,collection.localHistory);
+            }
+        }
+        const bool progressScopeChanged=seenProgressScopeRevision!=nativeHome.progressScopeRevision();
+        if(progressScopeChanged){
+            seenProgressScopeRevision=nativeHome.progressScopeRevision();
+            // The previous scope is no longer trustworthy. Reject obsolete
+            // worker results and remove old history immediately; catalog
+            // rails, artwork caches and the native player remain independent.
+            for(int section:{suiteosd::Navigation::kContinue,suiteosd::Navigation::kRecent}){
+                homeRails.erase(section);
+                nav.card[section]=nav.firstCard[section]=0;
+            }
+            homeReadQueue.erase(std::remove_if(homeReadQueue.begin(),homeReadQueue.end(),
+                [](const auto &req){return suiteosd::IsPersonalHistory(req.kind);}),homeReadQueue.end());
+            homeCollections.erase(std::remove_if(homeCollections.begin(),homeCollections.end(),
+                [](const auto &collection){return suiteosd::IsPersonalHistory(collection.kind);}),homeCollections.end());
+            if(homeHistoryDetail){
+                if(homeDetailPending){homeDetailPending=false;invalidateSearchRead();notice.clear();}
+                if(recordingDetails){recordingDetails=false;notice.clear();}
+                homeHistoryDetail=false;homeResumeDetail=false;homeResumeSeconds=-1;
             }
         }
         if(seenProgressRevision!=nativeHome.progressRevision()){
@@ -7897,7 +8037,7 @@ public:
         const bool seriesHomeChanged=finishHomeRead(homeSeriesJob);
         const bool seriesRepairChanged=finishSeriesRepair();
         scheduleSeriesRepair();
-        const bool homeChanged=normalHomeChanged||seriesHomeChanged||seriesRepairChanged;
+        const bool homeChanged=normalHomeChanged||seriesHomeChanged||seriesRepairChanged||progressScopeChanged;
         const auto posterJobsBefore=homePosterJobs.size();
         const auto posterChanged=finishHomePosters();
         // Completion and visible pixel change are different facts. A stale,

@@ -1553,7 +1553,7 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
         return (last_={false,0,"Geräteanmeldung oder Home-Abfrage ungültig"});
     const auto scope="?backendId="+queryEncode(backend);
     const auto pagination="&limit="+std::to_string(limit)+"&offset="+std::to_string(offset);
-    const bool history=kind==HomeKind::Continue||kind==HomeKind::Recent;
+    const bool history=IsPersonalHistory(kind);
     std::string route,requestedMovieGroup;
     switch(kind){
     case HomeKind::Continue: route="/api/v1/recording-playback-sessions/continue-watching"+scope;break;
@@ -1592,6 +1592,8 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
     size_t begin=0,end=n;
     if(history){
         if(stringOf(root.get(),"backendId")!=backend||n>100)return invalid();
+        const auto scope=stringOf(root.get(),"historyScope");
+        if(scope=="account"||scope=="device")next.historyScope=scope;
         next.total=n;begin=std::min(n,size_t(offset));end=std::min(n,begin+size_t(limit));
         next.nextOffset=int(end);next.hasMore=end<n;
     }else{
