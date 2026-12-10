@@ -350,6 +350,15 @@ def measure(mode):
         entered=time.monotonic_ns()
         assert svdrp("PLUG suiteosd MAIN")==250
         stage("first_flush",start)
+        if args.epg_only:
+            # This independent EPG/owner probe needs the actual native
+            # Home navigation surface, not the unrelated artwork benchmark.
+            # Refresh after PUTE before waiting for a rendered live action.
+            # The normal Home timing runs below retain their full barrier.
+            refreshed=cursor()
+            key("0")
+            stage("fixture_home_live_hint",refreshed)
+            return
         stage("initial_home_resolved",start)
         with cv:
             stamps={s:n for _,s,n in traces[start:] if s in ("main_menu_action","first_flush","initial_home_resolved")}
@@ -497,7 +506,8 @@ def measure(mode):
                                 "T Suite tomorrow fixture\nD Channel schedule test\ne\nc\n")
         assert svdrp("PUTE "+str(tomorrow_epg))==250
         open_home()
-        key("0")  # explicit native snapshot refresh after PUTE
+        if not args.epg_only:
+            key("0")  # explicit native snapshot refresh after PUTE
         channel_before=svdrp_reply("CHAN")
         start=cursor()
         key("Yellow");stage("fixture_schedule_today",start)
