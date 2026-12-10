@@ -92,6 +92,13 @@ int main()
     assert(Timeline::Progress(clockRow.events[0],now+60)==100);
     assert(Timeline::Progress(clockRow.events[2],now)==0);
 
+    TimelineChannel overlap;
+    overlap.events={{1,now-120,now+120,"Old overlap"},
+                    {2,now-60,now+60,"Current"},
+                    {3,now+60,now+120,"Following"}};
+    assert(Timeline::ListEventIndex(overlap,now,false)==1);
+    assert(Timeline::ListEventIndex(overlap,now,true)==2);
+
     // VDR group separators become the same named EPG filter as Webfrontend.
     Timeline grouped;
     grouped.channels.push_back({1, "Das Erste", "Das Erste", "Öffentlich-Rechtlich", {}});

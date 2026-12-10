@@ -2100,9 +2100,22 @@ private:
         print(x+34,851,label,fontBody,kText,220);
     }
 
+    void epgTimerBadge(int x,int y)
+    {
+        if(osd)osd->DrawEllipse(X(x),Y(y+4),X(x+11),Y(y+15),epgNow);
+        print(x+17,y,"REC",fontSmall,0xFFFFB4B8,48);
+    }
+
     void epgFooter(bool schedule)
     {
         epgPanel(16,839,1568,55);
+        if(timelineDetails){
+            printFit(36,851,timelineTimerConfirm?"Aufnahme programmieren":epgDetailCast.active?"Pfeile: Person wählen":"Pfeile: Text scrollen",fontBody,kText,370);
+            if(!timelineTimerConfirm&&!epgDetailCast.active)epgKey(420,"Aufnahme",epgNow);
+            if(!timelineTimerConfirm&&!epgDetailCredits.empty())epgKey(910,epgDetailCast.active?"Zurück":"Mitwirkende",0xFF008CFF);
+            printFit(1270,851,timelineTimerConfirm?"OK: Bestätigen":epgDetailCast.active?"OK: Person suchen":"OK / Zurück",fontBody,kText,295);
+            return;
+        }
         printFit(36,851,"Pfeile: Sender / Sendung",fontBody,kText,345);
         epgKey(420,schedule?"Aufnahme":"Jetzt",0xFFFF414D);
         epgKey(665,schedule?"−1 Tag":"−24h",0xFF00D76B);
@@ -2151,9 +2164,9 @@ private:
         const int top = 190;
         const int rowHeight = 76;
         const int rowGap = 5;
-        panel(channelX, top, 222, 48, false, kSurface);
-        print(channelX + 14, top + 10, "KANAL", fontBody, kFocus);
-        panel(trackX, top, trackWidth, 48, false, kSurface);
+        epgPanel(channelX,top,222,48);
+        print(channelX+14,top+10,"Kanal",fontBody,kText);
+        epgPanel(trackX,top,trackWidth,48);
         const time_t end = timeline.visibleStart + suiteosd::Timeline::kWindowSeconds;
         const time_t firstTick = ((timeline.visibleStart + 1799) / 1800) * 1800;
         for (time_t tick = firstTick; tick < end; tick += 1800) {
@@ -2170,11 +2183,10 @@ private:
             const int y = top + 55 + n * (rowHeight + rowGap);
             const bool focusedChannel = index == timeline.channel;
             epgPanel(channelX,y,222,rowHeight,focusedChannel);
-            drawChannelLogo(channel, channelX + 10, y + 13, 53, 39);
-            print(channelX + 77, y + 9, std::to_string(channel.number),
-                  fontSmall, kFocus, 50);
-            print(channelX + 76, y + 38, channel.name, fontBody, kText, 135);
-            panel(trackX, y, trackWidth, rowHeight, false, kBackground);
+            drawChannelLogo(channel,channelX+8,y+13,68,45);
+            print(channelX+83,y+8,std::to_string(channel.number),fontSmall,epgMeta,50);
+            printFit(channelX+83,y+36,channel.name,fontBody,kText,132);
+            fill(trackX,y,trackX+trackWidth,y+rowHeight,epgBackground);
             int shown = 0;
             for (int eIndex = 0; eIndex < int(channel.events.size()); ++eIndex) {
                 const auto &e = channel.events[eIndex];
@@ -2187,11 +2199,13 @@ private:
                 if (w <= 0) continue;
                 const bool selected = focusedChannel && timeline.event == eIndex;
                 epgPanel(x+2,y+5,w-3,rowHeight-10,selected);
-                if (w >= 65)
-                    print(x + 12, y + 17, formatTime(e.start), fontSmall,
-                          selected ? kText : kMuted, w - 25);
-                if (w >= 85)
-                    print(x + 12, y + 41, e.title, fontBody, kText, w - 25);
+                if(w>=65){
+                    const bool badge=e.timerScheduled&&w>=135;
+                    printFit(x+12,y+12,formatTime(e.start),fontSmall,epgMeta,w-25-(badge?62:0));
+                    if(badge)epgTimerBadge(x+w-63,y+12);
+                    else if(e.timerScheduled)fill(x+6,y+8,x+9,y+rowHeight-9,epgNow);
+                }else if(e.timerScheduled&&w>=12)fill(x+4,y+8,x+6,y+rowHeight-9,epgNow);
+                if(w>=85)printFit(x+12,y+36,e.title,fontBody,kText,w-25);
                 ++shown;
             }
             if (!shown)
@@ -2201,8 +2215,10 @@ private:
         const time_t current = time(nullptr);
         if (current >= timeline.visibleStart && current < end) {
             const int x = timelineX(current, trackX, trackWidth);
-            fill(x,top+33,x+2,824,epgNow);
-            printFit(x+7,top-4,"Jetzt",fontSmall,epgNow,83);
+            fill(x,top+34,x+2,824,epgNow);
+            const int badgeX=std::clamp(x-32,trackX,trackX+trackWidth-68);
+            epgRoundRect(badgeX,top+22,68,25,7,epgNow);
+            printFit(badgeX+8,top+22,"Jetzt",fontSmall,kText,56);
         }
     }
 
@@ -2231,6 +2247,7 @@ private:
                     std::max(3, int(span * trackH) - 4));
                 epgPanel(x+3,y+2,trackW-12,std::max(1,h-3),
                       index==timeline.channel&&timeline.event==j);
+                if(e.timerScheduled&&h>=12)fill(x+6,y+5,x+9,y+h-3,epgNow);
                 if(h>=30){
                     const auto lines=suiteosd::HeroLines(e.title,fontSmall,X(trackW-30));
                     const int count=std::min(int(lines.size()),std::min(2,(h-12)/23));
@@ -2253,7 +2270,10 @@ private:
             const int y = top + int(double(current - timeline.visibleStart) * trackH /
                                    suiteosd::Timeline::kWindowSeconds);
             fill(282,y,1555,y+2,epgNow);
-            print(159,y+6,"Jetzt",fontSmall,epgNow);
+            // Keep the live badge clear of half-hour labels in the time gutter.
+            const int badgeY=std::clamp(y-12,top,top+trackH-25);
+            epgRoundRect(221,badgeY,61,25,7,epgNow);
+            printFit(227,badgeY,"Jetzt",fontSmall,kText,53);
         }
     }
 
@@ -2280,7 +2300,8 @@ private:
                 epgPanel(timeline.listNext?1127:517,y+4,timeline.listNext?426:598,68,true);
             if (eventIndex >= 0) {
                 const auto &e=ch.events[eventIndex];
-                printFit(527,y+7,e.title,fontBody,kText,combined?580:990);
+                printFit(527,y+7,e.title,fontBody,kText,(combined?580:990)-(e.timerScheduled?68:0));
+                if(e.timerScheduled)epgTimerBadge(combined?1034:1480,y+8);
                 printFit(527,y+43,formatTime(e.start)+" – "+formatTime(e.end),
                     fontSmall,epgMeta,260);
                 if(combined){
@@ -2296,7 +2317,8 @@ private:
                 const int next=suiteosd::Timeline::ListEventIndex(ch,timeline.now,true);
                 if(next>=0){
                     const auto &e=ch.events[next];
-                    printFit(1135,y+25,e.title,fontBody,kText,410);
+                    printFit(1135,y+25,e.title,fontBody,kText,410-(e.timerScheduled?65:0));
+                    if(e.timerScheduled)epgTimerBadge(1480,y+25);
                     printFit(1135,y+52,formatTime(e.start)+" – "+formatTime(e.end),fontSmall,epgMeta,410);
                 }else printFit(1135,y+28,"Keine Programmdaten",fontSmall,epgMeta,410);
             }
@@ -2484,8 +2506,12 @@ private:
         const tEventID eventID = selected->id;
         const time_t eventStart = selected->start;
         bool scheduled=false;
-        const auto notice=createNativeTimer(channelNumber,eventID,eventStart,&scheduled);
+        const auto notice=createNativeTimer(channelNumber,eventID,eventStart,&scheduled,nullptr,
+                                            timeline.channels[timeline.channel].nativeId);
         if(scheduled){
+            // Do not let a read started before the timer mutation replace
+            // the confirmed marker; the native revision will request fresh data.
+            nativeHome.retireDetail(std::move(timelineRefreshJob));
             timeline.MarkTimer(eventID,eventStart);
             if(channelScheduleActive()&&channelSchedule.Selected())
                 channelSchedule.events[channelSchedule.visible[channelSchedule.selected]].timerScheduled=true;
@@ -2494,7 +2520,8 @@ private:
     }
 
     std::string createNativeTimer(int channelNumber,tEventID eventID,time_t eventStart,bool *scheduled=nullptr,
-                                  const suiteosd::CoreSearchEvent *search=nullptr)
+                                  const suiteosd::CoreSearchEvent *search=nullptr,
+                                  const std::string &nativeId={})
     {
         if(scheduled)*scheduled=false;
         // Match the lock order and timer life cycle of VDR's own
@@ -2511,6 +2538,12 @@ private:
                 if(ch->GroupSep())continue;
                 const cString id=ch->GetChannelID().ToString();
                 if(*id&&search->channelId==*id){channel=ch;break;}
+            }
+        }else if(Channels&&!nativeId.empty()){
+            for(const cChannel *ch=Channels->First();ch;ch=Channels->Next(ch)){
+                if(ch->GroupSep())continue;
+                const cString id=ch->GetChannelID().ToString();
+                if(*id&&nativeId==*id){channel=ch;break;}
             }
         }else if(Channels)channel=Channels->GetByNumber(channelNumber);
         const cSchedule *schedule = channel && Schedules ?
@@ -2559,23 +2592,30 @@ private:
         const auto *e = timelineSelectedEvent();
         if (!e || timeline.channel >= int(timeline.channels.size()))
             return;
-        epgPanel(255,157,1102,560,true);
-        print(292, 181, e->title, fontTitle, kText, 1005);
-        print(293, 247, timeline.channels[timeline.channel].name + " · " +
-              (channelScheduleActive()?recordingDate(e->start):formatTime(e->start)) + " – " + formatTime(e->end),
-              fontBody, kFocus, 1010);
-        if (!e->subtitle.empty())
-            print(293, 296, e->subtitle, fontBody, kText, 1000);
+        fill(0,0,1599,899,epgBackground);
+        epgHeader(timelineTimerConfirm?"Timer anlegen":"Sendungsdetails");
+        epgPanel(149,101,1418,717);
+        drawChannelLogo(timeline.channels[timeline.channel],173,121,110,66);
+        printFit(306,120,e->title,fontTitle,kText,1220);
+        printFit(306,179,e->subtitle,fontLarge,kText,1220);
+        printFit(174,240,timeline.channels[timeline.channel].name+"  ·  "+recordingDate(e->start)+"  ·  "+
+                 formatTime(e->start)+" – "+formatTime(e->end)+"  ·  "+std::to_string((e->end-e->start)/60)+" Min.",
+                 fontBody,epgMeta,1340);
+        if(e->timerScheduled)epgTimerBadge(1470,241);
         const auto p=timelineDetailProgramme();
-        drawEpgDetailBody(p,NativeHomeCache::focusProgrammeKey(p),e->description,293,339,1010,8,epgDetailScroll);
-        if(timelineTimerConfirm)
-            print(294,640,"Timer erstellen? OK: Bestätigen · Zurück: Abbrechen",fontBody,kFocus,1000);
-        else
-            print(294,640,epgDetailCast.active?"OK: Person suchen · Pfeile: Auswahl · Zurück":
-                epgDetailCredits.empty()?"Rot: Timer · Pfeile: Text · Zurück":
-                "Rot: Timer · Pfeile: Text · Blau: Mitwirkende · Zurück",fontSmall,kFocus,1000);
-        if (!timelineTimerNotice.empty())
-            print(294, 681, timelineTimerNotice, fontSmall, kFocus, 1000);
+        drawEpgDetailBody(p,NativeHomeCache::focusProgrammeKey(p),e->description,176,298,1358,10,epgDetailScroll);
+        if(timelineTimerConfirm){
+            epgPanel(174,680,1360,80,true);
+            printFit(197,696,"Aufnahme programmieren?  OK: Bestätigen  ·  Zurück: Abbrechen",fontBody,kText,1300);
+            printFit(197,728,"VDR verwendet die vorhandenen Timer-Voreinstellungen.",fontSmall,epgMeta,1300);
+        }else if(e->start<=timeline.now&&timeline.now<e->end){
+            const int progress=suiteosd::Timeline::Progress(*e,timeline.now);
+            fill(175,701,700,709,0xFF245A96);
+            if(progress)fill(175,701,175+525*progress/100,709,0xFF39E5F5);
+            print(715,693,std::to_string(progress)+" %  ·  Läuft jetzt",fontBody,epgMeta,450);
+        }
+        if(!timelineTimerNotice.empty())printFit(176,771,timelineTimerNotice,fontBody,epgMeta,1350);
+        epgFooter(channelScheduleActive());
     }
 
     bool channelScheduleActive() const {
@@ -2694,12 +2734,14 @@ private:
                 // NativeHome uses the authoritative VDR revision keys. No
                 // periodic full schedule read, HTTP request or new EPG store.
                 const int oldNumber=timeline.channels.empty()?0:timeline.channels[timeline.channel].number;
+                const auto oldId=timeline.channels.empty()?std::string{}:timeline.channels[timeline.channel].nativeId;
                 timeline.AdoptSnapshot(std::move(fresh.snapshot));
                 const int number=timeline.channels.empty()?0:timeline.channels[timeline.channel].number;
                 if(channelScheduleActive()){
-                    if(number&&number==fresh.scheduleNumber&&number==oldNumber)
+                    const auto id=timeline.channels.empty()?std::string{}:timeline.channels[timeline.channel].nativeId;
+                    if(number&&number==fresh.scheduleNumber&&number==oldNumber&&id==oldId)
                         channelSchedule.AdoptSnapshot(std::move(fresh.schedule),time(nullptr));
-                    else if(number!=oldNumber)loadChannelSchedule();
+                    else if(number!=oldNumber||id!=oldId)loadChannelSchedule();
                 }
                 changed=true;
             }catch(const std::exception &){esyslog("suiteosd: native EPG refresh failed");}

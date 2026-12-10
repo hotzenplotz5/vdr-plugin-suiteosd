@@ -269,13 +269,14 @@ struct Timeline {
 
     static int ListEventIndex(const TimelineChannel &row, time_t at, bool next)
     {
+        int present=-1;
         for (int i = 0; i < int(row.events.size()); ++i) {
             const auto &e = row.events[i];
-            if (e.start <= at && e.end > at)
-                return next ? (i + 1 < int(row.events.size()) ? i + 1 : -1) : i;
-            if (e.start > at) return next ? i : -1;
+            if(e.end<=e.start)continue;
+            if(e.start>at)return next?i:present;
+            if(e.end>at)present=i;
         }
-        return -1;
+        return next?-1:present;
     }
 
     static int Progress(const TimelineEvent &e, time_t at)
