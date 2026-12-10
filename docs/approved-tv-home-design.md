@@ -223,3 +223,7 @@ Musik und Bilder gehören ausschließlich als eigene Einstiege in die linke Side
 ### Senderprogramm (0.9.35-dev)
 
 Gelb auf dem fokussierten Live-TV-Hero öffnet das Programm genau dieses Senders ohne Umschalten. Der sechste EPG-Modus verwendet dieselbe Ansicht. Grün/Gelb wechseln lokale Kalendertage bis zum letzten vorhandenen nativen Event, Pfeile oben/unten wählen Sendungen, links/rechts Sender, Blau wechselt die Ansicht, OK/Info Details, Rot/Record die vorhandene native Timerbestätigung. Zurück erhält bei direktem Einstieg den Hero-Fokus. Nur der ausgewählte Sender wird über den gesamten EPG-Zeitraum gelesen; sichtbare Landscape-Bilder und fokussiertes Fanart verwenden die vorhandene begrenzte NativeHomeCache-Queue und TVScraper, mit Senderlogo-Fallback. Keine neue API oder zweite Programmdatenbank. Unit-/CI-/TV-Abnahme separat.
+
+## ZAP.3 – Live-Hero-Vorschau (10.12.2026)
+
+Die beauftragte native Vorschau ersetzt die frühere reine Logo-Auswahl bei aktiver LivePreview und skalierbarem Live-Video: Links/Rechts wählt zirkulär, nach kurzer Ruhe schaltet VDR den gewählten Kanal tatsächlich ein und Home bleibt offen. OK zeigt Vollbild. Bei fehlender Vorschau-Unterstützung bleibt die bestehende Auswahl mit OK erhalten. EPG-Browsing schaltet weiterhin nicht automatisch um. Nachbarlogos, Sidebar, Rails, Mute-Owner und Video-Geometrie unverändert. Reale TV-Abnahme einschließlich Ton und kontinuierlicher Bewegung noch offen.

@@ -39,6 +39,22 @@ int main()
         selection.Select(0,service);
         assert((calls==std::vector<int>{2,3,4,0}));
     }
+    {
+        using Zap = suiteosd::HeroZap;
+        Zap zap;
+        const auto now=Zap::Clock::time_point{};
+        zap.Select(2,1,now);
+        assert(zap.pending()&&zap.Take(2,1,true,now)==0);
+        zap.Select(3,1,now+std::chrono::milliseconds(100));
+        assert(zap.Take(3,1,true,now+Zap::dwell)==0);
+        assert(zap.Take(3,1,true,now+Zap::dwell+std::chrono::milliseconds(100))==3);
+        assert(!zap.pending()&&zap.Take(3,1,true,now+Zap::dwell)==0);
+        zap.Select(2,1,now);zap.Select(1,1,now);assert(!zap.pending());
+        zap.Select(2,1,now);assert(zap.Take(2,1,false,now+Zap::dwell)==0&&!zap.pending());
+        zap.Select(2,1,now);assert(zap.Take(3,1,true,now+Zap::dwell)==0&&!zap.pending());
+        zap.Select(2,1,now);assert(zap.Take(2,4,true,now+Zap::dwell)==0&&!zap.pending());
+        zap.Select(2,1,now);zap.Cancel();assert(!zap.pending());
+    }
     using namespace suiteosd;
     struct Pixels {std::vector<uint32_t> argb;bool valid()const{return !argb.empty();}};
     // Real cache invalidation must retain the exact visible fallback node

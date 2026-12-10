@@ -3,8 +3,41 @@
 
 #include "vendor/zapcache/zapcache_service.h"
 #include <algorithm>
+#include <chrono>
 
 namespace suiteosd {
+
+// A single latest-wins intent, owned by the native menu event loop.
+class HeroZap {
+public:
+    using Clock = std::chrono::steady_clock;
+    static constexpr auto dwell = std::chrono::milliseconds(220);
+private:
+    int target_ = 0, source_ = 0;
+    Clock::time_point due_{};
+public:
+    bool pending() const { return target_ > 0; }
+    void Cancel() { target_ = source_ = 0; }
+    void Select(int target, int current, Clock::time_point now) {
+        Cancel();
+        if (target > 0 && target != current) {
+            target_ = target;
+            source_ = current;
+            due_ = now + dwell;
+        }
+    }
+    int Take(int selected, int current, bool active, Clock::time_point now) {
+        if (!pending()) return 0;
+        if (!active || selected != target_ || current != source_) {
+            Cancel();
+            return 0;
+        }
+        if (now < due_) return 0;
+        const int result = target_;
+        Cancel();
+        return result;
+    }
+};
 
 // UI selection only. ZapCache owns tuner allocation, debounce, buffers and
 // priority. Never request a receiver or change a channel here.

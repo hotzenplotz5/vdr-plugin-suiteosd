@@ -1,3 +1,9 @@
+vdr-plugin-suiteosd (0.9.49~dev) unstable; urgency=medium
+
+  * Tune the settled Home hero channel using the native VDR owner while keeping the OSD and its scaled video slot; coalesce rapid navigation and retain optional ZapCache.
+
+ -- VDR-Suite contributors <noreply@github.com>  Thu, 10 Dec 2026 19:45:00 +0100
+
 vdr-plugin-suiteosd (0.9.48~dev) unstable; urgency=medium
 
   * Preserve single-flight refreshes in collections, reconcile overlapping rail candidates and skip public Home repaint for unrelated native snapshot changes; native SSE burst test.

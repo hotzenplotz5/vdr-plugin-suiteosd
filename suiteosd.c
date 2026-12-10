@@ -73,7 +73,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.48-dev";
+static const char *VERSION = "0.9.49-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -1708,6 +1708,7 @@ private:
     suiteosd::Navigation nav;
     suiteosd::Timeline timeline;
     suiteosd::ZapSelection zapSelection;
+    suiteosd::HeroZap heroZap;
     std::chrono::steady_clock::time_point nextZapRead{};
     suiteosd::SettingsNavigation settingsNav;
     bool settingsActive = false;
@@ -2187,6 +2188,46 @@ private:
 
     static bool zapService(const char *id,void *data){
         return cPluginManager::CallFirstService(id,data);
+    }
+    bool heroZapActive() const {
+        const auto *device=cDevice::PrimaryDevice();
+        return osd&&gLivePreviewEnabled&&scaledDevice&&scaledDevice==device&&scaledForHome&&
+            !(device->Replaying()&&!device->Transferring())&&
+            !searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&
+            !recordingDetails&&!homeProgrammeDetails&&!detailGalleryActive&&!hierarchyEditActive&&
+            !metadataEditActive&&!genreEditActive&&homeHeroVisible()&&!nav.sideFocused&&nav.section==0;
+    }
+    void dispatchHeroZap(){
+        const auto *p=heroProgramme(0);
+        const int number=heroZap.Take(p?p->channelNumber:0,cDevice::CurrentChannel(),
+            heroZapActive(),suiteosd::HeroZap::Clock::now());
+        if(!number)return;
+        // The selected logo is opaque until native channel readback matches.
+        // Query uses VDR's ordinary LIVEPRIORITY selection without detaching
+        // receivers; SwitchTo is the sole mutating owner (as for ordinary OK).
+        drawHomeLivePanel();flushHomeOsd();
+        bool switched=false;
+        {
+            suiteosd::SlowScope slow("SERVICE","hero_channel_switch");
+            LOCK_CHANNELS_READ;
+            const auto *channel=Channels?Channels->GetByNumber(number):nullptr;
+            if(channel&&cDevice::GetDevice(channel,LIVEPRIORITY,true,true))
+                switched=Channels->SwitchTo(number);
+        }
+        if(switched&&cDevice::CurrentChannel()==number){
+            // Preserve the negotiated slot through the stream boundary. No
+            // fullscreen intermediate, no decoder/receiver owned by SuiteOSD.
+            if(scaledDevice==cDevice::PrimaryDevice()&&scaledDevice&&!scaledRect.IsEmpty())
+                scaledDevice->ScaleVideo(cRect(scaledRect.X()+osdOriginX,scaledRect.Y()+osdOriginY,
+                    scaledRect.Width(),scaledRect.Height()));
+            syncZapSelection();
+            suiteosd::homeTrace("hero_zap_switched");
+            isyslog("suiteosd: native hero channel=%d switched",number);
+        }else{
+            notice="Senderwechsel nicht verfügbar";
+            suiteosd::homeTrace("hero_zap_unavailable");
+        }
+        drawHomeLivePanel();drawHomeFocusPanel();drawHomeNotice();flushHomeOsd();
     }
     int desiredZapChannel() const {
         if(!osd||searchActive||photosActive||settingsActive||recordingsActive||
@@ -5155,7 +5196,7 @@ private:
         if(!selected){printFit(HL::heroX(expanded,icons)+12,top+55,"Keine Sender vorhanden",fontBody,kMuted,HL::heroW(expanded,icons)-24);return;}
         const auto &current=*selected;
         const auto &next=nav.card[0]<int(data.next.size())?data.next[nav.card[0]]:current;
-        const bool tuned=current.channelNumber==data.live.channelNumber;
+        const bool tuned=current.channelNumber==cDevice::CurrentChannel();
         const int vx=HL::videoX(expanded,icons),vy=top+8;
         fill(vx,vy,vx+HL::videoW-1,vy+HL::videoH-1,suiteosd::webSurface);
         if(tuned&&!railDrawPixmap&&y==HL::top&&scaledDevice&&!scaledRect.IsEmpty())
@@ -5167,7 +5208,7 @@ private:
                 auto art=logo;suiteosd::OpaqueArtwork(art,suiteosd::webSurface);
                 drawCinemaImage(art,X(vx+HL::videoW/2)-art.width/2,Y(vy+HL::videoH/2)-art.height/2);
             }
-            if(!tuned)printFit(vx+12,vy+HL::videoH-28,"OK: Live ansehen",fontSmall,kText,HL::videoW-24);
+            if(!tuned)printFit(vx+12,vy+HL::videoH-28,heroZap.pending()?"Senderwechsel …":"OK: Live ansehen",fontSmall,kText,HL::videoW-24);
         }
         const int tx=vx+HL::videoW+12,tw=HL::heroX(expanded,icons)+HL::heroW(expanded,icons)-tx-12;
         printFit(tx,top+9,current.channel,fontBody,kFocus,tw);
@@ -8095,7 +8136,7 @@ private:
         }
         drawHomeRail(section,HL::headingY(row));
     }
-    // Slide only the hero rail; the decoder stays on the tuned channel.
+    // Slide only the hero rail; the native switch follows settled input.
     // During the transition both compositions are opaque, then the true
     // video cutout is restored only for the tuned selection.
     // Animation pixels and pixmap ownership stay on VDR's main thread.
@@ -8413,7 +8454,7 @@ private:
 public:
     explicit cSuiteHome(NativeHomeCache &cache):nativeHome(cache){suiteosd::homeTrace("menu_enter");nativeHome.opened();}
     bool NeedsFastResponse() override {
-        if(homeAnimation.strip)return true;
+        if(homeAnimation.strip||heroZap.pending())return true;
         if(cOsdObject::NeedsFastResponse())return true; // existing ImageNext animation
         if(!osd)return false;
         const bool dashboard=!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
@@ -8432,6 +8473,7 @@ public:
     {
         suiteosd::SlowScope slow("MENU","suite_close",50000);
         suiteosd::PerfStage closing("close_begin","close_end");
+        heroZap.Cancel();
         zapSelection.Select(0,zapService);
         destroyHomeAnimation();
         isyslog("suiteosd: HOME_PERF warm=%d first_flush_us=%lld initial_epg_resolved_us=%lld initial_epg_cards=%d initial_epg_pixel_cards=%d full_draws=%llu flushes=%llu flush_us=%llu dpad_samples=%llu dpad_total_us=%llu dpad_max_us=%llu native_hits=%llu native_misses=%llu scraper_calls=%llu scraper_us=%llu native_completed=%llu native_pixel_bytes=%zu private_pixel_bytes=%zu",
@@ -8547,6 +8589,7 @@ public:
         suiteosd::SlowScope slow("KEY",base==kNone?"suite_idle":"suite_key");
         const bool dpad=base==kUp||base==kDown||base==kLeft||base==kRight;
         if(base!=kNone){
+            if(!(key&k_Release))heroZap.Cancel();
             suiteosd::homeTrace("key_enter");
             if(dpad)suiteosd::homeTrace("dpad_enter");
             keyPending=false;
@@ -8556,7 +8599,10 @@ public:
         // the work after it. Its old frame does not count as this key's flush.
         keyPending=dpad;
         if(keyPending)keyAt=keyReceived;
-        if(base==kNone&&osd)refreshZapStatus();
+        if(base==kNone&&osd){
+            refreshZapStatus();
+            if(!homeAnimation.strip&&heroZap.pending())dispatchHeroZap();
+        }
         if(base==kNone&&!homeAnimation.strip&&osd&&gLivePreviewEnabled&&!searchActive&&!photosActive&&!settingsActive&&!timelineActive){
             const bool home=!recordingsActive;
             const bool wantsPreview=home?(homeHeroVisible()&&!recordingDetails&&!homeProgrammeDetails):
@@ -8934,6 +8980,10 @@ public:
         const eOSState result = action(nav.Move(direction, count(target), suiteosd::Navigation::kHomeVisibleCards));
         if (result != osContinue)
             return result;
+        if(heroZapActive()&&previous.section==0&&!previous.sideFocused&&previous.card[0]!=nav.card[0]&&
+            (direction==suiteosd::Direction::Left||direction==suiteosd::Direction::Right)){
+            if(const auto *p=heroProgramme(0))heroZap.Select(p->channelNumber,cDevice::CurrentChannel(),suiteosd::HeroZap::Clock::now());
+        }
         syncZapSelection();
         loadVisibleHomeRails();
         scheduleVisibleHomePoster();

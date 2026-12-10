@@ -123,3 +123,7 @@ Geprüfte Projektbasis: `hotzenplotz5/vdr-suite` `main@2142c8138008b020508f5acd4
 - [Zurückgestellte HbbTV-Extraktion](https://github.com/hotzenplotz5/vdr-suite/blob/2142c8138008b020508f5acd43dba8cba1cb2985/docs/planning/hbbtv-addon-extraction-roadmap.md)
 
 Das Suite-OSD ist **keine Reaktivierung** der zurückgestellten HbbTV-Addon-Extraktion.
+
+## ZAP.3 – natives Home-Senderkarussell (0.9.49-dev)
+
+Der bestehende cSuiteHome besitzt eine einzelne, kurz verzögerte Kanalabsicht (220 ms, letzte Auswahl gewinnt) im VDR-Eventloop. Nur horizontale Hero-Navigation bei bestehender Live-Skalierung löst sie aus; neue Eingaben, Kontextwechsel, externer Kanalwechsel und Destruktion verwerfen ausstehende Aktionen. Die native VDR-Gerätewahl und cChannels::SwitchTo bleiben Owner; das Menü bleibt bestehen (VDR 2.8.4 vdr.c: Channel display nur ohne Menu). ZapCache-Select bleibt optional und wird nach realem Umschalten freigegeben. ScaleVideo bleibt beim primären Ausgabegerät, der bestehende Ausschnitt wird nach dem Umschalten erneut gesetzt; das transparente Loch setzt die aktuelle native Kanalnummer voraus, nicht den älteren EPG-Snapshot. Kein eigener Decoder/Receiver, keine HTTP-Wiedergabe und keine Änderung der Core-Historie. Native SwitchTo kann selbst blockieren; die Dauer, das erste tatsächlich neue Bild und die physische TV-Ausgabe sind separat zu messen. EPG-Browsing und OK-Fallback bleiben erhalten.

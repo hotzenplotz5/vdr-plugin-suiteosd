@@ -265,3 +265,7 @@ Home-Rail-Parität gilt für Live-TV, EPG und Recording-Discovery/Historie; Musi
 ### 10.12.2026 Home presentation correction
 
 Explicit Core device history DTOs (`ContinueWatchingApiRuntime.cpp`, `6ea58a8`) supply flat title/subtitle and recording identity. The existing recording-detail contract provides canonical series title, season, episode and episode name. Home title/caption now uses these canonical details for both history rails without changing progress, resume or scope. Exact artwork precedes optional detail and keeps existing private cache, SSE and native playback owner. Sidebar hidden/icon/expanded is a TV-specific navigation adaptation; seven/six columns with unchanged portrait aspect. Native CI screenshot/real TV acceptance pending.
+
+### ZAP.3 – native Live-Hero-Auswahl
+
+Bewusste beauftragte Abweichung vom Web-Hero (selectOffset / neighborChannel / Watch): bei aktivem nativem LivePreview schaltet die beruhigte horizontale Auswahl real über VDR, ohne Home zu verlassen; OK bleibt Vollbild, ohne skalierbare Vorschau bleibt der alte OK-Pfad. Keine neue Datenquelle oder API, identische native Kanalreihenfolge und IDs, EPG-/Timeraktionen unverändert. Native Geräteverfügbarkeit entscheidet, keine zusätzliche Rechteprüfung. TV-Bild, Audio, schnelle Wechsel und Aufnahmepriorität sind real abzunehmen; Kodi/Plex nicht erneut verifiziert.

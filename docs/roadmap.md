@@ -1,5 +1,13 @@
 # Suite-OSD – Roadmap
 
+## OSD.16 / ZAP.3 – native bewegte Live-TV-Vorschau (0.9.49-dev)
+
+Basis: VAAPIVideo-Hardwarevergleich [61090b3](https://github.com/hotzenplotz5/vdr-plugin-vaapivideo/commit/61090b3a9de5dbb6d7e336ea03a559bdf5d2cb0e): 69,9 ms mittlerer erster DRM-Commit bei sieben Puffertreffern, 171,3 ms über alle acht Wechsel. Das ist keine Messung der gesamten OSD- oder TV-Latenz.
+
+Akzeptanz: Links/Rechts im sichtbaren Live-Hero, zirkuläre native Kanalliste, letzte Auswahl nach 220 ms Ruhe und Ende der vorhandenen Animation; echter VDR-Kanalwechsel mit offenem OSD, unveränderte Video-Geometrie, OK ins Vollbild; keine verspätete Aktion bei Kontextwechsel, geänderter Auswahl oder externem Kanalwechsel. Ohne skalierbare Vorschau oder bei deaktivierter LivePreview bleibt die bisherige Auswahl/OK-Funktion erhalten. Native VDR-Gerätewahl mit LIVEPRIORITY und Query vor automatischem Wechsel; keine eigene Receiver- oder Aufnahmepriorität, kein erzwungener Wechsel bei fehlendem Gerät. Fehler als Hinweis, explizites OK bleibt verfügbar. ZapCache bleibt optionale Beschleunigung, EPG-Fokus bleibt reine Vorauswahl. Keine neue API, Sortierung, IDs, Grants, History-Mutation oder Cover-Logik. Kodi/Plex-Vergleich nicht erneut verifiziert.
+
+Der Mainthread führt genau eine aktuelle native Aktion aus; keine Sleeps, keine Switch-Worker, keine zusätzliche Wiedergabe. Die Videoöffnung folgt dem tatsächlichen VDR-Kanal-Readback statt dem verzögerten Snapshot. Erster physischer Frame, alte Scanout-Pixel im Ausgabeprovider, kontinuierliche Bewegung, Ton und Geometrie beim Wechsel müssen am TV geprüft werden. UNIT/BUILD/CI/PACKAGE/REAL-VDR noch separat nachzuweisen. ZAP.4–6 und native Statistik-Callbacks bleiben offen.
+
 ## OSD.16 – Home-Artwork vor optionalem Titel-Readback (10.12.2026)
 
 0.9.43-dev: bekannte exakte Artwork-ID und privater Bildcache werden unmittelbar über den vorhandenen Geräte-/Artwork-Vertrag verwendet. Fehlende kanonische Titel werden als nachgelagerter eigener Abschluss über denselben begrenzten Worker-Pool aufgelöst, höchstens ein optionaler Metadatenauftrag gleichzeitig; sichtbare Bilder vor angrenzender Prefetch-Arbeit. Ein Versuch je Projektion/Revision, bestehendes SSE-Readback, gültige Pixel bei temporären Fehlern und explizite 401/403-Entfernung erhalten. Keine Änderung an History/Replay, IDs, Pairing, API oder Worker-Anzahl. Native Fixture prüft exakte Artwork-Anfrage vor optionalem Detail und die bestehende Titel-Recovery nach 503/SSE. BUILD/CI/REAL-VDR und Zeitvergleich für 0.9.43-dev noch NOT_VERIFIED.
