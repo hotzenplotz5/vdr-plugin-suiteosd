@@ -1,3 +1,9 @@
+vdr-plugin-suiteosd (0.9.43~dev) unstable; urgency=medium
+
+  * Resolve exact Home artwork before optional canonical title metadata; prioritize visible artwork and keep the existing bounded worker pool.
+
+ -- VDR-Suite contributors <noreply@github.com>  Thu, 10 Dec 2026 15:40:00 +0100
+
 vdr-plugin-suiteosd (0.9.42~dev) unstable; urgency=medium
 
   * Supply valid output storage to TVScraper episode metadata calls to avoid a localized-name fallback null dereference.

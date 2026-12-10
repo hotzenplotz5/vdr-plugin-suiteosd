@@ -73,7 +73,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.42-dev";
+static const char *VERSION = "0.9.43-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -1777,7 +1777,7 @@ private:
         std::chrono::steady_clock::time_point fetched{};
         unsigned long generation=0,revision=0;
         unsigned retries=0;
-        bool reused=false;
+        bool reused=false,metadataOnly=false,detailAttempted=false;
     };
     std::map<std::string,suiteosd::DispatchFuture<HomePosterRead>> homePosterJobs;
     suiteosd::HomeLru<std::string,HomePosterRead> publicHomePosters;
@@ -7481,8 +7481,8 @@ private:
         if(searchActive||photosActive||settingsActive||recordingsActive||
            timelineActive||recordingDetails||homeProgrammeDetails)return;
         while(homePosterJobs.size()<suiteosd::kHomePosterWorkers){
-        const suiteosd::CoreSearchRecording *candidate=nullptr,*stale=nullptr,*retry=nullptr;
-        auto scan=[&](const HomeRail &rail,int first,int selected){
+        const suiteosd::CoreSearchRecording *candidate=nullptr,*stale=nullptr,*retry=nullptr,*metadata=nullptr;
+        auto scan=[&](const HomeRail &rail,int first,int selected,bool visible=true){
             if(!rail.status.ok||candidate)return;
             const int count=std::max(0,std::min(HL::visibleColumns(nav.sideFocused),int(rail.page.cards.size())-first));
             suiteosd::HomeFocusedFirst(first,count,selected,[&](int i){
@@ -7508,6 +7508,10 @@ private:
                        cached->artStatus.ok,cached->artStatus.http,cached->artStatus.message,cached->retries))
                     retry=&card.recording;
                 if(!stale&&currentProjection&&(cached->revision!=homePosterRevision||unseenExact))stale=&card.recording;
+                if(visible&&!metadata&&currentProjection&&!unseenExact&&cached->revision==homePosterRevision&&
+                   !cached->detailAttempted&&!wanted.empty()&&!card.recording.canonicalTitle&&!card.recording.title.empty()&&
+                   cached->artStatus.http!=401&&cached->artStatus.http!=403)
+                    metadata=&card.recording;
             });
         };
         if(!homeCollections.empty())scan(homeCollections.back().rail,homeCollections.back().first,homeCollections.back().selected);
@@ -7517,18 +7521,27 @@ private:
                 auto it=homeRails.find(section);
                 if(it!=homeRails.end())scan(it->second,nav.firstCard[section],nav.card[section]);
             });
-            // Prioritize never-loaded posters over refreshing still-visible
-            // cached pixels. Adjacent rails are only considered after visible
-            // misses, and one slot remains free when only prefetching.
-            if(!candidate&&!retry&&homePosterJobs.size()<suiteosd::kHomePosterWorkers-1)for(int section:{first+HL::rows,first-1}){
-                auto it=homeRails.find(section);
-                if(it!=homeRails.end())scan(it->second,nav.firstCard[section],nav.card[section]);
-                if(candidate)break;
-            }
         }
-        const bool retrying=!candidate&&retry;
+        // Complete visible image work before optional title enrichment and
+        // adjacent prefetch. A metadata-only read occupies at most one slot
+        // and cannot hold a known image hostage until its HTTP response.
+        bool retrying=!candidate&&retry;
         if(retrying)candidate=retry;
         if(!candidate)candidate=stale;
+        const bool metadataOnly=!candidate&&metadata&&homePosterJobs.empty();
+        if(metadataOnly)candidate=metadata;
+        if(!candidate&&!metadata&&homeCollections.empty()&&
+           homePosterJobs.size()<suiteosd::kHomePosterWorkers-1){
+            const int first=nav.firstVisibleSection;
+            for(int section:{first+HL::rows,first-1}){
+                auto it=homeRails.find(section);
+                if(it!=homeRails.end())scan(it->second,nav.firstCard[section],nav.card[section],false);
+                if(candidate)break;
+            }
+            retrying=!candidate&&retry;
+            if(retrying)candidate=retry;
+            if(!candidate)candidate=stale;
+        }
         if(!candidate)return;
         const auto row=*candidate;
         const std::string origin=gCoreUrl,profile=deviceProfilePath();
@@ -7538,18 +7551,20 @@ private:
         std::vector<std::string> names;
         if(row.backendId=="default"&&row.preferredArtworkId.empty())for(const auto &rec:data.recordings)names.push_back(rec.fileName);
         if(!posterSubmitted)firstPosterSubmit=PerfClock::now();
-        ++posterSubmitted;if(retrying)++posterRetried;
-        homePosterJobs.emplace(homePosterKey(row),suiteosd::dispatchAsync("poster_submit",[row,origin,profile,generation,revision,w,h,privateArtwork,retrying,names=std::move(names)]{
+        if(!metadataOnly){++posterSubmitted;if(retrying)++posterRetried;}
+        homePosterJobs.emplace(homePosterKey(row),suiteosd::dispatchAsync(metadataOnly?"poster_metadata_submit":"poster_submit",[row,origin,profile,generation,revision,w,h,privateArtwork,retrying,metadataOnly,names=std::move(names)]{
             HomePosterRead result;result.key=homePosterKey(row);result.generation=generation;result.revision=revision;
             result.retries=retrying?1:0;
+            result.metadataOnly=metadataOnly;
+            result.detailAttempted=metadataOnly||row.preferredArtworkId.empty();
             result.requestedArtworkId=row.preferredArtworkId;
-            if(!row.preferredArtworkId.empty())result.attemptedArtworkIds.insert(row.preferredArtworkId);
+            if(!metadataOnly&&!row.preferredArtworkId.empty())result.attemptedArtworkIds.insert(row.preferredArtworkId);
             try {
             suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
             if(!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved))return result;
-            // An artwork ID does not prove a canonical title. Resolve
-            // missing title metadata through the existing bounded worker.
-            if(row.preferredArtworkId.empty()||(!row.canonicalTitle&&!row.title.empty())){
+            // Exact IDs use the existing authenticated artwork route/cache
+            // immediately. Optional title readback is a separate completion.
+            if(result.detailAttempted){
                 result.detailStatus=client.publicRecordingDetail(row,result.detail,!names.empty());
                 if(result.detailStatus.ok)
                     result.nativeId=suiteosd::matchNativeRecording(row,result.detail.nativeMatchProof,names);
@@ -7559,6 +7574,7 @@ private:
             if(result.detailStatus.http==401||result.detailStatus.http==403){
                 privateArtwork->erase(key);return result;
             }
+            if(metadataOnly)return result;
             const auto cached=scope.empty()?decltype(privateArtwork->get(key)){}:privateArtwork->get(key);
             std::string bytes;int maxAge=0;
             auto began=std::chrono::steady_clock::now();
@@ -7626,14 +7642,20 @@ private:
             publicHomePosters.emplace(key,std::move(result));return key;
         }
         auto &cached=old->second;
-        if(cached.revision!=result.revision)cached.attemptedArtworkIds.clear();
-        cached.revision=result.revision;cached.requestedArtworkId=std::move(result.requestedArtworkId);
-        cached.retries=result.retries;cached.artStatus=result.artStatus;
-        cached.attemptedArtworkIds.insert(result.attemptedArtworkIds.begin(),result.attemptedArtworkIds.end());
+        if(cached.revision!=result.revision){cached.attemptedArtworkIds.clear();cached.detailAttempted=false;}
+        cached.revision=result.revision;
+        if(result.detailAttempted)cached.detailAttempted=true;
+        if(!result.metadataOnly){
+            cached.requestedArtworkId=std::move(result.requestedArtworkId);
+            cached.retries=result.retries;cached.artStatus=result.artStatus;
+            cached.attemptedArtworkIds.insert(result.attemptedArtworkIds.begin(),result.attemptedArtworkIds.end());
+        }
         bool changed=false;
         if(denied){
             forgetComposite(cached.poster);cached.poster={};cached.detail={};
             cached.nativeId.clear();cached.assetId.clear();cached.fetched={};
+            cached.detailStatus={};
+            if(result.metadataOnly)cached.artStatus=result.detailStatus;
             return key;
         }
         if(result.detailStatus.ok){
@@ -7645,7 +7667,7 @@ private:
         }
         // Keep successful pixels until a valid replacement is decoded.
         // A reconnect or a transient error is not a new empty poster.
-        if(result.artStatus.ok&&!result.reused){
+        if(!result.metadataOnly&&result.artStatus.ok&&!result.reused){
             if(result.poster.valid()){
                 if(cached.poster.width!=result.poster.width||cached.poster.height!=result.poster.height||
                    cached.poster.argb!=result.poster.argb){

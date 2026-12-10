@@ -65,6 +65,8 @@ class Core(http.server.ThreadingHTTPServer):
         self.offline = False
         self.metadata_title = "Papillon"
         self.fail_movie_detail = False
+        self.movie_request_order = []
+        self.movie_detail_attempted = threading.Event()
         self.corrected_details = 0
         self.timer_fixture = None
     def update_recordings(self):
@@ -94,6 +96,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = u.path
         with self.server.lock:
             self.server.requests[path] += 1
+            if path.startswith(f"/api/v1/recordings/rec_{101:032x}"):
+                self.server.movie_request_order.append(path)
+                if path == f"/api/v1/recordings/rec_{101:032x}":
+                    self.server.movie_detail_attempted.set()
         def reply(value, code=200, cache="no-store"):
             raw = value if isinstance(value, bytes) else json.dumps(value).encode()
             with self.server.lock:
@@ -520,7 +526,9 @@ def measure(mode):
             # The first Papillon detail failed while its exact artwork was
             # displayed. Existing SSE invalidation must recover the title
             # in the same OSD/cache without a new navigation key.
+            assert core.movie_detail_attempted.wait(15),"missing deferred detail attempt"
             with core.lock:
+                assert "/artwork/" in core.movie_request_order[0],core.movie_request_order
                 prior_detail_reads=core.requests.get(f"/api/v1/recordings/rec_{101:032x}",0)
                 assert prior_detail_reads>0,"missing failed detail attempt"
                 core.fail_movie_detail=False
@@ -536,6 +544,7 @@ def measure(mode):
             with core.lock:
                 assert core.requests.get(f"/api/v1/recordings/rec_{101:032x}",0)>0,"missing canonical detail fallback"
                 assert not core.requests.get(f"/api/v1/recordings/rec_{102:032x}",0),"compact canonical title fetched unnecessary detail"
+            print("NATIVE_ARTWORK_FIRST PASS exact artwork request before optional canonical detail; SSE recovery",flush=True)
             print("NATIVE_VISUAL_CANONICAL_TITLES PASS raw recording titles, canonical focus and no redundant compact-title read",flush=True)
         except Exception as error:
             manifest["error"]=str(error)
