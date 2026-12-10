@@ -47,10 +47,15 @@ inline DetailMetadata ReadScraperDetail(cScraperVideo *video, bool includePeople
     result.season = video->getSeasonNumber();
     result.episodeNumber = video->getEpisodeNumber();
     if (video->getVideoType() == tSeries) {
-        std::string episodeOverview;
-        int episodeRuntime = 0;
-        if (video->getEpisode(nullptr, &episodeOverview, nullptr, nullptr,
-                              &episodeRuntime, nullptr, nullptr, nullptr)) {
+        // The published interface allows null output pointers, but older
+        // TVScraper implementations dereference name on a missing localized
+        // episode-name row. Supply real storage for every output parameter.
+        // Keep getOverview's episode title: the upstream fallback is not metadata.
+        std::string episodeName, episodeOverview, firstAired, imdbId;
+        int absoluteNumber = 0, episodeRuntime = 0, voteCount = 0;
+        float voteAverage = 0.0f;
+        if (video->getEpisode(&episodeName, &episodeOverview, &absoluteNumber, &firstAired,
+                              &episodeRuntime, &voteAverage, &voteCount, &imdbId)) {
             if (!episodeOverview.empty()) result.overview = std::move(episodeOverview);
             if (episodeRuntime > 0) result.runtime = episodeRuntime;
         }

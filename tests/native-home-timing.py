@@ -672,6 +672,9 @@ def measure(mode):
     try:
         # This is an external observer, not a remote input used to wake a worker.
         stage("snapshot_submit")
+        code, rows = svdrp_reply("PLUG suiteosdtestoutput SCRP")
+        assert code == 250, rows
+        print("NATIVE_SCRAPER_EPISODE_OUTPUTS PASS localized-name fallback and absent episode data",flush=True)
         if shots:
             capture_visuals()
             return

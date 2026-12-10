@@ -1,5 +1,10 @@
 # Suite-OSD – Roadmap
 
+## OSD.16 – TVScraper-Absturz auf yaVDR (10.12.2026)
+
+REAL-VDR: Nutzer-Stacktrace PID 187659, 15:07:18 CET, 0.9.41-dev, VDR 2.8.4/ABI 14, TVScraper-Paket 1.2.16+git20261113-10-50d0867: MainThreadHook -> SuiteOSD -> cScraperVideoImp::getEpisode -> SIGSEGV bei 0x8. `ReadScraperDetail` übergab name=nullptr. Im öffentlich verfügbaren historischen TVScraper-GitHub-Stand `2e63f40aff747f6dd8786aa8c2c7a4ef65cd5f08` schreibt getEpisode bei fehlenden lokalisierten Namenszeilen ungeschützt über name; exakter installierter Codeberg-Commit konnte noch nicht eingesehen werden. 0.9.42-dev stellt für alle acht Ausgaben gültigen Speicher bereit, erhält vorhandene Titel sowie Overview-/Laufzeit-Fallback. Keine Deaktivierung von TVScraper oder Änderung an Replay/History, Locks, API oder anderen Plugins. Native Fixture ruft dieselbe ReadScraperDetail-Funktion mit fehlenden Namensdaten und fehlenden Episodendaten auf. CI/Paket/REAL-VDR-Abnahme des Fixes ausstehend. Separater RestfulAPI/libcxxtools-Absturz 14:19:33 und langsames Core-Artwork nicht durch diesen Fix erklärt.
+
+
 ## OSD.14/16/17 – Integrations- und Titelkorrektur (10.12.2026)
 
 [CI #407](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/48549340706), `754f748`: bisherige nicht blockierende Replay-Mark- und EPG-only-Fehler behoben. Tatsächlicher VDR-Default-OSD-Owner wird vor Replay-Probe freigegeben; EPG-only wartet auf die gezeichnete native Sendung statt auf einen durch Refresh-Notice ersetzten Footer. Unveränderte Pixel-Assertions und Home-Timing-Barriere. Protokoll bestätigt native Schnittmarken/Entfernung, Timeranlage/Abbruch/LSTT/externes DELT, tatsächlichen VDR-Editor mit Speichern/Abbruch/Rückkehr, Senderprogramm und epgsearch-Handoff mit simulierter Owner-Fixture.

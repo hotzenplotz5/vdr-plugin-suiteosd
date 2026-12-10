@@ -1,6 +1,7 @@
 #include <algorithm>
 #include "../home_layout.h"
 #include "../home_perf.h"
+#include "../scraper_detail.h"
 #include "../web_palette.h"
 #include "../vendor/zapcache/zapcache_service.h"
 #include <atomic>
@@ -385,6 +386,48 @@ class TestProvider final : public cOsdProvider {
     bool ProvidesTrueColor() override {return true;}
     cOsd *CreateOsd(int x,int y,uint level) override {return new TestOsd(x,y,level);}
 };
+// Model the TVScraper localized-name fallback that writes to name even
+// when the caller only wants episode overview/runtime. No real scraper DB.
+class EpisodeOutputProbe final : public cScraperVideo {
+public:
+    bool called=false, allOutputs=false, available=true;
+    tvType getVideoType() override {return tSeries;}
+    int getDbId() override {return 1;}
+    int getEpisodeNumber() override {return 2;}
+    int getSeasonNumber() override {return 1;}
+    bool getOverview(std::string *title,std::string *episode,std::string *,int *runtime,
+                     std::string *,int *,std::string *) override {
+        *title="Fixture series";*episode="Original episode";*runtime=30;return true;
+    }
+    cTvMedia getImage(cImageLevels,cOrientations,bool) override {return {};}
+    std::vector<cTvMedia> getImages(eOrientation,int,bool) override {return {};}
+    std::vector<std::unique_ptr<cCharacter>> getCharacters(bool) override {return {};}
+    int getDurationDeviation() override {return 0;}
+    int getHD() override {return 1;}
+    int getLanguage() override {return 0;}
+    bool getMovieOrTv(std::string *,std::string *,std::string *,std::string *overview,
+        std::vector<std::string> *,std::string *,std::string *,bool *,int *,float *,
+        float *,int *,std::vector<std::string> *,std::string *,int *,int *,int *,
+        std::string *,std::string *,std::vector<std::string> *,int *) override {
+        *overview="Series overview";return true;
+    }
+    bool getEpisode(std::string *name,std::string *overview,int *absolute,
+        std::string *aired,int *runtime,float *vote,int *count,std::string *imdb) override {
+        called=true;allOutputs=name&&overview&&absolute&&aired&&runtime&&vote&&count&&imdb;
+        if(!allOutputs||!available)return false;
+        *name="no name found";*overview="Episode overview";*runtime=42;return true;
+    }
+};
+static bool CheckScraperEpisodeOutputs(){
+    EpisodeOutputProbe probe;
+    const auto detail=suiteosd::ReadScraperDetail(&probe,false);
+    if(!probe.called||!probe.allOutputs||detail.title!="Fixture series"||
+        detail.episode!="Original episode"||detail.overview!="Episode overview"||detail.runtime!=42)
+        return false;
+    probe.available=false;
+    const auto fallback=suiteosd::ReadScraperDetail(&probe,false);
+    return fallback.episode=="Original episode"&&fallback.overview=="Series overview"&&fallback.runtime==30;
+}
 class TestOutput final : public cPlugin {
     std::atomic<bool> zapFixture{false};
     std::atomic<int> selectedZap{0};
@@ -410,6 +453,10 @@ public:
     const char *Description() override{return "Native memory OSD timing fixture";}
     bool Initialize() override {new TestDevice;new TestProvider;return true;}
     cString SVDRPCommand(const char *command,const char *option,int &code) override {
+        if(std::strcmp(command,"SCRP")==0){
+            const bool ok=CheckScraperEpisodeOutputs();
+            code=ok?250:550;return ok?"Scraper episode output storage PASS":"Scraper episode output storage FAILED";
+        }
         if(std::strcmp(command,"ZSEL")==0){
             if(option&&std::strcmp(option,"on")==0){selectedZap.store(0);zapFixture.store(true);}
             if(option&&std::strcmp(option,"off")==0){zapFixture.store(false);selectedZap.store(0);}
