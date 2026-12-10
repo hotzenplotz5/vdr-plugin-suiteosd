@@ -790,6 +790,7 @@ def measure(mode):
             # tuner/output and ZapCache service, no transport stream or HDMI.
             assert svdrp("PLUG suiteosdtestoutput ZSEL on")==250
             assert svdrp("PLUG suiteosdtestoutput ZTUN on")==250
+            assert svdrp("PLUG suiteosdtestoutput ZFRM on")==250
             def zap_selected():
                 code,rows=svdrp_reply("PLUG suiteosdtestoutput ZSEL")
                 assert code==250,rows
@@ -813,6 +814,22 @@ def measure(mode):
             assert selected!=channel_before
             assert zap_selected()==0
             assert video_state()==(1,restores)
+            # The fixture has accepted the channel but withheld a fresh frame.
+            # Require the actual placeholder draw/flush after the switch trace.
+            def after_switch(traces):
+                stages=[s for _,s,_ in traces[start:]]
+                if "hero_zap_switched" not in stages:return []
+                return stages[stages.index("hero_zap_switched")+1:]
+            until("new channel covered until first frame",lambda t:"fixture_hero_frame_covered" in after_switch(t))
+            with cv:
+                assert "fixture_hero_frame_open" not in after_switch(traces)
+                assert "fixture_hero_frame_invalid" not in after_switch(traces)
+            opened=cursor()
+            assert svdrp("PLUG suiteosdtestoutput ZFRM ready")==250
+            stage("hero_frame_ready",opened)
+            stage("fixture_hero_frame_open",opened)
+            print("NATIVE_HERO_FRAME_GATE PASS actual native placeholder/transparent rectangle flush with withheld mock commit",flush=True)
+            assert svdrp("PLUG suiteosdtestoutput ZFRM off")==250
             # EPG keeps its old, non-mutating selection/ready contract.
             start=cursor()
             key("Yellow");stage("flush_end",start)

@@ -23,6 +23,9 @@
 #include <utility>
 // Optional synthetic tuner, explicitly enabled by the native hero test.
 static std::atomic<bool> heroTuneFixture{false};
+static std::atomic<bool> heroFrameFixture{false};
+static std::atomic<uint64_t> heroFrameState{3};
+static cRect heroFixtureRect; // native OSD and ScaleVideo run on the VDR main thread
 static std::atomic<bool> heroScaled{false};
 static std::atomic<unsigned> heroScaleRestores{0};
 class TestDevice final : public cDevice {
@@ -32,7 +35,12 @@ public:
         return heroTuneFixture.load();
     }
     int NumProvidedSystems() const override {return 1;}
-    bool SetChannelDevice(const cChannel *,bool) override {return heroTuneFixture.load();}
+    bool SetChannelDevice(const cChannel *,bool live) override {
+        if(!heroTuneFixture.load())return false;
+        if(live&&heroFrameFixture.load())
+            heroFrameState.store((heroFrameState.load()&~uint64_t{1})+2);
+        return true;
+    }
     bool HasProgramme() const override {return heroTuneFixture.load()||cDevice::HasProgramme();}
     bool HasDecoder() const override {return true;}
     // Explicit synthetic device result; production SNAP uses the same API.
@@ -55,6 +63,7 @@ public:
     }
     cRect CanScaleVideo(const cRect &r,int) override {return r;}
     void ScaleVideo(const cRect &rect) override {
+        heroFixtureRect=rect;
         heroScaled.store(!rect.IsEmpty());
         if(rect.IsEmpty())++heroScaleRestores;
     }
@@ -143,6 +152,7 @@ class TestOsd final : public cOsd {
     bool fixtureGroups=false;
     bool fixtureConflictPreview=false;
     bool fixtureZapReady=false;
+    bool fixtureHeroHole=false,fixtureHeroPending=false;
     bool fixtureHomeCurrent=false;
     const char *fixtureHomeRecordingTitle=nullptr;
     bool fixtureHistoryEpisode=false;
@@ -164,6 +174,10 @@ public:
     void DrawRectangle(int x1,int y1,int x2,int y2,tColor color) override {
         if(visualDir&&x1==0&&y1==0&&x2>=Width()-1&&y2>=Height()-1)
             pendingScreen="unknown";
+        if(heroFrameFixture.load()&&!heroFixtureRect.IsEmpty()&&color==clrTransparent&&
+            x1==heroFixtureRect.X()&&y1==heroFixtureRect.Y()&&
+            x2==x1+heroFixtureRect.Width()-1&&y2==y1+heroFixtureRect.Height()-1)
+            fixtureHeroHole=true;
         cOsd::DrawRectangle(x1,y1,x2,y2,color);
     }
 
@@ -202,6 +216,7 @@ public:
         cOsd::DrawText(x,y,s,fg,bg,font,w,h,alignment);
         identifyScreen(x,y,s);
         if(s&&std::strcmp(s,"Puffer bereit")==0)fixtureZapReady=true;
+        if(heroFrameFixture.load()&&s&&std::strcmp(s,"Senderwechsel …")==0)fixtureHeroPending=true;
         if(s&&std::strcmp(s,"Aufnahmeanteil: 75 %")==0)fixtureConflictPreview=true;
         // Search timer markers are emitted only after the actual OSD flush.
         if(s){
@@ -395,6 +410,9 @@ public:
             fixtureConflictPreview?"fixture_epgsearch_conflict_preview":nullptr,
             fixtureConflictUnavailable?"fixture_native_timer_conflict_unavailable":nullptr,
             fixtureZapReady?"fixture_zap_ready":nullptr,
+            fixtureHeroHole?"fixture_hero_frame_open":nullptr,
+            fixtureHeroPending&&!fixtureHeroHole?"fixture_hero_frame_covered":nullptr,
+            fixtureHeroPending&&fixtureHeroHole?"fixture_hero_frame_invalid":nullptr,
             fixtureHomeCurrent?"fixture_home_current_programme":nullptr,
             fixtureHomeRecordingTitle&&std::strcmp(fixtureHomeRecordingTitle,"fixture_history_series_flushed")==0&&!fixtureHistoryEpisode?nullptr:fixtureHomeRecordingTitle})if(marker){
             if(const char *mode=std::getenv("VDR_SUITEOSD_TIMING")){
@@ -404,6 +422,7 @@ public:
                              mode,marker,static_cast<long long>(ns));
             }
         }
+        fixtureHeroHole=false;fixtureHeroPending=false;
         fixtureTitle=nullptr;fixtureSearch=nullptr;fixtureTimerMenu=nullptr;fixtureHomeAction=nullptr;
         fixtureConflictUnavailable=false;fixtureSchedule=nullptr;fixtureScheduleTimer=nullptr;fixtureGroups=false;fixtureConflictPreview=false;fixtureZapReady=false;fixtureHomeCurrent=false;fixtureHomeRecordingTitle=nullptr;fixtureHistoryEpisode=false;
     }
@@ -459,7 +478,12 @@ class TestOutput final : public cPlugin {
     std::atomic<int> selectedZap{0};
 public:
     bool Service(const char *id,void *data) override {
-        if(!id||!zapFixture.load())return false;
+        if(!id)return false;
+        if(std::strcmp(id,"VaapiVideo-FrameState-v1.0")==0&&heroFrameFixture.load()){
+            if(data)*static_cast<uint64_t *>(data)=heroFrameState.load();
+            return true;
+        }
+        if(!zapFixture.load())return false;
         if(std::strcmp(id,ZAPCACHE_SELECT_V1_0)==0){
             if(data)selectedZap.store(*static_cast<const int *>(data));
             return true;
@@ -482,6 +506,12 @@ public:
         if(std::strcmp(command,"SCRP")==0){
             const bool ok=CheckScraperEpisodeOutputs();
             code=ok?250:550;return ok?"Scraper episode output storage PASS":"Scraper episode output storage FAILED";
+        }
+        if(std::strcmp(command,"ZFRM")==0){
+            if(option&&std::strcmp(option,"on")==0){heroFrameState.store(3);heroFrameFixture.store(true);}
+            if(option&&std::strcmp(option,"ready")==0)heroFrameState.fetch_or(uint64_t{1});
+            if(option&&std::strcmp(option,"off")==0)heroFrameFixture.store(false);
+            code=250;return cString::sprintf("%llu",static_cast<unsigned long long>(heroFrameState.load()));
         }
         if(std::strcmp(command,"ZTUN")==0){
             if(option&&std::strcmp(option,"on")==0)heroTuneFixture.store(true);
