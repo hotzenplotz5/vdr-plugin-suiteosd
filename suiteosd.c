@@ -100,6 +100,73 @@ std::atomic<unsigned long> gProfileRevision{1};
 enum class NativeEpgsearchMenu { None, Search, Conflicts };
 NativeEpgsearchMenu pendingEpgsearchMenu=NativeEpgsearchMenu::None;
 std::string pendingNativeRecording;
+
+// One-shot UI handoff to VDR's actual timer editor. No second timer model;
+// the saved navigation belongs only to the OSD being temporarily replaced.
+struct EpgTimerReturn {
+    suiteosd::Navigation navigation;
+    suiteosd::Timeline timeline;
+    suiteosd::ChannelSchedule schedule;
+    std::string channelId;
+    int channelNumber=0;
+    uint32_t eventId=0;
+    time_t eventStart=0;
+    bool fromHero=false;
+    bool editorPending=true;
+};
+std::unique_ptr<EpgTimerReturn> epgTimerReturn;
+
+class SuiteNativeEpgTimerEditor final : public cMenuEditTimer {
+    bool returnQueued=false;
+public:
+    SuiteNativeEpgTimerEditor(cTimer *timer,bool isNew):cMenuEditTimer(timer,isNew){}
+    ~SuiteNativeEpgTimerEditor() override {
+        if(!returnQueued)epgTimerReturn.reset();
+    }
+    eOSState ProcessKey(eKeys key) override {
+        const auto state=cMenuEditTimer::ProcessKey(key);
+        if(state==osBack||state==osEnd){
+            // The native editor owns confirmation, folder selection, pattern,
+            // remote peers and actual writes. Reopen Suite only after closing it.
+            cMenuEditTimer::AddedTimer();
+            returnQueued=cRemote::CallPlugin("suiteosd");
+            return returnQueued?osEnd:state;
+        }
+        return state;
+    }
+};
+
+cOsdObject *openNativeEpgTimerEditor(const EpgTimerReturn &request)
+{
+    LOCK_TIMERS_WRITE;
+    LOCK_CHANNELS_READ;
+    LOCK_SCHEDULES_READ;
+    const cChannel *channel=nullptr;
+    if(Channels){
+        if(!request.channelId.empty()){
+            for(const auto *ch=Channels->First();ch;ch=Channels->Next(ch)){
+                if(ch->GroupSep())continue;
+                const cString id=ch->GetChannelID().ToString();
+                if(*id&&request.channelId==*id){channel=ch;break;}
+            }
+        }else channel=Channels->GetByNumber(request.channelNumber);
+    }
+    const auto *schedule=channel&&Schedules?Schedules->GetSchedule(channel):nullptr;
+    const auto *event=schedule?schedule->GetEventById(request.eventId):nullptr;
+    if(!event||event->StartTime()!=request.eventStart||event->EndTime()<=time(nullptr))return nullptr;
+    Timers->SetExplicitModify();
+    eTimerMatch match=tmNone;
+    if(auto *existing=Timers->GetMatch(event,&match);existing&&match==tmFull)
+        return new SuiteNativeEpgTimerEditor(existing,false);
+    auto *timer=new cTimer(event);
+    if(Setup.SVDRPPeering&&*Setup.SVDRPDefaultHost)timer->SetRemote(Setup.SVDRPDefaultHost);
+    if(auto *existing=Timers->GetTimer(timer)){
+        delete timer;
+        return new SuiteNativeEpgTimerEditor(existing,false);
+    }
+    return new SuiteNativeEpgTimerEditor(timer,true);
+}
+
 bool nativeRecordingPresent(const std::string &path)
 {
     if(path.empty())return false;
@@ -2114,6 +2181,7 @@ private:
         epgPanel(16,839,1568,55);
         if(timelineDetails){
             printFit(36,851,timelineTimerConfirm?"Aufnahme programmieren":epgDetailCast.active?"Pfeile: Person wählen":"Pfeile: Text scrollen",fontBody,kText,370);
+            if(timelineTimerConfirm)epgKey(470,"Timer bearbeiten",suiteosd::tvGreen);
             if(!timelineTimerConfirm&&!epgDetailCast.active)epgKey(420,"Aufnahme",epgNow);
             if(!timelineTimerConfirm&&!epgDetailCredits.empty())epgKey(910,epgDetailCast.active?"Zurück":"Mitwirkende",0xFF008CFF);
             printFit(1270,851,timelineTimerConfirm?"OK: Bestätigen":epgDetailCast.active?"OK: Person suchen":"OK / Zurück",fontBody,kText,295);
@@ -2610,7 +2678,7 @@ private:
         if(timelineTimerConfirm){
             epgPanel(174,680,1360,80,true);
             printFit(197,696,"Aufnahme programmieren?  OK: Bestätigen  ·  Zurück: Abbrechen",fontBody,kText,1300);
-            printFit(197,728,"VDR verwendet die vorhandenen Timer-Voreinstellungen.",fontSmall,epgMeta,1300);
+            printFit(197,728,"OK: VDR-Voreinstellungen  ·  Grün: vollständiger nativer Timereditor",fontSmall,epgMeta,1300);
         }else if(e->start<=timeline.now&&timeline.now<e->end){
             const int progress=suiteosd::Timeline::Progress(*e,timeline.now);
             fill(175,701,700,709,0xFF245A96);
@@ -2843,6 +2911,46 @@ private:
         notice.clear();
     }
 
+    bool queueTimelineTimerEditor()
+    {
+        const auto *event=timelineSelectedEvent();
+        if(!event||timeline.channel<0||timeline.channel>=int(timeline.channels.size()))return false;
+        auto context=std::make_unique<EpgTimerReturn>();
+        context->eventId=event->id;context->eventStart=event->start;
+        context->channelId=timeline.channels[timeline.channel].nativeId;
+        context->channelNumber=timeline.channels[timeline.channel].number;
+        context->navigation=nav;context->fromHero=timelineFromHero;
+        if(!cRemote::CallPlugin("suiteosd"))return false;
+        context->timeline=std::move(timeline);
+        context->schedule=std::move(channelSchedule);
+        epgTimerReturn=std::move(context);
+        return true;
+    }
+
+    void restoreTimelineAfterEditor(std::unique_ptr<EpgTimerReturn> context)
+    {
+        nav=context->navigation;
+        timeline=std::move(context->timeline);
+        channelSchedule=std::move(context->schedule);
+        timeline.AdoptSnapshot(ReadNativeTimeline(timeline.baseStart));
+        timeline.UpdateClock(time(nullptr));
+        timelineActive=true;
+        timelineFromHero=context->fromHero;
+        timelineGroupPicker=false;
+        seenTimelineRevision=nativeHome.snapshotRevision();
+        if(channelScheduleActive()&&!timeline.channels.empty()){
+            const auto &ch=timeline.channels[timeline.channel];
+            channelSchedule.AdoptSnapshot(ReadChannelSchedule(ch.number,suiteosd::ChannelSchedule::Midnight(time(nullptr))),time(nullptr));
+        }
+        const auto *event=timelineSelectedEvent();
+        const bool sameChannel=!timeline.channels.empty()&&
+            (context->channelId.empty()?timeline.channels[timeline.channel].number==context->channelNumber:
+             timeline.channels[timeline.channel].nativeId==context->channelId);
+        timelineDetails=sameChannel&&event&&event->id==context->eventId&&event->start==context->eventStart;
+        timelineTimerConfirm=false;
+        resetEpgDetail();
+    }
+
     eOSState timelineKey(eKeys base)
     {
         const time_t current=time(nullptr);
@@ -2892,7 +3000,10 @@ private:
         }
         if (timelineDetails) {
             if (timelineTimerConfirm) {
-                if (base == kOk) {
+                if(base==kGreen){
+                    if(queueTimelineTimerEditor())return osEnd;
+                    timelineTimerNotice="Nativer Timereditor nicht verfügbar";
+                }else if (base == kOk) {
                     timelineTimerNotice = createSelectedVdrTimer();
                     timelineTimerConfirm = false;
                 } else if (base == kBack || base == kInfo) {
@@ -8086,7 +8197,9 @@ public:
         nav.section=0;
         seenRecordingRevision=nativeHome.recordingRevision();
         seenProgressRevision=nativeHome.progressRevision();
-        if (!gReplayPersonSearch.empty()) {
+        if(epgTimerReturn&&!epgTimerReturn->editorPending){
+            restoreTimelineAfterEditor(std::move(epgTimerReturn));
+        }else if (!gReplayPersonSearch.empty()) {
             searchFromReplay=true;
             const std::string name=std::exchange(gReplayPersonSearch,"");
             openSearch(name);
@@ -8749,6 +8862,11 @@ public:
     const char *Description() override { return tr(DESCRIPTION); }
     const char *MainMenuEntry() override { return tr("VDR Suite"); }
     cOsdObject *MainMenuAction() override {
+        if(epgTimerReturn&&epgTimerReturn->editorPending){
+            epgTimerReturn->editorPending=false;
+            if(auto *editor=openNativeEpgTimerEditor(*epgTimerReturn))return editor;
+            Skins.QueueMessage(mtWarning,"Sendung nicht mehr im lokalen EPG vorhanden");
+        }
         const auto recording=std::exchange(pendingNativeRecording,std::string{});
         if(!recording.empty()){
             // VDR has destroyed SuiteHome before calling MainMenuAction.

@@ -58,3 +58,16 @@ Die separate Bildschirmtastatur und Ergebnisliste bleiben eigene Seiten;
 der bestehende Vier-Spalten-Aufnahmebrowser behält seine Live-TV-Vorschau.
 Die epgsearch-Konfliktliste selbst und der vollständige Timer-Entwurf
 benötigen noch weitere Gestaltungs-/Integrationsarbeit.
+
+## Vollständiger nativer Timereditor
+
+Aus der EPG-Aufnahmebestätigung öffnet Grün den vorausgefüllten VDR-Editor
+(cMenuEditTimer, nachgewiesen in VDR 2.8.3 und 2.8.4). OK bleibt der bisherige
+Schnellweg mit VDR-Voreinstellungen. Der native Editor bearbeitet Start/Stop,
+VPS, Priorität, Lebensdauer, Datei/Ordner, Wiederholung, Pattern und ggf. Peer.
+Vor Erstellung wird die tatsächliche native Kanal-/Eventidentität neu geprüft;
+vorhandene Timer werden im nativen Editor geöffnet. Keine eigene Timerlogik.
+Ein einmaliger Main-loop-Handoff schließt das SuiteOSD vor Erzeugung des Editors
+und stellt nach Speichern/Abbruch EPG-Ansicht und Auswahl wieder her. Aktualisierte
+Daten werden aus VDR gelesen. Die bestätigte Sendung bleibt maßgeblich;
+falls sie verschwunden ist, wird keine andere Sendung als Detail geöffnet.
