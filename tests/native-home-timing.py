@@ -557,12 +557,17 @@ def measure(mode):
                 assert "/artwork/" in core.movie_request_order[0],core.movie_request_order
                 prior_detail_reads=core.requests.get(f"/api/v1/recordings/rec_{101:032x}",0)
                 assert prior_detail_reads>0,"missing failed detail attempt"
+                cacheable_path=f"/api/v1/recordings/rec_{101:032x}/artwork/"+"a"*32
+                cacheable_reads=core.requests[cacheable_path]
                 core.fail_movie_detail=False
             start=cursor()
             core.update_recordings()
+            stage("poster_revision_cache_hit",start)
             stage("fixture_home_papillon",start)
             with core.lock:
                 assert core.requests.get(f"/api/v1/recordings/rec_{101:032x}",0)>prior_detail_reads
+                assert core.requests[cacheable_path]==cacheable_reads,(cacheable_path,core.requests[cacheable_path],cacheable_reads)
+            print("NATIVE_HOME_REVISION_CACHE PASS exact private poster retained, canonical metadata refreshed",flush=True)
             snap("01c-home-filme-papillon","home")
             start=cursor()
             key("Right");stage("fixture_home_rom",start)

@@ -73,7 +73,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.46-dev";
+static const char *VERSION = "0.9.47-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -1749,7 +1749,8 @@ private:
         unsigned long requestId=0;
     };
     std::map<int,HomeRail> homeRails;
-    unsigned long seenRecordingRevision=0,seenProgressRevision=0,seenProgressScopeRevision=0;
+    unsigned long seenRecordingRevision=0,seenProgressRevision=0,seenProgressScopeRevision=0,seenHomeProfileRevision=0;
+    std::set<int> homeDirtySections;
     struct HomeRead {
         unsigned long id=0;
         int section=-1, offset=0, year=0;
@@ -1774,8 +1775,8 @@ private:
         suiteosd::Artwork poster;
         suiteosd::CoreSearchEvent detail;
         suiteosd::CoreStatus detailStatus,artStatus;
-        std::chrono::steady_clock::time_point fetched{};
-        unsigned long generation=0,revision=0;
+        std::chrono::steady_clock::time_point fetched{},expires{};
+        unsigned long generation=0,revision=0,detailRevision=0;
         unsigned retries=0;
         bool reused=false,metadataOnly=false,detailAttempted=false;
     };
@@ -7211,6 +7212,15 @@ private:
             [&](const auto &old){return old.section==section;}),homeReadQueue.end());
         homeReadQueue.push_back(std::move(request));launchHomeRead();
     }
+    // A queued GET has not read anything yet: it already covers the latest
+    // hint. An active GET may be older; let it finish before requesting its
+    // replacement, coalescing any further hints in the meantime.
+    void invalidateHomeRail(HomeRail &rail,bool profileChanged=false){
+        if(!profileChanged&&rail.loading&&std::any_of(homeReadQueue.begin(),homeReadQueue.end(),
+            [&](const auto &req){return req.id==rail.requestId;}))return;
+        rail.attempted=false;
+        if(profileChanged){rail.loading=false;rail.requestId=0;}
+    }
     void loadHomeRail(int section,bool force=false) {
         if(section<3||section>=suiteosd::Navigation::kSections)return;
         auto &rail=homeRails[section];
@@ -7308,6 +7318,7 @@ private:
         bool changed=false;
         if(rail){
             rail->loading=false;
+            if(result.request.section>=0&&!rail->attempted){launchHomeRead();return false;}
             rail->lastReadFailure=result.status.ok?suiteosd::CoreStatus{}:result.status;
             const auto kind=result.request.kind;
             if(suiteosd::UseNativeHomeHistory(kind,result.status.ok,result.page.historyScope,
@@ -7344,8 +7355,21 @@ private:
                 changed=true;rail->page={};rail->status=result.status;rail->stale=false;*selected=*first=0;
             }
             if(changed&&result.request.section==suiteosd::Navigation::kGenres){
-                auto it=homeRails.find(suiteosd::Navigation::kRecommendation);
-                if(it!=homeRails.end()&&!it->second.loading)it->second.attempted=false;
+                const int s=suiteosd::Navigation::kRecommendation;
+                auto it=homeRails.find(s);
+                if(it!=homeRails.end()){
+                    const auto selected=std::find_if(rail->page.cards.begin(),rail->page.cards.end(),
+                        [&](const auto &card){return card.key==recommendedGenreId;});
+                    if(rail->status.ok&&selected!=rail->page.cards.end()){
+                        recommendedGenreTitle=selected->title;
+                    }else if(!rail->stale){
+                        it->second.attempted=false;it->second.loading=false;it->second.requestId=0;
+                        homeReadQueue.erase(std::remove_if(homeReadQueue.begin(),homeReadQueue.end(),
+                            [s](const auto &req){return req.section==s;}),homeReadQueue.end());
+                        loadHomeRail(s);
+                    }
+                    homeDirtySections.insert(s);
+                }
             }
         }
 
@@ -7364,20 +7388,29 @@ private:
             const int s=suiteosd::Navigation::kRandomFolder;
             auto it=homeRails.find(s);
             if(it!=homeRails.end()){
-                it->second.attempted=false;it->second.loading=false;it->second.requestId=0;
-                homeReadQueue.erase(std::remove_if(homeReadQueue.begin(),homeReadQueue.end(),
-                    [s](const auto &req){return req.section==s;}),homeReadQueue.end());
-                loadHomeRail(s);
+                const auto selected=std::find_if(rail->page.cards.begin(),rail->page.cards.end(),
+                    [&](const auto &card){return card.kind==suiteosd::CoreHomeCard::Kind::Folder&&
+                        card.key==randomFolderKey&&card.count>0;});
+                if(rail->status.ok&&selected!=rail->page.cards.end()){
+                    randomFolderTitle=selected->title;
+                }else if(!rail->stale){
+                    it->second.attempted=false;it->second.loading=false;it->second.requestId=0;
+                    homeReadQueue.erase(std::remove_if(homeReadQueue.begin(),homeReadQueue.end(),
+                        [s](const auto &req){return req.section==s;}),homeReadQueue.end());
+                    loadHomeRail(s);
+                }
+                homeDirtySections.insert(s);
             }
         }
         launchHomeRead();
         if(!changed||!rail)return false;
+        if(result.request.section>=0)homeDirtySections.insert(result.request.section);
         if(!homeCollections.empty())return rail==&homeCollections.back().rail||
             (seriesChanged&&homeCollections.back().kind==suiteosd::HomeKind::Series)||
             (foldersChanged&&homeCollections.back().kind==suiteosd::HomeKind::Root&&!homeCollections.back().key.empty());
         const auto visible=[&](int section){return section>=nav.firstVisibleSection&&
             section<nav.firstVisibleSection+HL::rows;};
-        return visible(result.request.section)||(foldersChanged&&visible(suiteosd::Navigation::kRandomFolder));
+        return std::any_of(homeDirtySections.begin(),homeDirtySections.end(),visible);
     }
     void scheduleSeriesRepair()
     {
@@ -7456,6 +7489,7 @@ private:
                         nav.firstCard[section]=std::clamp(locate(scroll,nav.firstCard[section]),
                             std::max(0,nav.card[section]-HL::columns+1),nav.card[section]);
                         refreshProjectedCollections(rail,suiteosd::HomeKind::Series);
+                        homeDirtySections.insert(section);
                         suiteosd::homeTrace("series_repair_applied");
                     }
                 }
@@ -7482,7 +7516,7 @@ private:
     void invalidatePublicHomePosters(){
         ++homePosterGeneration;++homePosterRevision;cinematicComposites.clear();publicHomePosters.clear();
     }
-    const HomePosterRead *publicHomePoster(const suiteosd::CoreSearchRecording &row) {
+    HomePosterRead *publicHomePoster(const suiteosd::CoreSearchRecording &row) {
         auto it=publicHomePosters.find(homePosterKey(row));
         return it==publicHomePosters.end()?nullptr:&it->second;
     }
@@ -7501,15 +7535,24 @@ private:
                     card.recording.preferredArtworkId.empty())||
                    card.recording.id.rfind("rec_",0)!=0||
                    homePosterJobs.count(homePosterKey(card.recording)))return;
-                const auto *cached=publicHomePoster(card.recording);
+                // Retain already drawn pixels while the authoritative rail
+                // is being refreshed, but never start a job for its old cards
+                // (including cache misses after an eviction).
+                if(!rail.attempted||rail.loading||rail.stale)return;
+                auto *cached=publicHomePoster(card.recording);
                 if(!cached){candidate=&card.recording;return;}
-                // An older compact projection is still drawn while its
-                // authoritative SSE readback is pending. Do not fetch it again
-                // in the new revision. History rows without an explicit ID
-                // can reuse a known exact image and must not bounce against
-                // a neighboring recording rail with an explicit ID.
                 const auto &wanted=card.recording.preferredArtworkId;
-                const bool currentProjection=rail.attempted&&!rail.loading&&!rail.stale;
+                const bool currentProjection=true;
+                // A fresh authorized compact projection confirms the exact
+                // image. Reuse its still-private, unexpired pixels directly
+                // instead of dispatching another job/copy. no-store and
+                // expired images still follow the normal SSE revalidation.
+                if(cached->revision!=homePosterRevision&&!wanted.empty()&&wanted==cached->assetId&&
+                    cached->artStatus.ok&&cached->poster.valid()&&PerfClock::now()<cached->expires){
+                    cached->revision=homePosterRevision;cached->attemptedArtworkIds={wanted};
+                    cached->retries=0;
+                    suiteosd::homeTrace("poster_revision_cache_hit");
+                }
                 const bool unseenExact=!wanted.empty()&&wanted!=cached->assetId&&
                     !cached->attemptedArtworkIds.count(wanted);
                 if(!retry&&currentProjection&&cached->revision==homePosterRevision&&!unseenExact&&
@@ -7518,7 +7561,8 @@ private:
                     retry=&card.recording;
                 if(!stale&&currentProjection&&(cached->revision!=homePosterRevision||unseenExact))stale=&card.recording;
                 if(visible&&!metadata&&currentProjection&&!unseenExact&&cached->revision==homePosterRevision&&
-                   !cached->detailAttempted&&(history||(!wanted.empty()&&!card.recording.canonicalTitle&&!card.recording.title.empty()))&&
+                   (!cached->detailAttempted||cached->detailRevision!=homePosterRevision)&&
+                   (history||(!wanted.empty()&&!card.recording.canonicalTitle&&!card.recording.title.empty()))&&
                    cached->artStatus.http!=401&&cached->artStatus.http!=403)
                     metadata=&card.recording;
             });
@@ -7566,6 +7610,7 @@ private:
             result.retries=retrying?1:0;
             result.metadataOnly=metadataOnly;
             result.detailAttempted=metadataOnly||row.preferredArtworkId.empty();
+            if(result.detailAttempted)result.detailRevision=revision;
             result.requestedArtworkId=row.preferredArtworkId;
             if(!metadataOnly&&!row.preferredArtworkId.empty())result.attemptedArtworkIds.insert(row.preferredArtworkId);
             try {
@@ -7589,14 +7634,14 @@ private:
             auto began=std::chrono::steady_clock::now();
             const auto exact=row.preferredArtworkId.empty()?result.detail.posterArtworkId:row.preferredArtworkId;
             if(!exact.empty()&&cached.asset==exact&&cached.pixels.valid()&&began<cached.expires){
-                result.assetId=exact;result.poster=cached.pixels;result.fetched=began;
+                result.assetId=exact;result.poster=cached.pixels;result.fetched=began;result.expires=cached.expires;
                 result.artStatus={true,0,"Privater Artwork-Cache"};
                 return result;
             }
             result.artStatus=client.publicRecordingArtwork(row,bytes,&result.assetId,cached.asset,&maxAge,{},true,exact);
             if(result.artStatus.ok&&!cached.asset.empty()&&result.assetId==cached.asset&&bytes.empty()){
                 if(std::chrono::steady_clock::now()<cached.expires){
-                    result.poster=cached.pixels;result.fetched=began;
+                    result.poster=cached.pixels;result.fetched=began;result.expires=cached.expires;
                     return result;
                 }
                 began=std::chrono::steady_clock::now();
@@ -7605,7 +7650,8 @@ private:
             if(result.artStatus.ok&&!bytes.empty()){
                 result.poster=suiteosd::CoverHomePoster(suiteosd::LoadArtworkBytes(bytes,std::min(1024,w*2),std::min(1024,h*2)),w,h,0);
                 result.fetched=std::chrono::steady_clock::now();
-                if(!scope.empty())privateArtwork->put(key,{result.assetId,result.poster,began+std::chrono::seconds(maxAge)});
+                if(!scope.empty()&&maxAge>0){result.expires=began+std::chrono::seconds(maxAge);
+                    privateArtwork->put(key,{result.assetId,result.poster,result.expires});}
             }else if(result.artStatus.http==401||result.artStatus.http==403||(result.artStatus.ok&&result.assetId.empty())){
                 privateArtwork->erase(key);
             }
@@ -7651,9 +7697,9 @@ private:
             publicHomePosters.emplace(key,std::move(result));return key;
         }
         auto &cached=old->second;
-        if(cached.revision!=result.revision){cached.attemptedArtworkIds.clear();cached.detailAttempted=false;}
+        if(cached.revision!=result.revision)cached.attemptedArtworkIds.clear();
         cached.revision=result.revision;
-        if(result.detailAttempted)cached.detailAttempted=true;
+        if(result.detailAttempted){cached.detailAttempted=true;cached.detailRevision=result.detailRevision;}
         if(!result.metadataOnly){
             cached.requestedArtworkId=std::move(result.requestedArtworkId);
             cached.retries=result.retries;cached.artStatus=result.artStatus;
@@ -7662,7 +7708,7 @@ private:
         bool changed=false;
         if(denied){
             forgetComposite(cached.poster);cached.poster={};cached.detail={};
-            cached.nativeId.clear();cached.assetId.clear();cached.fetched={};
+            cached.nativeId.clear();cached.assetId.clear();cached.fetched={};cached.expires={};
             cached.detailStatus={};
             if(result.metadataOnly)cached.artStatus=result.detailStatus;
             return key;
@@ -7685,10 +7731,10 @@ private:
                    cached.poster.argb!=result.poster.argb){
                     forgetComposite(cached.poster);cached.poster=std::move(result.poster);changed=true;
                 }
-                cached.assetId=std::move(result.assetId);cached.fetched=result.fetched;
+                cached.assetId=std::move(result.assetId);cached.fetched=result.fetched;cached.expires=result.expires;
             }else if(result.assetId.empty()&&cached.poster.valid()){
                 // An authoritative empty manifest means the image was removed.
-                forgetComposite(cached.poster);cached.poster={};cached.assetId.clear();cached.fetched={};changed=true;
+                forgetComposite(cached.poster);cached.poster={};cached.assetId.clear();cached.fetched={};cached.expires={};changed=true;
             }
         }
         return changed?key:std::string{};
@@ -8443,6 +8489,7 @@ public:
         const auto fontsDone=PerfClock::now();suiteosd::homeTrace("fonts_end");
         nav.section=0;
         seenRecordingRevision=nativeHome.recordingRevision();
+        seenHomeProfileRevision=gProfileRevision.load();
         seenProgressRevision=nativeHome.progressRevision();
         seenProgressScopeRevision=nativeHome.progressScopeRevision();
         if(epgTimerReturn&&!epgTimerReturn->editorPending){
@@ -8493,12 +8540,15 @@ public:
             }
         }
         if(homeDetailPending&&base!=kNone){homeDetailPending=false;invalidateSearchRead();notice.clear();}
+        homeDirtySections.clear();
         bool metadataChanged=false;
-        if(seenRecordingRevision!=nativeHome.recordingRevision()){
+        const bool profileChanged=seenHomeProfileRevision!=gProfileRevision.load();
+        if(profileChanged){seenHomeProfileRevision=gProfileRevision.load();invalidatePublicHomePosters();homeReadQueue.clear();}
+        if(profileChanged||seenRecordingRevision!=nativeHome.recordingRevision()){
             seenRecordingRevision=nativeHome.recordingRevision();metadataChanged=true;
             clearSearchThumbnails();
             ++detailGeneration;recordingDetailImages.clear();detailCastCache.clear();++detailCastSerial;detailPortraitDenied=false;cinematicComposites.clear();recordingMeta.clear();cancelGenreRead();
-            for(auto &entry:homeRails){entry.second.attempted=false;entry.second.loading=false;entry.second.requestId=0;}
+            for(auto &entry:homeRails)invalidateHomeRail(entry.second,profileChanged);
             ++homePosterRevision;
             if(!homeCollections.empty()){
                 auto &collection=homeCollections.back();
@@ -8515,6 +8565,7 @@ public:
             // rails, artwork caches and the native player remain independent.
             for(int section:{suiteosd::Navigation::kContinue,suiteosd::Navigation::kRecent}){
                 homeRails.erase(section);
+                homeDirtySections.insert(section);
                 nav.card[section]=nav.firstCard[section]=0;
             }
             homeReadQueue.erase(std::remove_if(homeReadQueue.begin(),homeReadQueue.end(),
@@ -8531,7 +8582,7 @@ public:
             seenProgressRevision=nativeHome.progressRevision();
             for(int section:{suiteosd::Navigation::kContinue,suiteosd::Navigation::kRecent}){
                 auto it=homeRails.find(section);
-                if(it!=homeRails.end()){it->second.attempted=false;it->second.loading=false;it->second.requestId=0;}
+                if(it!=homeRails.end())invalidateHomeRail(it->second,profileChanged);
             }
         }
         const bool normalHomeChanged=finishHomeRead(homeReadJob);
@@ -8630,8 +8681,9 @@ public:
         }))draw();
         if(homeDashboard){
             const bool any=homeChanged||cardChanged||graphicsChanged||!localKeys.empty()||!posterChanged.empty();
-            if(homeChanged||cardChanged||graphicsChanged||(!homeCollections.empty()&&any))draw();
+            if(cardChanged||graphicsChanged||(!homeCollections.empty()&&any)||profileChanged)draw();
             else {
+                if(homeChanged)loadVisibleHomeRails();
                 // Coalesce simultaneous worker completions into one redraw of
                 // each affected visible rail and a single focus/OSD flush.
                 const bool events=std::any_of(localKeys.begin(),localKeys.end(),[](const auto &k){return k.rfind("epg:",0)==0;});
@@ -8640,7 +8692,7 @@ public:
                 bool changed=false;
                 const int first=nav.firstVisibleSection;
                 for(int section=first;section<first+HL::rows;++section){
-                    bool rail=(logos&&section==0)||(recordings&&section>=3);
+                    bool rail=homeDirtySections.count(section)||(logos&&section==0)||(recordings&&section>=3);
                     if(events&&(section==1||section==2)){
                         const auto &items=section==1?data.now:data.next;
                         const int begin=nav.firstCard[section];
@@ -8660,7 +8712,7 @@ public:
                     }
                     if(rail){redrawHomeRail(section,first,true);changed=true;}
                 }
-                if(changed){drawHomeFocusPanel();flushHomeOsd();}
+                if(changed){drawHomeFocusPanel();scheduleVisibleHomePoster();flushHomeOsd();}
             }
         }
         if(searchChanged&&!searchActive&&base==kNone&&osd){draw();return osContinue;}
