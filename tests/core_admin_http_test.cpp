@@ -754,6 +754,9 @@ int main() {
     assert(!suiteosd::MayRetainHomeProjectionOnError(HomeKind::Continue,503));
     assert(!suiteosd::MayRetainHomeProjectionOnError(HomeKind::Recent,0));
     assert(suiteosd::MayRetainHomeProjectionOnError(HomeKind::New,503));
+    assert(suiteosd::HomeReadStatusText({false,503,"backend_unavailable"})=="Core vorübergehend nicht verfügbar (HTTP 503)");
+    assert(suiteosd::HomeReadStatusText({false,0,"Core-HTTP-Verbindung fehlgeschlagen"})=="Core-HTTP-Verbindung fehlgeschlagen");
+    assert(suiteosd::HomeReadStatusText({false,403,"forbidden"})=="forbidden");
     assert(!suiteosd::MayRetainHomeProjectionOnError(HomeKind::New,403));
     using suiteosd::UseNativeHomeHistory;
     assert(UseNativeHomeHistory(HomeKind::Continue,false,"",0));

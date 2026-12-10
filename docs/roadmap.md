@@ -625,3 +625,7 @@ Core main `6ea58a8a60735864de0333297893e6947079eb40`, `ContinueWatchingApiRuntim
 ### Home width and three sidebar states (0.9.45-dev)
 
 Seven full-size cards hidden/icon state, six expanded; staged Left/Right/Back, native actions and circular channel selection preserved. Layout, preview geometry, visible poster scheduling and native screenshot fixture updated. The seventh movie fixture has a unique rendered color. Unit, CI screenshots and real TV acceptance pending.
+
+### Regression isolation and temporary Core status (0.9.46-dev)
+
+0.9.38 (`aad3bf8`): detail only without known artwork ID; 0.9.39 (`4f415f6`) introduced serial title fallback before image/cache, unchanged in 0.9.40–0.9.42. CI #416 (0.9.43-dev) actual three-resolution `NATIVE_ARTWORK_FIRST PASS`, SSE recovery, 78 captures. Uncontended fixture poster dispatch medians (415→416) HD 4.230→8.720 ms, FHD 8.705→12.842 ms, UHD 30.037→39.401 ms, no measured speedup in that fixture; runner load not controlled. Add explicit held detail response until composed poster pixels are observed, measure actual visible elapsed time, sample all three sidebar states from composited pixels, and assert history episode facts in the actual footer. HTTP 502/503/504 distinguished from transport failure, retain existing scope and SSE contracts. Focus-only sidebar changes avoid full-frame redraw. New CI and hardware results pending.

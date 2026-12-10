@@ -32,6 +32,12 @@ struct CoreStatus {
         return "unclassified";
     }
 };
+// Presentation only: an HTTP response is not a failed network connection.
+inline std::string HomeReadStatusText(const CoreStatus &status) {
+    if(status.http==502||status.http==503||status.http==504)
+        return "Core vorübergehend nicht verfügbar (HTTP "+std::to_string(status.http)+")";
+    return status.message.empty()?"Daten vorübergehend nicht verfügbar":status.message;
+}
 struct CoreItem {
     std::string id;
     std::string name;

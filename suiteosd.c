@@ -73,7 +73,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.45-dev";
+static const char *VERSION = "0.9.46-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -1745,6 +1745,7 @@ private:
         suiteosd::CoreStatus status;
         bool attempted = false;
         bool stale = false, loading = false;
+        suiteosd::CoreStatus lastReadFailure;
         unsigned long requestId=0;
     };
     std::map<int,HomeRail> homeRails;
@@ -7307,6 +7308,7 @@ private:
         bool changed=false;
         if(rail){
             rail->loading=false;
+            rail->lastReadFailure=result.status.ok?suiteosd::CoreStatus{}:result.status;
             const auto kind=result.request.kind;
             if(suiteosd::UseNativeHomeHistory(kind,result.status.ok,result.page.historyScope,
                     result.page.total,result.request.localHistory)){
@@ -7337,7 +7339,7 @@ private:
                 if(*selected<*first)*first=*selected;
                 if(*selected>=*first+HL::columns)*first=*selected-HL::columns+1;
             }else if(rail->status.ok&&suiteosd::MayRetainHomeProjectionOnError(result.request.kind,result.status.http)){
-                changed=!rail->stale;rail->stale=true;
+                changed=true;rail->stale=true;
             }else{
                 changed=true;rail->page={};rail->status=result.status;rail->stale=false;*selected=*first=0;
             }
@@ -7694,7 +7696,7 @@ private:
     void drawCoreCards(const HomeRail &rail,int first,int selected,int y,bool focus,bool moreCard=false,bool history=false) {
         if(!rail.status.ok){
             print(homeLeft(),y+58,(!rail.attempted||rail.loading)?"Wird geladen …":
-                rail.status.message.empty()?"Daten vorübergehend nicht verfügbar":rail.status.message,fontSmall,kMuted,940);
+                suiteosd::HomeReadStatusText(rail.status),fontSmall,kMuted,940);
             return;
         }
         if(rail.page.cards.empty()&&!(moreCard&&rail.page.hasMore)){
@@ -7765,14 +7767,21 @@ private:
         if(section==2){drawPrograms(2,y,"Was läuft als nächstes",data.next);return;}
         auto it=homeRails.find(section);
         if(section==suiteosd::Navigation::kNew&&(it==homeRails.end()||!it->second.status.ok)){
-            drawRecordings(y);return;
+            drawRecordings(y);
+            if(it!=homeRails.end()&&it->second.status.http>=500)
+                printFit(homeLeft()+520,y+4,suiteosd::HomeReadStatusText(it->second.status),fontCinemaMeta,kMuted,700);
+            return;
         }
         auto title=homeRailTitle(section);
         if(it!=homeRails.end()&&it->second.page.historyScope=="local")
             title=section==suiteosd::Navigation::kRecent?"Zuletzt lokal fortgesetzt":"Weiterschauen · Lokal";
         cinematicHeading(y,title);
-        if(it!=homeRails.end()&&it->second.stale)
-            print(homeLeft()+520,y+4,"Wird aktualisiert …",fontCinemaMeta,kMuted,440);
+        if(it!=homeRails.end()){
+            const auto &rail=it->second;
+            if(rail.stale||(rail.page.historyScope=="local"&&rail.lastReadFailure.http>=500))
+                printFit(homeLeft()+520,y+4,rail.loading||rail.lastReadFailure.message.empty()?"Wird aktualisiert …":
+                    suiteosd::HomeReadStatusText(rail.lastReadFailure),fontCinemaMeta,kMuted,std::max(1,HL::railRight-homeLeft()-530));
+        }
         static const HomeRail empty;
         drawCoreCards(it==homeRails.end()?empty:it->second,nav.firstCard[section],nav.card[section],y,
             !nav.sideFocused&&nav.section==section,true,suiteosd::IsPersonalHistory(homeRailKind(section)));
@@ -7977,7 +7986,7 @@ private:
         if(!right)return;
         // Reuse the expanded background for sidebar patches in icon mode.
         // The narrow solid band needs no third full-resolution raster.
-        if(nav.IconSidebar())fill(0,71,right-1,899,suiteosd::webSurface);
+        fill(0,71,right-1,899,suiteosd::webSurface);
         for(int i=0;i<int(kSidebar.size());++i){
             const int y=112+i*suiteosd::Navigation::kSidebarStep;
             const bool selected=nav.sideFocused&&nav.sideIndex==i;
@@ -8001,7 +8010,7 @@ private:
         const int row=section-first;
         if(row<0||row>=HL::rows)return;
         if(clearRow){
-            const int x0=X(homeLeft()-12),x1=X(HL::railRight-9);
+            const int x0=X(std::max(cinematicSidebarWidth(),homeLeft()-12)),x1=X(HL::railRight-9);
             const int y0=Y(HL::headingY(row)),y1=Y(HL::headingY(row+1));
             drawCinemaImage(*homeBackgroundRegion(x0,y0,x1-x0,y1-y0),x0,y0);
         }
@@ -8061,7 +8070,7 @@ private:
     bool animateHeroChannels(int previous,bool forward){
         if(!osd||previous==nav.card[0])return false;
         suiteosd::PerfStage prep("hero_prep_begin","hero_prep_end");
-        const int x0=X(homeLeft()-12),x1=X(HL::railRight-9);
+        const int x0=X(std::max(cinematicSidebarWidth(),homeLeft()-12)),x1=X(HL::railRight-9);
         const int y0=Y(HL::top),y1=Y(HL::headingY(1));
         const int w=x1-x0,h=y1-y0;
         if(w<=0||h<=0)return false;
@@ -8087,7 +8096,7 @@ private:
         if(!osd||std::abs(first-previousFirst)!=1)return false;
         suiteosd::PerfStage prep("rows_prep_begin","rows_prep_end");
         if(previousFirst==0||first==0)restoreLivePreview();
-        const int x0=X(homeLeft()-12),x1=X(HL::railRight-9);
+        const int x0=X(std::max(cinematicSidebarWidth(),homeLeft()-12)),x1=X(HL::railRight-9);
         const int y0=Y(HL::top),y1=Y(HL::viewportBottom);
         const int step=Y(HL::headingY(1))-y0;
         const int w=x1-x0,h=y1-y0;
@@ -8834,6 +8843,12 @@ public:
             previous.sideIndex!=nav.sideIndex||previous.card!=nav.card||previous.firstCard!=nav.firstCard;
         if(direction==suiteosd::Direction::Select||hadNotice){draw();return osContinue;}
         if(!changed&&!railLoaded)return osContinue;
+        if(osd&&previous.sideFocused&&nav.sideFocused&&previous.SidebarState()==nav.SidebarState()&&
+           previous.sideIndex!=nav.sideIndex&&!railLoaded){
+            // Icon focus changes only redraw the sidebar and footer; the
+            // current video plane, rail cards and cached artwork stay intact.
+            drawHomeNotice();drawCinematicSidebar();flushHomeOsd();return osContinue;
+        }
         if(previous.section==0&&nav.section==0&&!previous.sideFocused&&!nav.sideFocused&&
            (direction==suiteosd::Direction::Left||direction==suiteosd::Direction::Right)&&
            !(key&k_Repeat)&&animateHeroChannels(previous.card[0],direction==suiteosd::Direction::Right))return osContinue;

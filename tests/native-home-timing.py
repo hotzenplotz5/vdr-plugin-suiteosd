@@ -67,6 +67,8 @@ class Core(http.server.ThreadingHTTPServer):
         self.fail_movie_detail = False
         self.movie_request_order = []
         self.movie_detail_attempted = threading.Event()
+        self.movie_detail_blocked = threading.Event()
+        self.movie_detail_release = threading.Event()
         self.corrected_details = 0
         self.timer_fixture = None
     def update_recordings(self):
@@ -174,6 +176,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 with self.server.lock:
                     fail_movie=self.server.fail_movie_detail and rid==f"rec_{101:032x}"
                 if fail_movie:
+                    self.server.movie_detail_blocked.set()
+                    self.server.movie_detail_release.wait(12)
                     reply({"code":"backend_unavailable"},503)
                     self.server.movie_detail_attempted.set()
                     return
@@ -471,10 +475,13 @@ def measure(mode):
             key("0")
             stage("fixture_visual_home_program",visual_start)
             snap("01-home","home")
-            key("Up");snap("01g-home-sidebar-icons","home")
-            key("Left");snap("01h-home-sidebar-expanded","home")
-            key("Right");snap("01i-home-sidebar-icons-return","home")
-            key("Right");snap("01j-home-sidebar-hidden-return","home")
+            def sidebar_key(name,expected,capture):
+                start=cursor();key(name);stage("fixture_home_sidebar_"+expected,start);snap(capture,"home")
+            sidebar_key("Up","icons","01g-home-sidebar-icons")
+            sidebar_key("Left","expanded","01h-home-sidebar-expanded")
+            sidebar_key("Right","icons","01i-home-sidebar-icons-return")
+            sidebar_key("Right","hidden","01j-home-sidebar-hidden-return")
+            print("NATIVE_SIDEBAR_PIXELS PASS hidden, icons, expanded, staged return",flush=True)
             key("Green");snap("03-epg-horizontal","horizontal")
             # Exercise a real group change against the fixture's native VDR
             # channels.conf (ARD und ZDF contains exactly two channels).
@@ -533,8 +540,15 @@ def measure(mode):
             visual_start=cursor()
             key("0");stage("fixture_visual_home_program",visual_start)
             start=cursor()
+            entered=time.monotonic_ns()
             for _ in range(6):key("Down")
             stage("fixture_movie_posters_flushed",start)
+            with cv:
+                visible=next(ns for _,s,ns in traces[start:] if s=="fixture_movie_posters_flushed")
+            assert core.movie_detail_blocked.wait(15),"deferred detail request not reached"
+            assert not core.movie_detail_attempted.is_set(),"detail returned before visible poster fixture"
+            print(f"NATIVE_ARTWORK_WHILE_DETAIL_BLOCKED PASS visible_ms={(visible-entered)/1e6:.3f} {args.size}",flush=True)
+            core.movie_detail_release.set()
             # The first Papillon detail failed while its exact artwork was
             # displayed. Existing SSE invalidation must recover the title
             # in the same OSD/cache without a new navigation key.

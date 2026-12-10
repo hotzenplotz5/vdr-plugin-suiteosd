@@ -261,3 +261,7 @@ Geprüfter Web-Owner `web/frontend/home-live-hero.js`: `selectOffset`, `neighbor
 ## Umfangskorrektur des Maintainers (07.12.2026)
 
 Home-Rail-Parität gilt für Live-TV, EPG und Recording-Discovery/Historie; Musik- und Bilder-Home-Rails sind ausdrücklich nicht Teil der TV-Abnahme. Eigene Sidebar-Einstiege erhalten: Musik über natives `mp3`-MainMenuAction (VDR `cRemote::CallPlugin`), Bilder über die vorhandene native `image_next`-Galerie. Die bisherige Galerie-/Karussellansicht bleibt erhalten. Keine Änderung der Webfrontend-Funktionen. Keine Home-Katalogabfragen dieser Addons. Abnahme: beide Einstiege per D-Pad/OK; bei nicht geladenem optionalem Plugin verständlicher Hinweis, bei vorhandenem Plugin dessen bestehender Menü-/Player-Owner; keine Duplizierung. Reale VDR-/TV-Abnahme offen.
+
+### 10.12.2026 Home presentation correction
+
+Explicit Core device history DTOs (`ContinueWatchingApiRuntime.cpp`, `6ea58a8`) supply flat title/subtitle and recording identity. The existing recording-detail contract provides canonical series title, season, episode and episode name. Home title/caption now uses these canonical details for both history rails without changing progress, resume or scope. Exact artwork precedes optional detail and keeps existing private cache, SSE and native playback owner. Sidebar hidden/icon/expanded is a TV-specific navigation adaptation; seven/six columns with unchanged portrait aspect. Native CI screenshot/real TV acceptance pending.

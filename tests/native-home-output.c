@@ -131,6 +131,7 @@ class TestOsd final : public cOsd {
     bool fixtureZapReady=false;
     bool fixtureHomeCurrent=false;
     const char *fixtureHomeRecordingTitle=nullptr;
+    bool fixtureHistoryEpisode=false;
     bool fixtureConflictUnavailable=false;
     // Sample actual composited dirty rectangles from RenderPixmaps(), not
     // draw calls or HTTP/worker counters. Keep the last displayed pixels.
@@ -230,6 +231,9 @@ public:
                 else if(std::strcmp(s,"Rom")==0)fixtureHomeRecordingTitle="fixture_home_rom";
                 else if(std::strcmp(s,"Battlestar Galactica")==0)fixtureHomeRecordingTitle="fixture_history_series_flushed";
             }
+            if(y==(suiteosd::HomeLayout::viewportBottom+5)*Height()/900&&
+               std::strncmp(s,"S02 E05 · Der Bauernhof",std::strlen("S02 E05 · Der Bauernhof"))==0)
+                fixtureHistoryEpisode=true;
             if(x==(suiteosd::HomeLayout::left+14)*Width()/1600&&y==858*Height()/900){
                 if(std::strcmp(s,"OK: Details")==0)fixtureHomeAction="fixture_home_next_hint";
                 else if(std::strcmp(s,"OK: Live-TV")==0)fixtureHomeAction="fixture_home_live_hint";
@@ -318,6 +322,13 @@ public:
             if(!pendingScreen.empty())screen=std::move(pendingScreen);
             pendingScreen.clear();visualDrawn=false;
             if(Active())lastVisualOsd=this;
+            if(screen=="home"&&frameW>0&&frameH>0&&frame.size()==size_t(frameW)*frameH){
+                const auto pixel=[&](int x,int y){return frame[size_t(y*frameH/900)*frameW+x*frameW/1600];};
+                const auto a=pixel(10,890),b=pixel(150,890);
+                if(a==suiteosd::webBackground&&b==suiteosd::webBackground)suiteosd::homeTrace("fixture_home_sidebar_hidden");
+                else if(a==suiteosd::webSurface&&b==suiteosd::webBackground)suiteosd::homeTrace("fixture_home_sidebar_icons");
+                else if(a==suiteosd::webSurface&&b==suiteosd::webSurface)suiteosd::homeTrace("fixture_home_sidebar_expanded");
+            }
             if(screen=="home"&&visualHomeProgram){
                 suiteosd::homeTrace("fixture_visual_home_program");
                 visualHomeProgram=false;
@@ -371,7 +382,7 @@ public:
             fixtureConflictUnavailable?"fixture_native_timer_conflict_unavailable":nullptr,
             fixtureZapReady?"fixture_zap_ready":nullptr,
             fixtureHomeCurrent?"fixture_home_current_programme":nullptr,
-            fixtureHomeRecordingTitle})if(marker){
+            fixtureHomeRecordingTitle&&std::strcmp(fixtureHomeRecordingTitle,"fixture_history_series_flushed")==0&&!fixtureHistoryEpisode?nullptr:fixtureHomeRecordingTitle})if(marker){
             if(const char *mode=std::getenv("VDR_SUITEOSD_TIMING")){
                 const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
                     std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -380,7 +391,7 @@ public:
             }
         }
         fixtureTitle=nullptr;fixtureSearch=nullptr;fixtureTimerMenu=nullptr;fixtureHomeAction=nullptr;
-        fixtureConflictUnavailable=false;fixtureSchedule=nullptr;fixtureScheduleTimer=nullptr;fixtureGroups=false;fixtureConflictPreview=false;fixtureZapReady=false;fixtureHomeCurrent=false;fixtureHomeRecordingTitle=nullptr;
+        fixtureConflictUnavailable=false;fixtureSchedule=nullptr;fixtureScheduleTimer=nullptr;fixtureGroups=false;fixtureConflictPreview=false;fixtureZapReady=false;fixtureHomeCurrent=false;fixtureHomeRecordingTitle=nullptr;fixtureHistoryEpisode=false;
     }
 };
 class TestProvider final : public cOsdProvider {
