@@ -1592,6 +1592,8 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
     size_t begin=0,end=n;
     if(history){
         if(stringOf(root.get(),"backendId")!=backend||n>100)return invalid();
+        const auto scope=stringOf(root.get(),"historyScope");
+        if(scope=="account"||scope=="device")next.historyScope=scope;
         next.total=n;begin=std::min(n,size_t(offset));end=std::min(n,begin+size_t(limit));
         next.nextOffset=int(end);next.hasMore=end<n;
     }else{

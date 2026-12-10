@@ -121,12 +121,23 @@ std::string matchNativeRecording(const CoreSearchRecording &recording, const std
                                  const std::vector<std::string> &nativeNames);
 
 enum class HomeKind { Continue, Recent, New, Genres, Genre, Folders, Root, Movies, Series, MovieCollection };
-// A device's playback history is never the global VDR resume projection.
+// Server history and native VDR resume are distinct, explicitly labelled sources.
 inline bool IsPersonalHistory(HomeKind kind) {
     return kind==HomeKind::Continue||kind==HomeKind::Recent;
 }
 inline bool MayRetainHomeProjectionOnError(HomeKind kind,long http) {
     return !IsPersonalHistory(kind)&&http!=401&&http!=403;
+}
+// A confirmed shared account is authoritative even when empty. Device-only
+// playback can use VDR's actual local resume. Old Core responses without a
+// scope keep their nonempty history; an empty/unavailable response must not
+// make native VDR playback unusable.
+inline bool UseNativeHomeHistory(HomeKind kind,bool coreOk,const std::string &scope,
+                                 std::int64_t total,bool localCollection=false) {
+    if(!IsPersonalHistory(kind))return false;
+    if(localCollection||!coreOk)return true;
+    if(scope=="account")return false;
+    return (kind==HomeKind::Continue&&scope=="device")||total==0;
 }
 struct CoreSeriesHierarchy {
     bool available=false;
@@ -156,6 +167,7 @@ struct CoreHomePage {
     std::int64_t total = 0;
     int nextOffset = 0;
     bool hasMore = false;
+    std::string historyScope; // account, device, local (native projection), or empty (older Core)
 };
 // Only Home card presentation groups movies. Raw recording pages remain
 // available to the native recording browser and all recording actions.
@@ -177,7 +189,7 @@ inline bool SameHomeCards(const std::vector<CoreHomeCard> &a,const std::vector<C
     return true;
 }
 inline bool SameHomePage(const CoreHomePage &a,const CoreHomePage &b){
-    return a.total==b.total&&a.nextOffset==b.nextOffset&&a.hasMore==b.hasMore&&SameHomeCards(a.cards,b.cards);
+    return a.total==b.total&&a.nextOffset==b.nextOffset&&a.hasMore==b.hasMore&&a.historyScope==b.historyScope&&SameHomeCards(a.cards,b.cards);
 }
 struct DevicePairing {
     std::string origin, requestId, userCode, token, state;

@@ -1098,7 +1098,10 @@ class NativeHomeCache {
         void ChannelChange(const cChannel *) override {owner.nativeChanged.store(true);}
         void ChannelSwitch(const cDevice *,int number,bool live) override {if(live&&number>0)owner.nativeChanged.store(true);}
         void Recording(const cDevice *,const char *,const char *,bool) override {owner.recordingChanged.store(true);}
-        void Replaying(const cControl *,const char *,const char *,bool) override {owner.nativeChanged.store(true);}
+        void Replaying(const cControl *,const char *,const char *,bool on) override {
+            owner.nativeChanged.store(true);
+            if(!on)owner.progressEvent.store(true); // native VDR resume changed, independent of Core
+        }
     public:
         explicit StatusMonitor(NativeHomeCache &cache):owner(cache){}
     } monitor{*this};
@@ -1587,6 +1590,7 @@ private:
         int section=-1, offset=0, year=0;
         suiteosd::HomeKind kind=suiteosd::HomeKind::New;
         std::string origin,profile,key;
+        bool localHistory=false;
     };
     struct HomeReadback { HomeRead request; suiteosd::CoreStatus status; suiteosd::CoreHomePage page; };
     suiteosd::DispatchFuture<HomeReadback> homeReadJob,homeSeriesJob;
@@ -1622,6 +1626,7 @@ private:
         HomeRail rail;
         int offset=0,selected=0,first=0;
         std::vector<int> previous;
+        bool localHistory=false;
     };
     std::vector<HomeCollection> homeCollections;
     Recording homeDetailRecording;
@@ -6589,9 +6594,26 @@ private:
             card.recording.backendId="default";card.recording.nativeId=rec.fileName;
             card.subtitle=recordingDate(rec.start);return card;
         };
-        // History belongs exclusively to the current Core playback actor.
-        if(suiteosd::IsPersonalHistory(kind))return false;
-        if(kind==HomeKind::New){
+        // Project VDR's existing resume files only. Do not write, import or
+        // masquerade as a Core account history. Also works with the native
+        // recordings menu / output plugin, without a Suite device profile.
+        if(suiteosd::IsPersonalHistory(kind)){
+            LOCK_RECORDINGS_READ;
+            const char *last=kind==HomeKind::Recent?cReplayControl::LastReplayed():nullptr;
+            if(Recordings)for(const auto &rec:data.recordings){
+                if(kind==HomeKind::Recent&&(!last||rec.fileName!=last))continue;
+                const auto *r=Recordings->GetByName(rec.fileName.c_str());
+                if(!r)continue;
+                const int resume=r->GetResume();const double fps=r->FramesPerSecond();
+                if(resume<=0||!std::isfinite(fps)||fps<=0)continue;
+                const int duration=r->LengthInSeconds();
+                const auto position=static_cast<std::int64_t>(resume/fps);
+                if(position<=0||(duration>0&&position>=duration))continue;
+                auto card=recordingCard(rec);
+                card.position=position;card.duration=duration>0?duration:-1;
+                cards.push_back(std::move(card));
+            }
+        }else if(kind==HomeKind::New){
             for(const auto &rec:data.recordings)cards.push_back(recordingCard(rec));
         }else if(kind==HomeKind::Folders||kind==HomeKind::Root){
             suiteosd::RecordingBrowser browser;
@@ -6622,6 +6644,7 @@ private:
             }
         }else return false;
         page={};page.total=cards.size();
+        if(suiteosd::IsPersonalHistory(kind))page.historyScope="local";
         const int first=std::clamp(offset,0,int(cards.size()));
         const int end=(kind==HomeKind::Genres||(kind==HomeKind::Folders&&key.empty()))?int(cards.size()):std::min(first+12,int(cards.size()));
         for(int i=first;i<end;++i)page.cards.push_back(std::move(cards[i]));
@@ -6653,6 +6676,7 @@ private:
         const auto cancel=detailCancel;
         job=suiteosd::dispatchAsync("rail_submit",[request,cancel]{
             HomeReadback result;result.request=request;
+            if(request.localHistory)return result;
             suiteosd::CoreAdminClient client(request.origin);
             suiteosd::DeviceCredential saved;
             if(!suiteosd::loadDeviceProfile(request.profile,client.origin(),saved)||!client.setDeviceCredential(saved)){
@@ -6677,11 +6701,11 @@ private:
         };
         launch(homeReadJob,false);launch(homeSeriesJob,true);
     }
-    void queueHomeRead(HomeRail &rail,int section,suiteosd::HomeKind kind,const std::string &key,int offset){
+    void queueHomeRead(HomeRail &rail,int section,suiteosd::HomeKind kind,const std::string &key,int offset,bool localHistory=false){
         rail.attempted=true;rail.loading=true; // keep the existing projection visible during normal readback
         rail.requestId=++homeReadSerial;
         HomeRead request;request.id=rail.requestId;request.section=section;
-        request.kind=kind;request.key=key;request.offset=offset;request.year=currentYear();
+        request.kind=kind;request.key=key;request.offset=offset;request.year=currentYear();request.localHistory=localHistory;
         request.origin=gCoreUrl;request.profile=deviceProfilePath();
         if(section>=0)homeReadQueue.erase(std::remove_if(homeReadQueue.begin(),homeReadQueue.end(),
             [&](const auto &old){return old.section==section;}),homeReadQueue.end());
@@ -6766,7 +6790,7 @@ private:
     void loadHomeCollection(HomeCollection &collection) {
         collection.rail.page={};collection.rail.status={};
         collection.selected=collection.first=0;
-        queueHomeRead(collection.rail,-1,collection.kind,collection.key,collection.offset);
+        queueHomeRead(collection.rail,-1,collection.kind,collection.key,collection.offset,collection.localHistory);
     }
 
     bool finishHomeRead(suiteosd::DispatchFuture<HomeReadback> &job){
@@ -6784,8 +6808,21 @@ private:
         bool changed=false;
         if(rail){
             rail->loading=false;
-            if(!result.status.ok&&result.status.http==0&&result.status.message=="Keine Geräteanmeldung"&&
-                nativeHomePage(result.request.kind,result.request.key,result.request.offset,result.page))
+            const auto kind=result.request.kind;
+            if(suiteosd::UseNativeHomeHistory(kind,result.status.ok,result.page.historyScope,
+                    result.page.total,result.request.localHistory)){
+                suiteosd::CoreHomePage local;
+                if(nativeHomePage(kind,result.request.key,result.request.offset,local)){
+                    // Never replace a successful old Core history by an empty
+                    // native fallback. A confirmed device-only Continue uses
+                    // VDR's resume even when it is empty (native completion).
+                    if(!result.status.ok||result.request.localHistory||local.total>0||
+                       (kind==suiteosd::HomeKind::Continue&&result.page.historyScope=="device")){
+                        result.page=std::move(local);result.status={true,0,"Lokaler VDR"};
+                    }
+                }
+            }else if(!result.status.ok&&result.status.http==0&&result.status.message=="Keine Geräteanmeldung"&&
+                nativeHomePage(kind,result.request.key,result.request.offset,result.page))
                 result.status={true,0,"Lokaler VDR"};
             if(result.status.ok){
                 changed=!rail->status.ok||rail->stale||!suiteosd::SameHomePage(rail->page,result.page);
@@ -7198,7 +7235,10 @@ private:
         if(section==suiteosd::Navigation::kNew&&(it==homeRails.end()||!it->second.status.ok)){
             drawRecordings(y);return;
         }
-        cinematicHeading(y,homeRailTitle(section));
+        auto title=homeRailTitle(section);
+        if(it!=homeRails.end()&&it->second.page.historyScope=="local")
+            title=section==suiteosd::Navigation::kRecent?"Zuletzt lokal fortgesetzt":"Weiterschauen · Lokal";
+        cinematicHeading(y,title);
         if(it!=homeRails.end()&&it->second.stale)
             print(homeLeft()+520,y+4,"Wird aktualisiert …",fontCinemaMeta,kMuted,440);
         static const HomeRail empty;
@@ -7206,7 +7246,8 @@ private:
             !nav.sideFocused&&nav.section==section,true);
     }
     bool openHomeRecording(const suiteosd::CoreHomeCard &card,bool resume,bool history=false) {
-        homeHistoryDetail=history;
+        const bool local=card.recording.id.empty()&&!card.recording.nativeId.empty();
+        homeHistoryDetail=history&&!local;
         if(card.recording.nativeId.empty()&&card.recording.id.rfind("rec_",0)==0){
             SearchRead request;request.detail=true;request.home=true;request.resume=resume;request.history=history;
             request.position=card.position;request.recording=card.recording;
@@ -7222,7 +7263,8 @@ private:
         // Recent playback starts at the beginning unless an explicit Continue
         // card supplied the current actor's position. Never inherit another
         // account's global VDR resume file from a history card.
-        homeResumeSeconds=history?(resume?std::max<std::int64_t>(0,card.position):0):(resume?card.position:-1);
+        // Native cards use the exact VDR frame resume, not rounded seconds.
+        homeResumeSeconds=local?-1:history?(resume?std::max<std::int64_t>(0,card.position):0):(resume?card.position:-1);
         notice.clear();return true;
     }
     eOSState playHomeRecording(bool fromStart=false) {
@@ -7320,6 +7362,8 @@ private:
         }else if(rail.page.hasMore){
             HomeCollection c;
             c.kind=homeRailKind(s);c.title=homeRailTitle(s);
+            c.localHistory=rail.page.historyScope=="local";
+            if(c.localHistory)c.title=suiteosd::Navigation::kRecent==s?"Zuletzt lokal fortgesetzt":"Weiterschauen · Lokal";
             if(s==suiteosd::Navigation::kRecommendation)c.key=recommendedGenreId;
             if(s==suiteosd::Navigation::kRandomFolder)c.key=randomFolderKey;
             loadHomeCollection(c);homeCollections.push_back(std::move(c));
@@ -7895,7 +7939,7 @@ public:
                 auto &collection=homeCollections.back();
                 if(collection.kind==suiteosd::HomeKind::Series)loadHomeRail(suiteosd::Navigation::kSeries);
                 else if(collection.kind==suiteosd::HomeKind::Root&&!collection.key.empty())loadHomeRail(suiteosd::Navigation::kFolders);
-                else queueHomeRead(collection.rail,-1,collection.kind,collection.key,collection.offset);
+                else queueHomeRead(collection.rail,-1,collection.kind,collection.key,collection.offset,collection.localHistory);
             }
         }
         const bool progressScopeChanged=seenProgressScopeRevision!=nativeHome.progressScopeRevision();

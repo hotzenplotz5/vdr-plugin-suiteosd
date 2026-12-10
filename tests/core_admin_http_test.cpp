@@ -753,6 +753,21 @@ int main() {
     assert(!suiteosd::MayRetainHomeProjectionOnError(HomeKind::Recent,0));
     assert(suiteosd::MayRetainHomeProjectionOnError(HomeKind::New,503));
     assert(!suiteosd::MayRetainHomeProjectionOnError(HomeKind::New,403));
+    using suiteosd::UseNativeHomeHistory;
+    assert(UseNativeHomeHistory(HomeKind::Continue,false,"",0));
+    assert(UseNativeHomeHistory(HomeKind::Continue,true,"device",7));
+    assert(UseNativeHomeHistory(HomeKind::Continue,true,"device",0));
+    assert(!UseNativeHomeHistory(HomeKind::Continue,true,"account",0));
+    assert(!UseNativeHomeHistory(HomeKind::Recent,true,"account",0));
+    assert(!UseNativeHomeHistory(HomeKind::Recent,true,"device",1));
+    assert(UseNativeHomeHistory(HomeKind::Recent,true,"device",0));
+    assert(UseNativeHomeHistory(HomeKind::Continue,true,"",0));
+    assert(!UseNativeHomeHistory(HomeKind::Continue,true,"",1));
+    assert(UseNativeHomeHistory(HomeKind::Continue,true,"account",10,true));
+    assert(!UseNativeHomeHistory(HomeKind::New,false,"",0));
+    suiteosd::CoreHomePage localScope,sharedScope;
+    localScope.historyScope="local";sharedScope.historyScope="account";
+    assert(!suiteosd::SameHomePage(localScope,sharedScope));
     suiteosd::CoreRecordingProgress progress;
     assert(reopened.publicRecordingProgress(imageRow,progress).ok&&progress.revision==7&&
         progress.hasProgress&&progress.positionSeconds==120&&progress.durationSeconds==3600&&progress.playbackAccountRevision==3);

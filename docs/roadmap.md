@@ -553,3 +553,19 @@ persönliche Projektion. Continue übernimmt die bestätigte Position auch
 in der paginierten History-Ansicht; Recent startet ohne globale fremde
 Resume-Position. Regression der Fehler-/History-Klassifikation ergänzt;
 reale Konto-Umschaltung, TV-Redraw und Replay-Abnahme offen.
+
+
+### HISTORY – native Wiedergabe ohne Benutzerbindung
+
+Die bisher entfernte native Resume-Projektion ist wieder verfügbar und
+explizit als lokal markiert. Kein Core-/Benutzerkonto für die lokale
+VDR-Wiedergabe nötig. Bei bestätigter Gerätehistorie verwendet Continue
+die vorhandene VDR-Resume-Datei; eine bestätigte gemeinsame Account-Historie
+bleibt dagegen maßgeblich, auch wenn sie leer ist. Bei älteren Core-Versionen
+oder nicht erreichbarem Core ist die vorhandene native Resume-Projektion
+separat erkennbar. Lokale Cards verändern beim normalen Fortsetzen nicht
+die native Frame-Position. Native Wiedergabe-Ende invalidiert die Home-Rails
+über den bestehenden VDR-Statuscallback. Ohne Core ist nur die letzte
+lokal fortsetzbare Aufnahme als Recent belegbar; keine vollständige
+Recent-Historie und keine erfundene Abschlussbeobachtung. Keine neue
+Datenbank und keine Übertragung lokaler Resume-Dateien in ein Benutzerkonto.
