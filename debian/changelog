@@ -1,3 +1,9 @@
+vdr-plugin-suiteosd (0.9.50~dev) unstable; urgency=medium
+
+  * Keep the native hero placeholder until the optional output-provider confirms a fresh video commit in the new stream generation.
+
+ -- VDR-Suite contributors <noreply@github.com>  Thu, 10 Dec 2026 20:30:00 +0100
+
 vdr-plugin-suiteosd (0.9.49~dev) unstable; urgency=medium
 
   * Tune the settled Home hero channel using the native VDR owner while keeping the OSD and its scaled video slot; coalesce rapid navigation and retain optional ZapCache.

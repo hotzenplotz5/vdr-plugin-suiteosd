@@ -55,6 +55,23 @@ int main()
         zap.Select(2,1,now);assert(zap.Take(2,4,true,now+Zap::dwell)==0&&!zap.pending());
         zap.Select(2,1,now);zap.Cancel();assert(!zap.pending());
     }
+    {
+        using Gate=suiteosd::HeroFrameGate;
+        Gate gate;
+        const auto now=Gate::Clock::time_point{};
+        gate.Arm(2,0,now);assert(!gate.Blocked(2)); // old/other provider
+        gate.Arm(2,3,now);assert(gate.Blocked(2)&&gate.Fast(2,now));
+        assert(!gate.Refresh(2,3)&&gate.Blocked(2)); // old picture
+        assert(!gate.Refresh(2,4)&&gate.Blocked(2)); // new generation, no frame
+        assert(!gate.Refresh(2,0)&&gate.Blocked(2)); // temporary unavailable
+        assert(!gate.Fast(2,now+std::chrono::seconds(3))&&gate.Blocked(2));
+        assert(gate.Refresh(2,5)&&!gate.Blocked(2)); // fresh new commit
+        gate.Arm(3,5,now);gate.Arm(4,6,now); // superseded switch
+        assert(!gate.Blocked(3)&&gate.Blocked(4));
+        assert(!gate.Refresh(4,7)&&gate.Blocked(4)); // previous generation
+        assert(gate.Refresh(4,9)&&!gate.Blocked(4));
+        gate.Arm(3,9,now);assert(gate.Refresh(1,9)&&!gate.Blocked(3)); // external switch
+    }
     using namespace suiteosd;
     struct Pixels {std::vector<uint32_t> argb;bool valid()const{return !argb.empty();}};
     // Real cache invalidation must retain the exact visible fallback node

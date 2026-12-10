@@ -1,5 +1,9 @@
 # Suite-OSD – Roadmap
 
+## ZAP.4 – Fresh-frame gate (0.9.50-dev)
+
+User's real-TV feedback on 0.9.49-dev: brief held picture during extremely fast zapping. VAAPIVideo intentionally retains its scanout framebuffer across BeginStreamSwitch; VDR channel-number readback alone cannot identify the new picture. Optional read-only `VaapiVideo-FrameState-v1.0` from the VAAPIVideo fork reports generation and fresh non-synthetic accepted visible video commit. SuiteOSD keeps the existing opaque logo in the hero slot until the generation differs from the pre-switch readback and has a fresh commit. No fixed extra delay, video-plane change, black frame, audio change or decoder flush. Fast native idle dispatch bounded to two seconds; afterward ordinary idle readback continues without revealing an unproven picture. Missing service before switching retains existing behavior. A newer switch replaces the gate; external channel change invalidates it. Fullscreen OK, EPG, rails and history remain unchanged. Continuous-motion and audio-prime delays remain separate; this is not physical TV scanout evidence. UNIT/BUILD/CI/PACKAGE/REAL-VDR acceptance pending; ZAP.4 directional prefetch work remains open.
+
 ## OSD.16 / ZAP.3 – native bewegte Live-TV-Vorschau (0.9.49-dev)
 
 Basis: VAAPIVideo-Hardwarevergleich [61090b3](https://github.com/hotzenplotz5/vdr-plugin-vaapivideo/commit/61090b3a9de5dbb6d7e336ea03a559bdf5d2cb0e): 69,9 ms mittlerer erster DRM-Commit bei sieben Puffertreffern, 171,3 ms über alle acht Wechsel. Das ist keine Messung der gesamten OSD- oder TV-Latenz.

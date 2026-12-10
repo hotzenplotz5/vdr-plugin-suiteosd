@@ -4,6 +4,7 @@
 #include "vendor/zapcache/zapcache_service.h"
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 
 namespace suiteosd {
 
@@ -36,6 +37,37 @@ public:
         const int result = target_;
         Cancel();
         return result;
+    }
+};
+
+// Optional output-provider evidence. The low bit marks a fresh accepted video
+// commit; all other bits identify the stream generation. No guessed delay.
+class HeroFrameGate {
+public:
+    using Clock = std::chrono::steady_clock;
+private:
+    int channel_ = 0;
+    std::uint64_t before_ = 0;
+    Clock::time_point fastUntil_{};
+public:
+    void Cancel() { channel_=0;before_=0; }
+    void Arm(int channel,std::uint64_t before,Clock::time_point now) {
+        Cancel();
+        if(channel>0&&before>=2){
+            channel_=channel;before_=before>>1;
+            fastUntil_=now+std::chrono::seconds(2);
+        }
+    }
+    bool Blocked(int channel) const { return channel_>0&&channel_==channel; }
+    bool Fast(int channel,Clock::time_point now) const { return Blocked(channel)&&now<fastUntil_; }
+    bool Refresh(int current,std::uint64_t state) {
+        if(!channel_)return false;
+        if(current!=channel_){Cancel();return true;}
+        if((state&1)&&((state>>1)!=before_)&&(state>>1)>0){
+            Cancel();return true;
+        }
+        // Missing/old/unready readback never proves a new video frame.
+        return false;
     }
 };
 

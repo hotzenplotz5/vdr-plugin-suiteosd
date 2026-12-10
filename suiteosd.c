@@ -73,7 +73,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.49-dev";
+static const char *VERSION = "0.9.50-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -1709,6 +1709,7 @@ private:
     suiteosd::Timeline timeline;
     suiteosd::ZapSelection zapSelection;
     suiteosd::HeroZap heroZap;
+    suiteosd::HeroFrameGate heroFrameGate;
     std::chrono::steady_clock::time_point nextZapRead{};
     suiteosd::SettingsNavigation settingsNav;
     bool settingsActive = false;
@@ -2189,13 +2190,31 @@ private:
     static bool zapService(const char *id,void *data){
         return cPluginManager::CallFirstService(id,data);
     }
-    bool heroZapActive() const {
+    bool heroVideoVisible() const {
         const auto *device=cDevice::PrimaryDevice();
         return osd&&gLivePreviewEnabled&&scaledDevice&&scaledDevice==device&&scaledForHome&&
             !(device->Replaying()&&!device->Transferring())&&
             !searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&
             !recordingDetails&&!homeProgrammeDetails&&!detailGalleryActive&&!hierarchyEditActive&&
-            !metadataEditActive&&!genreEditActive&&homeHeroVisible()&&!nav.sideFocused&&nav.section==0;
+            !metadataEditActive&&!genreEditActive&&homeHeroVisible();
+    }
+    bool heroZapActive() const {return heroVideoVisible()&&!nav.sideFocused&&nav.section==0;}
+    std::uint64_t heroFrameState() const {
+        std::uint64_t state=0;
+        if(!cPluginManager::CallFirstService("VaapiVideo-FrameState-v1.0",&state))return 0;
+        return state;
+    }
+    void refreshHeroFrame(){
+        const int current=cDevice::CurrentChannel();
+        if(!heroFrameGate.Blocked(current)){
+            heroFrameGate.Refresh(current,0);
+            return;
+        }
+        if(!heroVideoVisible()||homeAnimation.strip)return;
+        if(heroFrameGate.Refresh(current,heroFrameState())){
+            suiteosd::homeTrace("hero_frame_ready");
+            drawHomeLivePanel();flushHomeOsd();
+        }
     }
     void dispatchHeroZap(){
         const auto *p=heroProgramme(0);
@@ -2206,6 +2225,7 @@ private:
         // Query uses VDR's ordinary LIVEPRIORITY selection without detaching
         // receivers; SwitchTo is the sole mutating owner (as for ordinary OK).
         drawHomeLivePanel();flushHomeOsd();
+        const auto previousFrame=heroFrameState();
         bool switched=false;
         {
             suiteosd::SlowScope slow("SERVICE","hero_channel_switch");
@@ -2215,6 +2235,8 @@ private:
                 switched=Channels->SwitchTo(number);
         }
         if(switched&&cDevice::CurrentChannel()==number){
+            heroFrameGate.Arm(number,previousFrame,suiteosd::HeroFrameGate::Clock::now());
+            heroFrameGate.Refresh(number,heroFrameState());
             // Preserve the negotiated slot through the stream boundary. No
             // fullscreen intermediate, no decoder/receiver owned by SuiteOSD.
             if(scaledDevice==cDevice::PrimaryDevice()&&scaledDevice&&!scaledRect.IsEmpty())
@@ -5197,9 +5219,10 @@ private:
         const auto &current=*selected;
         const auto &next=nav.card[0]<int(data.next.size())?data.next[nav.card[0]]:current;
         const bool tuned=current.channelNumber==cDevice::CurrentChannel();
+        const bool awaitingFrame=tuned&&heroFrameGate.Blocked(current.channelNumber);
         const int vx=HL::videoX(expanded,icons),vy=top+8;
         fill(vx,vy,vx+HL::videoW-1,vy+HL::videoH-1,suiteosd::webSurface);
-        if(tuned&&!railDrawPixmap&&y==HL::top&&scaledDevice&&!scaledRect.IsEmpty())
+        if(tuned&&!awaitingFrame&&!railDrawPixmap&&y==HL::top&&scaledDevice&&!scaledRect.IsEmpty())
             osd->DrawRectangle(scaledRect.X(),scaledRect.Y(),scaledRect.X()+scaledRect.Width()-1,
                 scaledRect.Y()+scaledRect.Height()-1,clrTransparent);
         else {
@@ -5208,7 +5231,7 @@ private:
                 auto art=logo;suiteosd::OpaqueArtwork(art,suiteosd::webSurface);
                 drawCinemaImage(art,X(vx+HL::videoW/2)-art.width/2,Y(vy+HL::videoH/2)-art.height/2);
             }
-            if(!tuned)printFit(vx+12,vy+HL::videoH-28,heroZap.pending()?"Senderwechsel …":"OK: Live ansehen",fontSmall,kText,HL::videoW-24);
+            if(awaitingFrame||!tuned)printFit(vx+12,vy+HL::videoH-28,awaitingFrame||heroZap.pending()?"Senderwechsel …":"OK: Live ansehen",fontSmall,kText,HL::videoW-24);
         }
         const int tx=vx+HL::videoW+12,tw=HL::heroX(expanded,icons)+HL::heroW(expanded,icons)-tx-12;
         printFit(tx,top+9,current.channel,fontBody,kFocus,tw);
@@ -8454,7 +8477,7 @@ private:
 public:
     explicit cSuiteHome(NativeHomeCache &cache):nativeHome(cache){suiteosd::homeTrace("menu_enter");nativeHome.opened();}
     bool NeedsFastResponse() override {
-        if(homeAnimation.strip||heroZap.pending())return true;
+        if(homeAnimation.strip||heroZap.pending()||(heroVideoVisible()&&heroFrameGate.Fast(cDevice::CurrentChannel(),suiteosd::HeroFrameGate::Clock::now())))return true;
         if(cOsdObject::NeedsFastResponse())return true; // existing ImageNext animation
         if(!osd)return false;
         const bool dashboard=!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
@@ -8602,6 +8625,7 @@ public:
         if(base==kNone&&osd){
             refreshZapStatus();
             if(!homeAnimation.strip&&heroZap.pending())dispatchHeroZap();
+            refreshHeroFrame();
         }
         if(base==kNone&&!homeAnimation.strip&&osd&&gLivePreviewEnabled&&!searchActive&&!photosActive&&!settingsActive&&!timelineActive){
             const bool home=!recordingsActive;
