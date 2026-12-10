@@ -39,3 +39,11 @@ VDR-Voreinstellungen; ein vollständiger Timereditor ist noch nicht umgesetzt.
 Der vorhandene isolierte VDR-Test wurde um echte EPG-Tasten, Timer-LSTT,
 externes DELT, unveränderte Auswahl und die vier Farbtastenpixel erweitert.
 Testergebnis und reale TV-Abnahme getrennt nachweisen.
+
+## Sendergruppen
+
+Taste 0 öffnet die native Gruppenübersicht. Links die tatsächlichen VDR-
+Gruppentrenner und Trefferanzahlen, rechts die zugehörigen Sender/Logos.
+Pfeile, OK und Zurück bedienen Auswahl und Vorschau; 0 blättert innerhalb
+des Auswahlmenüs weiter. Die Filterung bleibt bei der vorhandenen EPG-
+Gruppenlogik. Keine erfundenen Favoriten und keine Änderung der Kanalliste.

@@ -1673,6 +1673,9 @@ private:
     suiteosd::DispatchFuture<TimelineRefresh> timelineRefreshJob;
     unsigned long seenTimelineRevision=0;
     bool timelineFromHero = false;
+    bool timelineGroupPicker=false;
+    int timelineGroupCursor=0, timelineGroupChannelFirst=0;
+    bool timelineGroupPreviewFocus=false;
     suiteosd::ChannelSchedule channelSchedule;
     std::vector<std::string> channelScheduleArtworkKeys;
     bool timelineDetails = false;
@@ -2147,7 +2150,7 @@ private:
         print(168, 143, formatTime(timeline.visibleStart) + " – " +
               formatTime(end) + (timeline.dayPage ? "  ·  Nächste 24h" : "  ·  Aktuelle 24h"),
               fontSmall, kFocus);
-        print(1065, 145, "0: Gruppe  ·  Blau: Ansicht", fontSmall, kMuted);
+        print(1065,145,"0: Sendergruppen  ·  Blau: Ansicht",fontSmall,epgMeta);
     }
 
     int timelineX(time_t stamp, int trackX, int trackWidth) const
@@ -2658,7 +2661,7 @@ private:
         const auto &ch=timeline.channels[timeline.channel];
         drawChannelLogo(ch,150,90,98,55);
         print(266,94,std::to_string(ch.number)+" · "+ch.name,fontTitle,kText,1050);
-        print(1190,105,"Links/Rechts: Sender",fontSmall,kMuted,380);
+        printFit(1120,105,"Links/Rechts: Sender  ·  0: Gruppe",fontSmall,epgMeta,440);
         const int firstDay=std::max(0,std::min(channelSchedule.day-2,int(channelSchedule.days.size())-7));
         for(int i=firstDay;i<std::min(firstDay+7,int(channelSchedule.days.size()));++i){
             const int x=150+(i-firstDay)*202;
@@ -2708,8 +2711,58 @@ private:
         drawTimelineDetails();
         drawSidebar();
     }
+    void drawTimelineGroups()
+    {
+        fill(0,0,1599,899,epgBackground);
+        epgHeader("Sendergruppen");
+        epgPanel(149,100,540,65);
+        print(170,117,"VDR-Sendergruppen",fontLarge,kText,500);
+        const int groupFirst=std::max(0,timelineGroupCursor-8);
+        for(int i=groupFirst;i<std::min(groupFirst+9,int(timeline.groups.size()));++i){
+            const int y=178+(i-groupFirst)*68;
+            const auto count=std::count_if(timeline.allChannels.begin(),timeline.allChannels.end(),
+                [&](const auto &ch){return timeline.InGroup(ch,i);});
+            epgPanel(149,y,540,60,i==timelineGroupCursor&&!timelineGroupPreviewFocus);
+            printFit(170,y+15,timeline.groups[i],fontBody,kText,410);
+            printFit(596,y+15,std::to_string(count),fontBody,epgMeta,75);
+        }
+        epgPanel(704,100,864,65,timelineGroupPreviewFocus);
+        if(timelineGroupCursor>=0&&timelineGroupCursor<int(timeline.groups.size()))
+            printFit(724,117,timeline.groups[timelineGroupCursor],fontLarge,kText,810);
+        int matched=0,drawn=0;
+        for(const auto &ch:timeline.allChannels){
+            if(!timeline.InGroup(ch,timelineGroupCursor))continue;
+            if(matched++<timelineGroupChannelFirst)continue;
+            if(drawn>=9)continue;
+            const int y=178+drawn++*68;
+            epgPanel(704,y,864,60);
+            printFit(725,y+17,std::to_string(ch.number),fontBody,epgMeta,78);
+            drawChannelLogo(ch,802,y+8,78,43);
+            printFit(896,y+17,ch.name,fontBody,kText,650);
+        }
+        if(!matched)print(724,190,"Keine Sender in dieser Gruppe",fontBody,epgMeta);
+        else printFit(724,799,std::to_string(timelineGroupChannelFirst+1)+"–"+
+            std::to_string(std::min(matched,timelineGroupChannelFirst+9))+" / "+std::to_string(matched),
+            fontSmall,epgMeta,810);
+        epgPanel(16,839,1568,55);
+        printFit(36,851,"Pfeile: Gruppe / Senderliste",fontBody,kText,700);
+        print(805,851,"OK: Gruppe übernehmen",fontBody,kText,430);
+        print(1320,851,"Zurück: Abbrechen",fontBody,kText,240);
+        drawSidebar();
+    }
+
+    void openTimelineGroups()
+    {
+        timelineGroupPicker=true;
+        timelineGroupCursor=timeline.groupIndex;
+        timelineGroupChannelFirst=0;
+        timelineGroupPreviewFocus=false;
+    }
+
     void drawTimeline()
     {
+        if(timelineGroupPicker){drawTimelineGroups();return;}
+        if(timelineDetails){drawTimelineDetails();drawSidebar();return;}
         if(channelScheduleActive()){drawChannelSchedule();return;}
         fill(0,0,1599,899,epgBackground);
         drawTimelineHeader();
@@ -2775,6 +2828,7 @@ private:
         seenTimelineRevision=nativeHome.snapshotRevision();
         timeline = ReadNativeTimeline();
         timelineActive = true;
+        timelineGroupPicker=false;
         if(heroChannel>0){
             timeline.Reset(time(nullptr),heroChannel);
             timeline.view=suiteosd::Timeline::View::Channel;
@@ -2793,6 +2847,31 @@ private:
     {
         const time_t current=time(nullptr);
         const bool minuteChanged=current/60!=timeline.now/60;
+        if(timelineGroupPicker){
+            if(base==kNone)return osContinue;
+            const int groups=int(timeline.groups.size());
+            if(base==kBack)timelineGroupPicker=false;
+            else if(base==kOk){
+                const auto day=channelSchedule.days.empty()?0:channelSchedule.days[channelSchedule.day];
+                timeline.SelectGroup(timelineGroupCursor);
+                timelineGroupPicker=false;
+                if(channelScheduleActive())loadChannelSchedule(day);
+            }else if(base==kLeft)timelineGroupPreviewFocus=false;
+            else if(base==kRight)timelineGroupPreviewFocus=true;
+            else if(base==kUp||base==kDown||base==k0){
+                const int step=base==kUp?-1:1;
+                if(timelineGroupPreviewFocus&&base!=k0){
+                    const int count=int(std::count_if(timeline.allChannels.begin(),timeline.allChannels.end(),
+                        [&](const auto &ch){return timeline.InGroup(ch,timelineGroupCursor);}));
+                    timelineGroupChannelFirst=std::clamp(timelineGroupChannelFirst+step,0,std::max(0,count-9));
+                }else if(groups){
+                    timelineGroupCursor=base==k0?(timelineGroupCursor+1)%groups:
+                        std::clamp(timelineGroupCursor+step,0,groups-1);
+                    timelineGroupChannelFirst=0;
+                }
+            }else return osContinue;
+            draw();return osContinue;
+        }
         // Freeze the displayed event while its details/confirmation are
         // open. Never retarget a timer because the clock crossed a boundary.
         if(base==kNone){
@@ -2848,7 +2927,7 @@ private:
                 break;
             }
             case kBlue: clearChannelScheduleArtwork();timeline.NextView();break;
-            case k0: timeline.CycleGroup();loadChannelSchedule(day);break;
+            case k0: openTimelineGroups();break;
             case kInfo: case kOk: case kRed: case kRecord:
                 if(channelSchedule.Selected()){
                     resetEpgDetail();timelineDetails=true;timelineTimerNotice.clear();
@@ -2889,7 +2968,7 @@ private:
             if(channelScheduleActive())loadChannelSchedule();
             break;
         case k0:
-            timeline.CycleGroup();
+            openTimelineGroups();
             break;
         case kUp:
             if (timeline.view == suiteosd::Timeline::View::Vertical)
@@ -7895,7 +7974,7 @@ public:
         if(!osd)return false;
         const bool dashboard=!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
         const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
-        const bool pending=(timelineActive&&!timelineDetails&&timelineRefreshJob.valid())||detailGalleryJob.valid()||hierarchyEditJob.valid()||metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||seriesRepairJob.valid()||!homePosterJobs.empty()||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
+        const bool pending=(timelineActive&&!timelineDetails&&!timelineGroupPicker&&timelineRefreshJob.valid())||detailGalleryJob.valid()||hierarchyEditJob.valid()||metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||seriesRepairJob.valid()||!homePosterJobs.empty()||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
             ((dashboard||searchActive)&&searchJob.valid())||
             (searchActive&&(searchPublicArtJob.valid()||searchPublicPortraitJob.valid()||searchThumbJob.valid()))||
             (recordingDetail&&(detailJob.valid()||detailArtworkJob.valid()||portraitJob.valid()))||

@@ -120,6 +120,13 @@ int main()
     assert(grouped.channels.size() == 1);
     grouped.CycleGroup();
     assert(grouped.GroupLabel() == "Alle Sender" && grouped.channels.size() == 4);
+    grouped.SelectGroup(2);
+    assert(grouped.GroupLabel()=="Private"&&grouped.channels[0].number==3);
+    grouped.SelectGroup(99);
+    assert(grouped.GroupLabel()=="Private");
+    grouped.SelectGroup(0);
+    assert(grouped.channels[grouped.channel].number==3);
+    assert(grouped.InGroup(grouped.channels[grouped.channel],2));
 
     ChannelSchedule schedule;
     const auto today=ChannelSchedule::Midnight(now);

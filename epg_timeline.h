@@ -133,28 +133,36 @@ struct Timeline {
                 for(auto &e:row.events)if(e.id==id&&e.start==start)e.timerScheduled=true;
     }
 
-    void CycleGroup()
+    bool InGroup(const TimelineChannel &ch,int index) const
     {
-        if (groups.size() <= 1) return;
+        return index>=0&&index<int(groups.size())&&(index==0||
+            (ch.group.empty()?"Weitere Sender":ch.group)==groups[index]);
+    }
+
+    void SelectGroup(int index)
+    {
+        if(index<0||index>=int(groups.size())||index==groupIndex)return;
         const int previouslyTuned = channel >= 0 && channel < int(channels.size())
                                     ? channels[channel].number : 0;
-        groupIndex = (groupIndex + 1) % int(groups.size());
+        const auto nativeId=channel>=0&&channel<int(channels.size())?channels[channel].nativeId:std::string{};
+        groupIndex=index;
         channels.clear();
-        const std::string &filter = groups[groupIndex];
-        for (const TimelineChannel &ch : allChannels) {
-            const std::string name = ch.group.empty() ? "Weitere Sender" : ch.group;
-            if (groupIndex == 0 || name == filter)
-                channels.push_back(ch);
-        }
+        for(const auto &ch:allChannels)
+            if(InGroup(ch,groupIndex))channels.push_back(ch);
         channel = 0;
         firstChannel = 0;
         for (int i = 0; i < int(channels.size()); ++i)
-            if (channels[i].number == previouslyTuned) {
+            if (nativeId.empty()?channels[i].number==previouslyTuned:channels[i].nativeId==nativeId) {
                 channel = i;
                 break;
             }
         PickAt(focusTime);
         KeepVisible();
+    }
+
+    void CycleGroup()
+    {
+        if(!groups.empty())SelectGroup((groupIndex+1)%int(groups.size()));
     }
 
     std::string GroupLabel() const
