@@ -1,5 +1,6 @@
 #include <algorithm>
 #include "../home_layout.h"
+#include "../home_perf.h"
 #include "../web_palette.h"
 #include "../vendor/zapcache/zapcache_service.h"
 #include <atomic>
