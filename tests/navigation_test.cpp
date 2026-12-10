@@ -1,3 +1,5 @@
+#include "../zapcache_selection.h"
+#include <cstring>
 #include "../navigation.h"
 #include "../home_cache.h"
 #include <cassert>
@@ -6,6 +8,37 @@
 
 int main()
 {
+    // Exact optional ZapCache ABI, no VDR or tuner required in this unit test.
+    {
+        suiteosd::ZapSelection selection;
+        std::vector<int> calls;
+        bool present=false;
+        ZapCacheChannels_v1_0 readback{};
+        auto service=[&](const char *id,void *data){
+            if(std::strcmp(id,ZAPCACHE_SELECT_V1_0)==0){
+                calls.push_back(*static_cast<int *>(data));return present;
+            }
+            assert(std::strcmp(id,ZAPCACHE_CHANNELS_V1_0)==0);
+            *static_cast<ZapCacheChannels_v1_0 *>(data)=readback;return present;
+        };
+        selection.Select(2,service);
+        assert(!selection.available()&&selection.state()==suiteosd::ZapSelection::State::None);
+        selection.Select(2,service);assert(calls.size()==1);
+        selection.Select(0,service);assert(calls.size()==1);
+        present=true;
+        selection.Select(3,service);assert(selection.available());
+        readback.count=2;readback.channels[0]={2,1,true,false};readback.channels[1]={3,2,false,false};
+        assert(selection.Refresh(service)&&selection.state()==suiteosd::ZapSelection::State::Tuned);
+        readback.channels[1].ready=true;
+        assert(selection.Refresh(service)&&selection.state()==suiteosd::ZapSelection::State::Buffered);
+        assert(!selection.Refresh(service));
+        readback.channels[1].device=0;
+        assert(selection.Refresh(service)&&selection.state()==suiteosd::ZapSelection::State::None);
+        selection.Select(4,service);
+        assert(selection.state()==suiteosd::ZapSelection::State::None);
+        selection.Select(0,service);
+        assert((calls==std::vector<int>{2,3,4,0}));
+    }
     using namespace suiteosd;
     struct Pixels {std::vector<uint32_t> argb;bool valid()const{return !argb.empty();}};
     // Real cache invalidation must retain the exact visible fallback node

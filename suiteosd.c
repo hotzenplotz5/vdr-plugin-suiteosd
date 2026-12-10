@@ -5,6 +5,7 @@
  * This is not a cSkin replacement or an embedded HTML/video player.
  */
 #include "navigation.h"
+#include "zapcache_selection.h"
 #include "home_cache.h"
 #include "home_perf.h"
 #include <sys/resource.h>
@@ -69,7 +70,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.35-dev";
+static const char *VERSION = "0.9.36-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -1522,6 +1523,8 @@ private:
     cFont *fontSmall = nullptr;
     suiteosd::Navigation nav;
     suiteosd::Timeline timeline;
+    suiteosd::ZapSelection zapSelection;
+    std::chrono::steady_clock::time_point nextZapRead{};
     suiteosd::SettingsNavigation settingsNav;
     bool settingsActive = false;
     std::string settingsNotice;
@@ -1984,12 +1987,55 @@ private:
         return "EPG";
     }
 
+    static bool zapService(const char *id,void *data){
+        return cPluginManager::CallFirstService(id,data);
+    }
+    int desiredZapChannel() const {
+        if(!osd||searchActive||photosActive||settingsActive||recordingsActive||
+           recordingDetails||homeProgrammeDetails||detailGalleryActive||hierarchyEditActive||
+           metadataEditActive||genreEditActive||!homeCollections.empty()||nav.sideFocused)return 0;
+        int number=0;
+        if(timelineActive){
+            if(!timelineDetails&&timeline.channel>=0&&timeline.channel<int(timeline.channels.size()))
+                number=timeline.channels[timeline.channel].number;
+        }else if(nav.section==0){
+            if(const auto *p=heroProgramme(0))number=p->channelNumber;
+        }
+        return number==cDevice::CurrentChannel()?0:number;
+    }
+    void syncZapSelection(){
+        const int number=desiredZapChannel();
+        if(number==zapSelection.channel())return;
+        zapSelection.Select(number,zapService);
+        nextZapRead=std::chrono::steady_clock::now()+std::chrono::milliseconds(500);
+    }
+    void drawZapStatus(int number,int x,int y,int w){
+        if(number<=0||number!=zapSelection.channel())return;
+        switch(zapSelection.state()){
+        case suiteosd::ZapSelection::State::Buffered:
+            printFit(x,y,"Puffer bereit",fontSmall,0xFF86EFACu,w);break;
+        case suiteosd::ZapSelection::State::Tuned:
+            printFit(x,y,"Vorgetunt",fontSmall,kMuted,w);break;
+        default:break;
+        }
+    }
+    void refreshZapStatus(){
+        syncZapSelection();
+        if(!zapSelection.available()||homeAnimation.strip||
+           std::chrono::steady_clock::now()<nextZapRead)return;
+        nextZapRead=std::chrono::steady_clock::now()+std::chrono::milliseconds(500);
+        if(!zapSelection.Refresh(zapService))return;
+        if(timelineActive)draw();
+        else if(homeHeroVisible()){drawHomeLivePanel();flushHomeOsd();}
+    }
     void drawTimelineHeader()
     {
         fill(0, 0, 1600, 77, kSurface);
         print(33, 24, "VDR Suite", fontLarge, kText, 226);
         print(276, 24, "EPG Zeitleiste", fontLarge);
         print(1250, 25, "Jetzt " + formatTime(time(nullptr)), fontBody, kMuted);
+        if(timeline.channel>=0&&timeline.channel<int(timeline.channels.size()))
+            drawZapStatus(timeline.channels[timeline.channel].number,970,25,255);
         panel(149, 88, 1418, 96, false, kSurface);
         print(168, 96, std::string(ViewLabel(timeline.view)) +
               "  ·  Kanäle " +
@@ -2484,6 +2530,8 @@ private:
         fill(0,0,1600,77,kSurface);
         print(33,24,"VDR Suite",fontLarge,kText,226);
         print(276,24,"Senderprogramm",fontLarge,kText,700);
+        if(timeline.channel>=0&&timeline.channel<int(timeline.channels.size()))
+            drawZapStatus(timeline.channels[timeline.channel].number,1080,25,400);
         if(timeline.channels.empty()){
             print(160,220,"Keine Sender vorhanden",fontBody,kMuted);
             print(160,849,"Blau: Ansicht · Zurück",fontSmall,kText);drawSidebar();return;
@@ -4615,6 +4663,7 @@ private:
         for(int i=0;i<2&&i<int(lines.size());++i)
             printFit(tx,top+128+i*21,lines[i]+(i==1&&lines.size()>2?"…":""),fontSmall,kText,tw);
         printFit(tx,top+174,next.time,fontCinemaMeta,kMuted,tw);
+        if(focused(1))drawZapStatus(current.channelNumber,tx,top+220,tw);
         cinemaProgress(vx,top+HL::liveH-15,HL::videoW,
             HL::progressPercent(current.start,current.end,time(nullptr)));
     }
@@ -7489,6 +7538,7 @@ private:
         suiteosd::SlowScope slow("RENDER","suite_osd",50000);
         if (!osd)
             return;
+        syncZapSelection();
         destroyHomeAnimation(); // mode transitions never retain a temporary strip
         suiteosd::PerfStage render("draw_begin","draw_end");
         ++fullDraws;
@@ -7680,6 +7730,7 @@ public:
     {
         suiteosd::SlowScope slow("MENU","suite_close",50000);
         suiteosd::PerfStage closing("close_begin","close_end");
+        zapSelection.Select(0,zapService);
         destroyHomeAnimation();
         isyslog("suiteosd: HOME_PERF warm=%d first_flush_us=%lld initial_epg_resolved_us=%lld initial_epg_cards=%d initial_epg_pixel_cards=%d full_draws=%llu flushes=%llu flush_us=%llu dpad_samples=%llu dpad_total_us=%llu dpad_max_us=%llu native_hits=%llu native_misses=%llu scraper_calls=%llu scraper_us=%llu native_completed=%llu native_pixel_bytes=%zu private_pixel_bytes=%zu",
             int(warmOpen),firstFrameUs,initialRailsUs,initialExpected,initialPixelCards,fullDraws,flushes,flushUs,keySamples,keyUs,keyMaxUs,
@@ -7798,6 +7849,7 @@ public:
         // the work after it. Its old frame does not count as this key's flush.
         keyPending=dpad;
         if(keyPending)keyAt=keyReceived;
+        if(base==kNone&&osd)refreshZapStatus();
         if(base==kNone&&!homeAnimation.strip&&osd&&gLivePreviewEnabled&&!searchActive&&!photosActive&&!settingsActive&&!timelineActive){
             const bool home=!recordingsActive;
             const bool wantsPreview=home?(homeHeroVisible()&&!recordingDetails&&!homeProgrammeDetails):
@@ -8137,6 +8189,7 @@ public:
         const eOSState result = action(nav.Move(direction, count(target), suiteosd::Navigation::kHomeVisibleCards));
         if (result != osContinue)
             return result;
+        syncZapSelection();
         loadVisibleHomeRails();
         scheduleVisibleHomePoster();
         const bool changed=previous.section!=nav.section||previous.sideFocused!=nav.sideFocused||

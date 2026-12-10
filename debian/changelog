@@ -1,3 +1,9 @@
+vdr-plugin-suiteosd (0.9.36~dev) unstable; urgency=medium
+
+  * Integrate optional ZapCache channel selection and native buffer status in Home and EPG.
+
+ -- VDR-Suite contributors <noreply@github.com>  Thu, 10 Dec 2026 06:45:00 +0100
+
 vdr-plugin-suiteosd (0.9.35~dev) unstable; urgency=medium
 
   * Add a native per-channel calendar-day EPG with visible landscape artwork and direct Home access.
