@@ -815,7 +815,7 @@ def measure(mode):
             assert video_state()==(1,restores)
             # EPG keeps its old, non-mutating selection/ready contract.
             start=cursor()
-            key("Yellow");stage("fixture_schedule_today",start)
+            key("Yellow");stage("flush_end",start)
             start=cursor()
             key("Right");stage("fixture_zap_ready",start)
             assert zap_selected()>0 and zap_selected()!=selected
@@ -835,7 +835,7 @@ def measure(mode):
             key("Right");stage("hero_zap_unavailable",start)
             assert tuned_channel()==channel_before and video_state()[0]==1
             start=cursor()
-            key("Left");stage("home_hero_end",start)
+            key("Left");stage("flush_end",start)
             assert tuned_channel()==channel_before
             start=cursor()
             key("Ok");stage("close_end",start)
