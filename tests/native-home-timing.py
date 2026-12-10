@@ -687,6 +687,17 @@ def measure(mode):
                     key("Down")
             stage("fixture_schedule_tomorrow",start)
             stage("fixture_epg_key_pixels",start)
+            start=cursor()
+            key("0");stage("fixture_epg_groups",start)
+            key("Right");key("Down");key("Left")
+            start=cursor()
+            key("Back");stage("fixture_schedule_tomorrow",start)
+            start=cursor()
+            key("0");stage("fixture_epg_groups",start)
+            start=cursor()
+            key("Ok");stage("fixture_schedule_tomorrow",start)
+            assert svdrp_reply("CHAN")==channel_before
+            print("NATIVE_EPG_GROUPS PASS preview, cancel, apply and selected event/tuned channel preserved",flush=True)
             # Exercise the actual EPG owner, not the Home/Search timer path.
             # Only the disposable VDR is mutated; this event is in the future.
             start=cursor()

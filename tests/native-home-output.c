@@ -39,6 +39,7 @@ class TestOsd final : public cOsd {
     const char *fixtureHomeAction=nullptr;
     const char *fixtureSchedule=nullptr;
     const char *fixtureScheduleTimer=nullptr;
+    bool fixtureGroups=false;
     bool fixtureZapReady=false;
     bool fixtureConflictUnavailable=false;
     // Sample actual composited dirty rectangles from RenderPixmaps(), not
@@ -96,6 +97,8 @@ public:
                      std::strcmp(s,"OK: Timer bestätigen · Zurück: Abbrechen")==0)
                 fixtureHomeAction="fixture_home_timer_confirm";
         }
+        if(s&&x==170*Width()/1600&&y==117*Height()/900&&std::strcmp(s,"VDR-Sendergruppen")==0)
+            fixtureGroups=true;
         if(s&&x==984*Width()/1600&&y==480*Height()/900){
             if(std::strcmp(s,"Suite current fixture")==0)fixtureSchedule="fixture_schedule_today";
             else if(std::strcmp(s,"Suite tomorrow fixture")==0)fixtureSchedule="fixture_schedule_tomorrow";
@@ -196,6 +199,7 @@ public:
             std::all_of(epgKnown.begin(),epgKnown.end(),[](bool known){return known;});
         for(const auto *marker:{fixtureTitle,fixtureSearch,fixtureTimerMenu,fixtureHomeAction,fixtureSchedule,
             fixtureScheduleTimer,epgKeysMatch?"fixture_epg_key_pixels":nullptr,
+            fixtureGroups?"fixture_epg_groups":nullptr,
             fixtureConflictUnavailable?"fixture_native_timer_conflict_unavailable":nullptr,
             fixtureZapReady?"fixture_zap_ready":nullptr})if(marker){
             if(const char *mode=std::getenv("VDR_SUITEOSD_TIMING")){
@@ -206,7 +210,7 @@ public:
             }
         }
         fixtureTitle=nullptr;fixtureSearch=nullptr;fixtureTimerMenu=nullptr;fixtureHomeAction=nullptr;
-        fixtureConflictUnavailable=false;fixtureSchedule=nullptr;fixtureScheduleTimer=nullptr;fixtureZapReady=false;
+        fixtureConflictUnavailable=false;fixtureSchedule=nullptr;fixtureScheduleTimer=nullptr;fixtureGroups=false;fixtureZapReady=false;
     }
 };
 class TestProvider final : public cOsdProvider {

@@ -2853,9 +2853,11 @@ private:
             if(base==kBack)timelineGroupPicker=false;
             else if(base==kOk){
                 const auto day=channelSchedule.days.empty()?0:channelSchedule.days[channelSchedule.day];
+                const int before=timeline.channels.empty()?0:timeline.channels[timeline.channel].number;
                 timeline.SelectGroup(timelineGroupCursor);
+                const int after=timeline.channels.empty()?0:timeline.channels[timeline.channel].number;
                 timelineGroupPicker=false;
-                if(channelScheduleActive())loadChannelSchedule(day);
+                if(channelScheduleActive()&&before!=after)loadChannelSchedule(day);
             }else if(base==kLeft)timelineGroupPreviewFocus=false;
             else if(base==kRight)timelineGroupPreviewFocus=true;
             else if(base==kUp||base==kDown||base==k0){
