@@ -2,7 +2,7 @@
 
 ## ZAP.5 – Regressionen am eingefrorenen Referenzstand
 
-[Abnahmematrix und Hardware-Nachweise](zap-regression.md). Produktstand 0.9.50-dev bleibt unverändert. Native Regression für überholte Frame-Generationen bei aufeinanderfolgenden Kanalwechseln ergänzt; CI [48633602267](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/48633602267) am Testcommit faae263: 14/14 erfolgreich, einschließlich NATIVE_HERO_SUPERSEDED_FRAME PASS. Automatisierter realer VDR-Test 17 PASS / 0 FAIL / 1 NOT_VERIFIED: Live/EPG/Vollbild bestanden, Replay-Auswahl übersprungen; reale Replay-/Aufnahmeprioritätsprüfung noch offen. Keine Neuinstallation erforderlich.
+[Abnahmematrix und Hardware-Nachweise](zap-regression.md). Produktstand 0.9.50-dev bleibt unverändert. Native Regression für überholte Frame-Generationen bei aufeinanderfolgenden Kanalwechseln ergänzt; CI [48633602267](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/48633602267) am Testcommit faae263: 14/14 erfolgreich, einschließlich NATIVE_HERO_SUPERSEDED_FRAME PASS. Automatisierter realer VDR-Test 17 PASS / 0 FAIL / 1 NOT_VERIFIED: Live/EPG/Vollbild bestanden, Replay-Auswahl zunächst übersprungen. Ergänzender realer Replay-Test 10.12.2026 21:11 CET: H.264/AAC-PCM-Aufnahme gestartet, Stop, Live-Hero 20 → 21, Rückkehr zu Kanal 20, Vollbild und unveränderter VDR-PID 235132 PASS. Pause NOT_VERIFIED (ALSA RUNNING allein nicht ausreichend); Resume-Readback bestätigt laufende Wiedergabe, nicht die vorangegangene Pause. Ein behobener ALSA-Underrun und HTTP 503 der Replay-Historie separat ohne nachgewiesene ZapCache-Kausalität. Reale Aufnahmepriorität bei Tunerknappheit und eindeutige Pause weiterhin offen. Keine Neuinstallation erforderlich.
 
 ## ZAP.4 – Fresh-frame gate (0.9.50-dev)
 
