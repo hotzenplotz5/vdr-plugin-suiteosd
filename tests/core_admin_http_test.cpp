@@ -755,9 +755,11 @@ int main() {
     assert(!suiteosd::MayRetainHomeProjectionOnError(HomeKind::New,403));
     using suiteosd::UseNativeHomeHistory;
     assert(UseNativeHomeHistory(HomeKind::Continue,false,"",0));
-    assert(UseNativeHomeHistory(HomeKind::Continue,true,"device",7));
+    assert(!UseNativeHomeHistory(HomeKind::Continue,true,"device",7));
     assert(UseNativeHomeHistory(HomeKind::Continue,true,"device",0));
     assert(!UseNativeHomeHistory(HomeKind::Continue,true,"account",0));
+    assert(!UseNativeHomeHistory(HomeKind::Continue,true,"account",7));
+    assert(!UseNativeHomeHistory(HomeKind::Recent,true,"account",7));
     assert(!UseNativeHomeHistory(HomeKind::Recent,true,"account",0));
     assert(!UseNativeHomeHistory(HomeKind::Recent,true,"device",1));
     assert(UseNativeHomeHistory(HomeKind::Recent,true,"device",0));

@@ -6813,11 +6813,9 @@ private:
                     result.page.total,result.request.localHistory)){
                 suiteosd::CoreHomePage local;
                 if(nativeHomePage(kind,result.request.key,result.request.offset,local)){
-                    // Never replace a successful old Core history by an empty
-                    // native fallback. A confirmed device-only Continue uses
-                    // VDR's resume even when it is empty (native completion).
-                    if(!result.status.ok||result.request.localHistory||local.total>0||
-                       (kind==suiteosd::HomeKind::Continue&&result.page.historyScope=="device")){
+                    // An available canonical history wins; a local projection
+                    // supplements an empty/unavailable history only.
+                    if(!result.status.ok||result.request.localHistory||local.total>0){
                         result.page=std::move(local);result.status={true,0,"Lokaler VDR"};
                     }
                 }

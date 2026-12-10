@@ -128,16 +128,16 @@ inline bool IsPersonalHistory(HomeKind kind) {
 inline bool MayRetainHomeProjectionOnError(HomeKind kind,long http) {
     return !IsPersonalHistory(kind)&&http!=401&&http!=403;
 }
-// A confirmed shared account is authoritative even when empty. Device-only
-// playback can use VDR's actual local resume. Old Core responses without a
-// scope keep their nonempty history; an empty/unavailable response must not
-// make native VDR playback unusable.
+// A confirmed shared account is authoritative even when empty. A nonempty
+// independent device history is also authoritative: never replace its
+// canonical cards, ordering and progress with a native resume projection.
+// Native playback remains available with no Core or an empty device history.
 inline bool UseNativeHomeHistory(HomeKind kind,bool coreOk,const std::string &scope,
                                  std::int64_t total,bool localCollection=false) {
     if(!IsPersonalHistory(kind))return false;
     if(localCollection||!coreOk)return true;
     if(scope=="account")return false;
-    return (kind==HomeKind::Continue&&scope=="device")||total==0;
+    return total==0;
 }
 struct CoreSeriesHierarchy {
     bool available=false;
