@@ -2003,11 +2003,13 @@ private:
         }
         return number==cDevice::CurrentChannel()?0:number;
     }
-    void syncZapSelection(){
+    bool syncZapSelection(){
         const int number=desiredZapChannel();
-        if(number==zapSelection.channel())return;
+        if(number==zapSelection.channel())return false;
+        const auto previous=zapSelection.state();
         zapSelection.Select(number,zapService);
         nextZapRead=std::chrono::steady_clock::now()+std::chrono::milliseconds(500);
+        return previous!=zapSelection.state()||zapSelection.state()!=suiteosd::ZapSelection::State::None;
     }
     void drawZapStatus(int number,int x,int y,int w){
         if(number<=0||number!=zapSelection.channel())return;
@@ -2020,13 +2022,17 @@ private:
         }
     }
     void refreshZapStatus(){
-        syncZapSelection();
-        if(!zapSelection.available()||homeAnimation.strip||
-           std::chrono::steady_clock::now()<nextZapRead)return;
-        nextZapRead=std::chrono::steady_clock::now()+std::chrono::milliseconds(500);
-        if(!zapSelection.Refresh(zapService))return;
-        if(timelineActive)draw();
-        else if(homeHeroVisible()){drawHomeLivePanel();flushHomeOsd();}
+        if(homeAnimation.strip)return;
+        bool changed=syncZapSelection();
+        if(zapSelection.available()&&std::chrono::steady_clock::now()>=nextZapRead){
+            nextZapRead=std::chrono::steady_clock::now()+std::chrono::milliseconds(500);
+            changed=zapSelection.Refresh(zapService)||changed;
+        }
+        if(!changed)return;
+        if(timelineActive&&!searchActive&&!settingsActive&&!photosActive&&!recordingsActive)draw();
+        else if(desiredZapChannel()>0&&homeHeroVisible()){drawHomeLivePanel();flushHomeOsd();}
+        else if(!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&
+                !recordingDetails&&!homeProgrammeDetails&&homeCollections.empty()&&homeHeroVisible())draw();
     }
     void drawTimelineHeader()
     {

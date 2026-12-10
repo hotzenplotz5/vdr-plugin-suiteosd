@@ -10,3 +10,6 @@ upstream attribution documented in vendor/tvscraper/README.md and COPYING.
 The vendored VDR-Suite genre headers retain the originating project's terms;
 the exact originating commit is recorded in vendor/vdr-suite/README.md.
 The package does not bundle downloaded broadcaster logos or movie artwork.
+
+The vendored ZapCache service header is MIT licensed, copyright 2026 Andreas
+Baierl; source commit and full license text are recorded in vendor/zapcache/.

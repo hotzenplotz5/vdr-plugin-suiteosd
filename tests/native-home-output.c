@@ -1,5 +1,7 @@
 #include "../home_layout.h"
 #include "../web_palette.h"
+#include "../vendor/zapcache/zapcache_service.h"
+#include <atomic>
 #include <vdr/skins.h>
 #include <vdr/recording.h>
 #include <memory>
@@ -35,6 +37,7 @@ class TestOsd final : public cOsd {
     const char *fixtureTimerMenu=nullptr;
     const char *fixtureHomeAction=nullptr;
     const char *fixtureSchedule=nullptr;
+    bool fixtureZapReady=false;
     bool fixtureConflictUnavailable=false;
     // Sample actual composited dirty rectangles from RenderPixmaps(), not
     // draw calls or HTTP/worker counters. Keep the last displayed pixels.
@@ -46,6 +49,7 @@ public:
     void DrawText(int x,int y,const char *s,tColor fg,tColor bg,const cFont *font,
                   int w=0,int h=0,int alignment=taDefault) override {
         cOsd::DrawText(x,y,s,fg,bg,font,w,h,alignment);
+        if(s&&std::strcmp(s,"Puffer bereit")==0)fixtureZapReady=true;
         // Search timer markers are emitted only after the actual OSD flush.
         if(s){
             if(std::strcmp(s,"Suite timer fixture")==0){
@@ -166,7 +170,8 @@ public:
             }
         }
         for(const auto *marker:{fixtureTitle,fixtureSearch,fixtureTimerMenu,fixtureHomeAction,fixtureSchedule,
-            fixtureConflictUnavailable?"fixture_native_timer_conflict_unavailable":nullptr})if(marker){
+            fixtureConflictUnavailable?"fixture_native_timer_conflict_unavailable":nullptr,
+            fixtureZapReady?"fixture_zap_ready":nullptr})if(marker){
             if(const char *mode=std::getenv("VDR_SUITEOSD_TIMING")){
                 const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
                     std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -175,7 +180,7 @@ public:
             }
         }
         fixtureTitle=nullptr;fixtureSearch=nullptr;fixtureTimerMenu=nullptr;fixtureHomeAction=nullptr;
-        fixtureConflictUnavailable=false;fixtureSchedule=nullptr;
+        fixtureConflictUnavailable=false;fixtureSchedule=nullptr;fixtureZapReady=false;
     }
 };
 class TestProvider final : public cOsdProvider {
@@ -183,11 +188,35 @@ class TestProvider final : public cOsdProvider {
     cOsd *CreateOsd(int x,int y,uint level) override {return new TestOsd(x,y,level);}
 };
 class TestOutput final : public cPlugin {
+    std::atomic<bool> zapFixture{false};
+    std::atomic<int> selectedZap{0};
 public:
+    bool Service(const char *id,void *data) override {
+        if(!id||!zapFixture.load())return false;
+        if(std::strcmp(id,ZAPCACHE_SELECT_V1_0)==0){
+            if(data)selectedZap.store(*static_cast<const int *>(data));
+            return true;
+        }
+        if(std::strcmp(id,ZAPCACHE_CHANNELS_V1_0)==0){
+            if(data){
+                auto &result=*static_cast<ZapCacheChannels_v1_0 *>(data);
+                result={};
+                const int number=selectedZap.load();
+                if(number>0){result.count=1;result.channels[0]={number,2,true,false};}
+            }
+            return true;
+        }
+        return false;
+    }
     const char *Version() override{return "0.1";}
     const char *Description() override{return "Native memory OSD timing fixture";}
     bool Initialize() override {new TestDevice;new TestProvider;return true;}
-    cString SVDRPCommand(const char *command,const char *,int &code) override {
+    cString SVDRPCommand(const char *command,const char *option,int &code) override {
+        if(std::strcmp(command,"ZSEL")==0){
+            if(option&&std::strcmp(option,"on")==0){selectedZap.store(0);zapFixture.store(true);}
+            if(option&&std::strcmp(option,"off")==0){zapFixture.store(false);selectedZap.store(0);}
+            code=250;return cString::sprintf("%d",selectedZap.load());
+        }
         if(std::strcmp(command,"REPL")!=0)return nullptr;
         if(!Skins.Current()||std::strcmp(Skins.Current()->Name(),"suiteosd")!=0){
             code=550;return "Suite replay skin not selected";

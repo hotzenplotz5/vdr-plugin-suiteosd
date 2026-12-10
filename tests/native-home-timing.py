@@ -338,6 +338,43 @@ def measure(mode):
         key("Left")
         stage("home_hero_end",start)
         until("both hero transitions finish",lambda t:sum(s=="home_hero_end" for _,s,_ in t[start:])>=2)
+        if mode=="baseline":
+            # Optional mock service, real SuiteOSD key path and native OSD flush.
+            # Run outside the initial timing measurement and independently of
+            # the fast-mode replay skin probe.
+            assert svdrp("PLUG suiteosdtestoutput ZSEL on")==250
+            def zap_selected():
+                code,rows=svdrp_reply("PLUG suiteosdtestoutput ZSEL")
+                assert code==250,rows
+                return int(rows[0])
+            channel_before=svdrp_reply("CHAN")
+            start=cursor()
+            key("Right");stage("home_hero_end",start)
+            stage("fixture_zap_ready",start)
+            selected=zap_selected()
+            assert selected>0
+            start=cursor()
+            key("Yellow");stage("fixture_zap_ready",start)
+            assert zap_selected()==selected
+            start=cursor()
+            key("Right");stage("flush_end",start)
+            assert zap_selected()!=selected
+            start=cursor()
+            key("Back");stage("fixture_zap_ready",start)
+            assert zap_selected()==selected
+            assert svdrp_reply("CHAN")==channel_before
+            start=cursor()
+            key("Down");stage("flush_end",start)
+            assert zap_selected()==0
+            start=cursor()
+            key("Up");stage("fixture_zap_ready",start)
+            assert zap_selected()==selected
+            start=cursor()
+            key("Back");stage("close_end",start)
+            assert zap_selected()==0
+            assert svdrp("PLUG suiteosdtestoutput ZSEL off")==250
+            open_home()
+            print("NATIVE_ZAPCACHE PASS selected-channel service, status flush, EPG return and release; simulated provider",flush=True)
         for _ in range(3): key("Down")
         stage("home_rows_begin",start)
         stage("home_rows_end",start)
