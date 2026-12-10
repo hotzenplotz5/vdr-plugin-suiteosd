@@ -147,6 +147,16 @@ inline std::string RecordingEpisodeLabel(const DetailMetadata &data)
     return label;
 }
 
+// History captions use explicit canonical series metadata, never file paths.
+inline std::string HistoryEpisodeLabel(const DetailMetadata &data)
+{
+    const auto number=[](int n){return (n<10?std::string("0"):std::string{})+std::to_string(n);};
+    std::string label;
+    if(data.season>0&&data.episodeNumber>0)label="S"+number(data.season)+" E"+number(data.episodeNumber);
+    if(!data.episode.empty()&&data.episode!=data.title)label+=(label.empty()?"":" · ")+data.episode;
+    return label;
+}
+
 inline std::string HeroFacts(const DetailMetadata &data)
 {
     std::string result;

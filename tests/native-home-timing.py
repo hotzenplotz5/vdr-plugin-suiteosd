@@ -98,8 +98,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.server.requests[path] += 1
             if path.startswith(f"/api/v1/recordings/rec_{101:032x}"):
                 self.server.movie_request_order.append(path)
-                if path == f"/api/v1/recordings/rec_{101:032x}":
-                    self.server.movie_detail_attempted.set()
         def reply(value, code=200, cache="no-store"):
             raw = value if isinstance(value, bytes) else json.dumps(value).encode()
             with self.server.lock:
@@ -175,7 +173,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if len(fields)==5:
                 with self.server.lock:
                     fail_movie=self.server.fail_movie_detail and rid==f"rec_{101:032x}"
-                if fail_movie: return reply({"code":"backend_unavailable"},503)
+                if fail_movie:
+                    reply({"code":"backend_unavailable"},503)
+                    self.server.movie_detail_attempted.set()
+                    return
+                if rid==f"rec_{301:032x}":
+                    return reply({"recordingId":rid,"backendId":"default","title":"Der Bauernhof",
+                                  "metadata":{"seriesTitle":"Battlestar Galactica","episodeTitle":"Der Bauernhof",
+                                              "seasonNumber":2,"episodeNumber":5,"contentKind":"series"}})
                 proof=""
                 if q.get("nativeMatch")==["1"] and self.server.native_file:
                     # Only the first result maps to a real native file. The
@@ -246,6 +251,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 items[1]["title"]="DE - Rom (2005) (US)"
                 items[1]["cardMetadata"]={"mediaType":"movie","title":"Rom"}
         if "recording-playback-sessions" in path:
+            if self.server.visual_history:
+                return reply({"backendId":"default","historyScope":"device","items":[{"recordingId":f"rec_{301:032x}","title":"Der Bauernhof","subtitle":"","positionSeconds":120,"durationSeconds":600,"completed":False}]})
             return reply({"backendId":"default","items":items})
         return reply({"items":items,"page":{"totalCount":100002,"offset":int(q.get("offset",["0"])[0]),
                             "limit":int(q.get("limit",["12"])[0]),"hasMore":True}})
@@ -291,6 +298,7 @@ def measure(mode):
         (rec/"00001.ts").touch()
     core=Core()
     core.fail_movie_detail=bool(shots)
+    core.visual_history=bool(shots)
     if args.recordings:
         core.native_file=str(folder/"video"/"Synthetic 000000"/"2026-01-01.20.00.1-0.rec")
     server=threading.Thread(target=core.serve_forever,daemon=True)
@@ -544,6 +552,14 @@ def measure(mode):
             with core.lock:
                 assert core.requests.get(f"/api/v1/recordings/rec_{101:032x}",0)>0,"missing canonical detail fallback"
                 assert not core.requests.get(f"/api/v1/recordings/rec_{102:032x}",0),"compact canonical title fetched unnecessary detail"
+            start=cursor()
+            for _ in range(3):key("Up")
+            stage("fixture_history_series_flushed",start)
+            snap("01e-home-weiterschauen-serie","home")
+            start=cursor()
+            for _ in range(8):key("Down")
+            stage("fixture_history_series_flushed",start)
+            snap("01f-home-zuletzt-angesehen-serie","home")
             print("NATIVE_ARTWORK_FIRST PASS exact artwork request before optional canonical detail; SSE recovery",flush=True)
             print("NATIVE_VISUAL_CANONICAL_TITLES PASS raw recording titles, canonical focus and no redundant compact-title read",flush=True)
         except Exception as error:

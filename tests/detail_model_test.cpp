@@ -68,6 +68,10 @@ int main()
     pending.firstAired="2005-01-02";assert(HeroFacts(pending)=="2005");
     assert(CreditRoleLabel("actor")=="Schauspiel"&&CreditRoleLabel("director")=="Regie");
     assert(CreditRoleLabel("Gast")=="Gast");
+    DetailMetadata history;history.title="Battlestar Galactica";history.episode="Der Bauernhof";history.season=2;history.episodeNumber=5;
+    assert(HistoryEpisodeLabel(history)=="S02 E05 · Der Bauernhof");
+    history.season=0;assert(HistoryEpisodeLabel(history)=="Der Bauernhof");
+    history.episode.clear();assert(HistoryEpisodeLabel(history).empty());
     DetailMetadata data;
     AddCredit(data, {"Will Smith", "Schauspiel", "Del Spooner", ""});
     AddCredit(data, {"Will Smith", "Schauspiel", "Del Spooner", "portrait.png"});

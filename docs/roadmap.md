@@ -617,3 +617,7 @@ nur native Ereignisdaten und den gemessenen Terminalframe in eine synchronisiert
 Queue; Session-Map, Baseline, Timerprüfung und Schreib-Worker gehören dem
 MainThreadHook. Die Profilrevision wird bereits beim Startsignal festgehalten.
 Doppelte Stop-Meldungen verbrauchen dieselbe Session nur einmal.
+
+### History presentation (0.9.44-dev)
+
+Core main `6ea58a8a60735864de0333297893e6947079eb40`, `ContinueWatchingApiRuntime.cpp`: both device history endpoints return flat recording IDs, title and subtitle, not series or episode metadata. SuiteOSD renders the explicit canonical detail series name and zero-padded season/episode caption in both rails; no change to identity, position, account scope, SSE or native replay. Unit and visual fixture coverage added; CI and real-TV acceptance pending.

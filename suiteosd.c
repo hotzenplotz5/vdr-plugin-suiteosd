@@ -73,7 +73,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.43-dev";
+static const char *VERSION = "0.9.44-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -5195,9 +5195,16 @@ private:
             title=card->title;facts=card->subtitle;
             if(card->kind==suiteosd::CoreHomeCard::Kind::Recording&&card->seriesKey.empty()){
                 const auto *loaded=publicHomePoster(card->recording);
-                if(!card->recording.canonicalTitle&&loaded&&loaded->detailStatus.ok&&!loaded->detail.title.empty()&&
+                const bool history=suiteosd::IsPersonalHistory(homeCollections.empty()?homeRailKind(nav.section):homeCollections.back().kind);
+                if((history||!card->recording.canonicalTitle)&&loaded&&loaded->detailStatus.ok&&!loaded->detail.title.empty()&&
                    (card->recording.preferredArtworkId.empty()||!loaded->detail.metadataSeriesTitle.empty()||
                     !loaded->detail.metadataProviderTitle.empty()))title=loaded->detail.title;
+                if(history&&loaded&&loaded->detailStatus.ok&&!loaded->detail.metadataSeriesTitle.empty()){
+                    const auto label=suiteosd::HistoryEpisodeLabel(loaded->detail.recordingMetadata);
+                    if(!label.empty())facts=label;
+                    if(card->completed)facts+=" · Angesehen";
+                    else if(card->position>=0)facts+=" · "+playbackClock(card->position);
+                }
             }
         }else if(homeCollections.empty()&&nav.section==suiteosd::Navigation::kNew){
             const auto it=homeRails.find(nav.section);
@@ -7482,7 +7489,7 @@ private:
            timelineActive||recordingDetails||homeProgrammeDetails)return;
         while(homePosterJobs.size()<suiteosd::kHomePosterWorkers){
         const suiteosd::CoreSearchRecording *candidate=nullptr,*stale=nullptr,*retry=nullptr,*metadata=nullptr;
-        auto scan=[&](const HomeRail &rail,int first,int selected,bool visible=true){
+        auto scan=[&](const HomeRail &rail,int first,int selected,bool visible=true,bool history=false){
             if(!rail.status.ok||candidate)return;
             const int count=std::max(0,std::min(HL::visibleColumns(nav.sideFocused),int(rail.page.cards.size())-first));
             suiteosd::HomeFocusedFirst(first,count,selected,[&](int i){
@@ -7509,17 +7516,17 @@ private:
                     retry=&card.recording;
                 if(!stale&&currentProjection&&(cached->revision!=homePosterRevision||unseenExact))stale=&card.recording;
                 if(visible&&!metadata&&currentProjection&&!unseenExact&&cached->revision==homePosterRevision&&
-                   !cached->detailAttempted&&!wanted.empty()&&!card.recording.canonicalTitle&&!card.recording.title.empty()&&
+                   !cached->detailAttempted&&(history||(!wanted.empty()&&!card.recording.canonicalTitle&&!card.recording.title.empty()))&&
                    cached->artStatus.http!=401&&cached->artStatus.http!=403)
                     metadata=&card.recording;
             });
         };
-        if(!homeCollections.empty())scan(homeCollections.back().rail,homeCollections.back().first,homeCollections.back().selected);
+        if(!homeCollections.empty())scan(homeCollections.back().rail,homeCollections.back().first,homeCollections.back().selected,true,suiteosd::IsPersonalHistory(homeCollections.back().kind));
         else {
             const int first=nav.firstVisibleSection;
             suiteosd::HomeFocusedFirst(first,HL::rows,nav.section,[&](int section){
                 auto it=homeRails.find(section);
-                if(it!=homeRails.end())scan(it->second,nav.firstCard[section],nav.card[section]);
+                if(it!=homeRails.end())scan(it->second,nav.firstCard[section],nav.card[section],true,suiteosd::IsPersonalHistory(homeRailKind(section)));
             });
         }
         // Complete visible image work before optional title enrichment and
@@ -7661,7 +7668,10 @@ private:
         if(result.detailStatus.ok){
             changed=!cached.detailStatus.ok||cached.nativeId!=result.nativeId||cached.detail.title!=result.detail.title||
                 cached.detail.subtitle!=result.detail.subtitle||cached.detail.description!=result.detail.description||
-                cached.detail.startTime!=result.detail.startTime;
+                cached.detail.startTime!=result.detail.startTime||
+                cached.detail.metadataSeriesTitle!=result.detail.metadataSeriesTitle||
+                cached.detail.recordingMetadata.season!=result.detail.recordingMetadata.season||
+                cached.detail.recordingMetadata.episodeNumber!=result.detail.recordingMetadata.episodeNumber;
             cached.detailStatus=result.detailStatus;
             cached.nativeId=std::move(result.nativeId);cached.detail=std::move(result.detail);
         }
@@ -7681,7 +7691,7 @@ private:
         }
         return changed?key:std::string{};
     }
-    void drawCoreCards(const HomeRail &rail,int first,int selected,int y,bool focus,bool moreCard=false) {
+    void drawCoreCards(const HomeRail &rail,int first,int selected,int y,bool focus,bool moreCard=false,bool history=false) {
         if(!rail.status.ok){
             print(homeLeft(),y+58,(!rail.attempted||rail.loading)?"Wird geladen …":
                 rail.status.message.empty()?"Daten vorübergehend nicht verfügbar":rail.status.message,fontSmall,kMuted,940);
@@ -7710,13 +7720,20 @@ private:
                 static const suiteosd::Artwork emptyPoster;
                 const bool loading=!loaded&&!card.recording.id.empty();
                 portraitCard(x,top,focus&&index==selected,poster?poster:&emptyPoster,loading);
-                const std::string subtitle=!card.seriesKey.empty()?card.subtitle:card.completed?"Angesehen":card.position>=0?playbackClock(card.position):std::string{};
+                std::string subtitle=!card.seriesKey.empty()?card.subtitle:card.completed?"Angesehen":card.position>=0?playbackClock(card.position):std::string{};
                 const bool compact=!card.recording.preferredArtworkId.empty()||!card.seriesKey.empty();
                 const bool canonicalDetail=loaded&&(!loaded->detail.metadataSeriesTitle.empty()||
                     !loaded->detail.metadataProviderTitle.empty());
-                const std::string title=card.seriesKey.empty()&&!card.recording.canonicalTitle&&loaded&&loaded->detailStatus.ok&&
+                std::string title=card.seriesKey.empty()&&!card.recording.canonicalTitle&&loaded&&loaded->detailStatus.ok&&
                     ((!compact&&!loaded->detail.title.empty())||canonicalDetail)?loaded->detail.title:
                     native&&card.recording.id.empty()?homeRecordingTitle(*local,card.title):card.title;
+                if(history&&loaded&&loaded->detailStatus.ok&&canonicalDetail){
+                    title=loaded->detail.title;
+                    if(!loaded->detail.metadataSeriesTitle.empty()){
+                        const auto label=suiteosd::HistoryEpisodeLabel(loaded->detail.recordingMetadata);
+                        if(!label.empty())subtitle=label;
+                    }
+                }
                 portraitTitle(x,top,title,subtitle,!compact&&loaded&&!loaded->detail.subtitle.empty()?loaded->detail.subtitle:
                               native&&card.recording.id.empty()?homeRecordingEpisode(*local):card.seriesKey.empty()?card.subtitle:std::string{});
                 if(card.duration>0&&card.position>=0){
@@ -7758,7 +7775,7 @@ private:
             print(homeLeft()+520,y+4,"Wird aktualisiert …",fontCinemaMeta,kMuted,440);
         static const HomeRail empty;
         drawCoreCards(it==homeRails.end()?empty:it->second,nav.firstCard[section],nav.card[section],y,
-            !nav.sideFocused&&nav.section==section,true);
+            !nav.sideFocused&&nav.section==section,true,suiteosd::IsPersonalHistory(homeRailKind(section)));
     }
     bool openHomeRecording(const suiteosd::CoreHomeCard &card,bool resume,bool history=false) {
         const bool local=card.recording.id.empty()&&!card.recording.nativeId.empty();
@@ -7888,7 +7905,7 @@ private:
     void drawHomeCollection(){
         const auto &c=homeCollections.back();
         print(homeLeft(),96,c.title,fontTitle,kText,985);
-        drawCoreCards(c.rail,c.first,c.selected,190,true);
+        drawCoreCards(c.rail,c.first,c.selected,190,true,false,suiteosd::IsPersonalHistory(c.kind));
         print(155,600,"Links/Rechts: Auswahl · OK: Öffnen · Zurück",fontBody,kFocus,985);
         if(c.rail.page.hasMore||!c.previous.empty())print(155,650,"Gelb: Vorherige Seite · Blau: Nächste Seite",fontBody,kText,985);
         if(!notice.empty())print(155,725,notice,fontSmall,kFocus,1390);

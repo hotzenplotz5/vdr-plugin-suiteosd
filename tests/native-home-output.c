@@ -228,6 +228,7 @@ public:
                 if(std::strcmp(s,"Suite current fixture")==0)fixtureHomeCurrent=true;
                 else if(std::strcmp(s,"Papillon")==0)fixtureHomeRecordingTitle="fixture_home_papillon";
                 else if(std::strcmp(s,"Rom")==0)fixtureHomeRecordingTitle="fixture_home_rom";
+                else if(std::strcmp(s,"Battlestar Galactica")==0)fixtureHomeRecordingTitle="fixture_history_series_flushed";
             }
             if(x==154*Width()/1600&&y==858*Height()/900){
                 if(std::strcmp(s,"OK: Details")==0)fixtureHomeAction="fixture_home_next_hint";
