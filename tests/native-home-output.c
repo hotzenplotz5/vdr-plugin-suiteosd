@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "../home_layout.h"
 #include "../web_palette.h"
 #include "../vendor/zapcache/zapcache_service.h"
@@ -37,6 +38,7 @@ class TestOsd final : public cOsd {
     const char *fixtureTimerMenu=nullptr;
     const char *fixtureHomeAction=nullptr;
     const char *fixtureSchedule=nullptr;
+    const char *fixtureScheduleTimer=nullptr;
     bool fixtureZapReady=false;
     bool fixtureConflictUnavailable=false;
     // Sample actual composited dirty rectangles from RenderPixmaps(), not
@@ -94,10 +96,16 @@ public:
                      std::strcmp(s,"OK: Timer bestätigen · Zurück: Abbrechen")==0)
                 fixtureHomeAction="fixture_home_timer_confirm";
         }
-        if(s&&x==984*Width()/1600&&y==484*Height()/900){
+        if(s&&x==984*Width()/1600&&y==480*Height()/900){
             if(std::strcmp(s,"Suite current fixture")==0)fixtureSchedule="fixture_schedule_today";
             else if(std::strcmp(s,"Suite tomorrow fixture")==0)fixtureSchedule="fixture_schedule_tomorrow";
         }
+        if(s&&x==984*Width()/1600&&y==760*Height()/900){
+            if(std::strcmp(s,"Timer vorhanden")==0)fixtureScheduleTimer="fixture_schedule_timer_present";
+            else if(std::strcmp(s,"Rot: Aufnahme programmieren")==0)fixtureScheduleTimer="fixture_schedule_timer_absent";
+        }
+        if(s&&std::strcmp(s,"Aufnahme programmieren?  OK: Bestätigen  ·  Zurück: Abbrechen")==0)
+            fixtureScheduleTimer="fixture_epg_timer_confirm";
         // Fixed fixture-only title markers, never log arbitrary strings.
         // Match the detail hero title row, not Home/genre labels.
         if(s&&y==149*Height()/900&&x==350*Width()/1600){
@@ -109,6 +117,8 @@ public:
     void Flush() override {
         std::array<tColor,4> replayPixels{};
         std::array<bool,4> replayKnown{};
+        std::array<tColor,4> epgKeys{};
+        std::array<bool,4> epgKnown{};
         {
             LOCK_PIXMAPS;
             while(auto *pixmap=RenderPixmaps()){
@@ -126,6 +136,18 @@ public:
                                 const auto offset=(size_t(y-r.Y())*r.Width()+x-r.X())*sizeof(tColor);
                                 std::memcpy(&replayPixels[i],memory->Data()+offset,sizeof(tColor));
                                 replayKnown[i]=true;
+                            }
+                        }
+                    }
+                    if(fixtureSchedule){
+                        const std::array<int,4> positions{{431,676,871,1066}};
+                        const int y=865*Height()/900;
+                        for(size_t i=0;i<positions.size();++i){
+                            const int x=positions[i]*Width()/1600;
+                            if(x>=r.X()&&x<r.X()+r.Width()&&y>=r.Y()&&y<r.Y()+r.Height()){
+                                const auto offset=(size_t(y-r.Y())*r.Width()+x-r.X())*sizeof(tColor);
+                                std::memcpy(&epgKeys[i],memory->Data()+offset,sizeof(tColor));
+                                epgKnown[i]=true;
                             }
                         }
                     }
@@ -169,7 +191,11 @@ public:
                 movieReported=true;
             }
         }
+        const std::array<tColor,4> expectedEpgKeys{{0xFFFF414Du,0xFF00D76Bu,0xFFFFDA28u,0xFF008CFFu}};
+        const bool epgKeysMatch=fixtureSchedule&&epgKeys==expectedEpgKeys&&
+            std::all_of(epgKnown.begin(),epgKnown.end(),[](bool known){return known;});
         for(const auto *marker:{fixtureTitle,fixtureSearch,fixtureTimerMenu,fixtureHomeAction,fixtureSchedule,
+            fixtureScheduleTimer,epgKeysMatch?"fixture_epg_key_pixels":nullptr,
             fixtureConflictUnavailable?"fixture_native_timer_conflict_unavailable":nullptr,
             fixtureZapReady?"fixture_zap_ready":nullptr})if(marker){
             if(const char *mode=std::getenv("VDR_SUITEOSD_TIMING")){
@@ -180,7 +206,7 @@ public:
             }
         }
         fixtureTitle=nullptr;fixtureSearch=nullptr;fixtureTimerMenu=nullptr;fixtureHomeAction=nullptr;
-        fixtureConflictUnavailable=false;fixtureSchedule=nullptr;fixtureZapReady=false;
+        fixtureConflictUnavailable=false;fixtureSchedule=nullptr;fixtureScheduleTimer=nullptr;fixtureZapReady=false;
     }
 };
 class TestProvider final : public cOsdProvider {

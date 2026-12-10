@@ -686,6 +686,29 @@ def measure(mode):
                 if end>midnight:
                     key("Down")
             stage("fixture_schedule_tomorrow",start)
+            stage("fixture_epg_key_pixels",start)
+            # Exercise the actual EPG owner, not the Home/Search timer path.
+            # Only the disposable VDR is mutated; this event is in the future.
+            start=cursor()
+            key("Red");stage("fixture_epg_timer_confirm",start)
+            key("Back");key("Back")
+            assert svdrp("LSTT ID")==550,"cancelled EPG timer was created"
+            start=cursor()
+            key("Red");stage("fixture_epg_timer_confirm",start)
+            key("Ok");stage("fixture_timer_created",start)
+            epg_code,epg_rows=svdrp_reply("LSTT ID")
+            assert epg_code==250 and len(epg_rows)==1 and channel in epg_rows[0] and "Suite tomorrow fixture" in epg_rows[0],epg_rows
+            start=cursor()
+            key("Back");stage("fixture_schedule_timer_present",start)
+            stage("fixture_schedule_tomorrow",start)
+            # Delete externally, then wait for the real native revision readback
+            # while the EPG stays open; no input is injected to wake the refresh.
+            start=cursor()
+            assert svdrp("DELT "+epg_rows[0].split(" ",1)[0])==250
+            assert svdrp("LSTT ID")==550
+            stage("fixture_schedule_timer_absent",start)
+            stage("fixture_schedule_tomorrow",start)
+            print("NATIVE_EPG_TIMER PASS colored footer pixels, cancel, create, native LSTT, external delete and stable selected event",flush=True)
             start=cursor()
             key("Green")
             # Day change selects the first event of today; the current event

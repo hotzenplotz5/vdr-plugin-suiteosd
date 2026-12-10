@@ -28,3 +28,14 @@ nachgeführt. Senderidentität, Gruppe, Zeitfenster und ausgewähltes Event
 bleiben bei Readback erhalten; offene Details/Timerbestätigung werden nicht
 umadressiert. Timeranzeige stammt ausschließlich aus nativen VDR-Timern und
 deren bestätigtem Readback. Keine zusätzlichen API- oder Polling-Verträge.
+
+## Darstellung und Integrationsnachweis
+
+Rote native Timerindikatoren in den EPG-Listen und Zeitachsen, rote Jetzt-Badges,
+Vollbild-Sendungsdetails und kontextabhängige Farbtasten. Der native Timerweg
+bleibt unverändert; die Auswahl wird über VDR-Kanal-ID, Event-ID und Startzeit
+gegen den aktuellen VDR-Bestand aufgelöst. Die Bestätigung nutzt weiterhin
+VDR-Voreinstellungen; ein vollständiger Timereditor ist noch nicht umgesetzt.
+Der vorhandene isolierte VDR-Test wurde um echte EPG-Tasten, Timer-LSTT,
+externes DELT, unveränderte Auswahl und die vier Farbtastenpixel erweitert.
+Testergebnis und reale TV-Abnahme getrennt nachweisen.
