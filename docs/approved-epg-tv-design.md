@@ -119,3 +119,14 @@ Der visuelle Test verwendet zusätzlich eigene abstrakte SVG-Testlogos,
 keine echten Senderlogos. Jede Auflösung enthält eine HTML-Galerie
 (`index.html`) mit Links auf die unverkleinerten PNGs. Das Manifest enthält
 auch einen etwaigen Abbruchgrund; bereits erzeugte Bilder bleiben erhalten.
+
+## OSD.VISUAL.1 – Lokaler Screenshot
+
+Produktiver SVDRP-Befehl PLUG suiteosd SNAP, Standardpfad
+/srv/pictures/screenshots, konfigurierbar im Plugin-Setup. Native
+cDevice::GrabImage(false)-Schnittstelle (P6 RGB), PNG über libpng, eindeutige
+Dateinamen. VAAPIVideo v1.10.1 src/device.cpp und src/osd.h belegen native
+OSD-Komposition bei verfügbarem Videobild. Keine Änderung des Ausgabeplugins.
+Testprovider liefert bewusst ein 2x2-PNM für den produktiven Exporttest,
+kein Nachweis echter VAAPI-Pixel. CI #389 erzeugte vor dem späteren
+Navigationsabbruch 33 echte OSD-PNGs (11 je Auflösung), Artefakt 16387882540.

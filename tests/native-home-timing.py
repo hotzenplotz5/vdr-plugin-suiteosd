@@ -283,7 +283,8 @@ def measure(mode):
     # fixture. Do not select or change the skin on a real system.
     search_owner_fixture=bool(shots) or args.epg_only or (mode=="fast" and args.recordings and args.size=="1920x1080")
     skin="OSDSkin = suiteosd\n" if shots or args.epg_only or (mode=="fast" and args.recordings and args.size in ("1280x720","1920x1080")) else ""
-    (config/"setup.conf").write_text(f"PrimaryDVB = 1\n{skin}suiteosd.CoreURL = {origin}\nsuiteosd.LivePreview = 1\n")
+    capture_dir=shots/"device-capture" if shots else folder/"unused-screenshots"
+    (config/"setup.conf").write_text(f"PrimaryDVB = 1\n{skin}suiteosd.CoreURL = {origin}\nsuiteosd.LivePreview = 1\nsuiteosd.ScreenshotDir = {capture_dir}\n")
     profile=config/"plugins/suiteosd/device-profiles.json"
     profile.write_text(json.dumps({origin:{"deviceId":"fixture-device","credentialId":"fixture-credential","secret":"fixture-secret"}}))
     profile.chmod(0o600)
@@ -418,6 +419,16 @@ def measure(mode):
         save_manifest()
         try:
             visual_home()
+            code,reply=svdrp_reply("PLUG suiteosd SNAP")
+            assert code==250,reply
+            capture=Path(reply[0])
+            assert capture.parent==capture_dir and capture.is_file(),reply
+            raw=capture.read_bytes()
+            assert raw[:8]==b"\x89PNG\r\n\x1a\n" and struct.unpack(">II",raw[16:24])==(2,2)
+            before=set(capture_dir.glob("*.png"))
+            assert svdrp("PLUG suiteosd SNAP")==250
+            assert len(set(capture_dir.glob("*.png"))-before)==1
+            print("NATIVE_DEVICE_SCREENSHOT PASS production SNAP with fixture provider, configured path and unique PNGs",flush=True)
             snap("01-home","home")
             key("Green");snap("03-epg-horizontal","horizontal")
             key("Blue");snap("04-epg-vertikal","vertical")
@@ -433,7 +444,8 @@ def measure(mode):
             # which is an independent integration risk.
             key("Back");key("Back");key("Back")
             # Home's native recording and search entries.
-            key("Recordings");snap("11-aufnahmen","recordings")
+            snap("01b-home-nach-epg","home")
+            key("Red");snap("11-aufnahmen","recordings")
             key("Back")
             key("Up")
             for _ in range(11):key("Down")

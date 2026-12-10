@@ -134,3 +134,18 @@ Das Paket nutzt den VDR-API-Suffix aus pkg-config und die ABI-Abhängigkeit übe
 ## Fehlerkorrektur 0.9.29-dev (Abnahme offen)
 
 Home-Posteraufträge belegen freigewordene Slots auch bei unverändertem oder verworfenem Ergebnis erneut. EPG-Karten zeigen Senderbadge und lokale Timer-/Live-TV-Aktionen; OK aktiviert die Aktionen, Links/Rechts wählt, OK bestätigt die Aktion und Zurück kehrt zur Karte zurück. Timeranlage bleibt beim VDR und benötigt die separate Bestätigung. Der isolierte native Test prüft mehrere unterschiedliche tatsächlich komponierte Filmposter mit einem absichtlichen HTTP-503-Bildfehler. Der Quellstand ist kein freigegebener Paketkandidat; TV-Stabilität, reale Artwork-Qualität, Timerbedienung und neue Paketnachweise stehen aus.
+
+## Screenshots
+
+CI exports OSD-only PNGs at HD, Full HD and UHD. For a local isolated test,
+use the same built VDR and test plugins as the CI workflow, with
+`python3 tests/native-home-timing.py <vdr-source> <test-plugin-libdir> <test-workdir> --recordings 8 --size 1920x1080 --screenshots /srv/pictures/screenshots`.
+The test provider is not installed with the production package.
+For the running VDR: `svdrpsend PLUG suiteosd SNAP` saves a unique PNG of the
+current output via the native device GrabImage(false) P6 interface. Default
+`/srv/pictures/screenshots`, configurable under plugin setup as
+Screenshot-Verzeichnis (suiteosd.ScreenshotDir). The VDR service user must
+have write access. No automatic changes to directory permissions.
+VAAPIVideo v1.10.1 composites the visible OSD into the video capture; other
+providers may omit OSD or fail. A video frame must be available. No provider
+patch. Test fixture only simulates the PNM device response; real TV open.

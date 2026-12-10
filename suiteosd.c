@@ -21,6 +21,7 @@
 #include "photo_carousel.h"
 #include "logo_locator.h"
 #include "artwork_decode.h"
+#include "screenshot.h"
 #include "cinematic_home.h"
 #include "scraper_detail.h"
 #include "recording_detail_view.h"
@@ -64,13 +65,14 @@
 #include <thread>
 #include <ctime>
 #include <cstring>
+#include <strings.h>
 #include <map>
 #include <sstream>
 #include <utility>
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.36-dev";
+static const char *VERSION = "0.9.37-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -93,6 +95,29 @@ int gLivePreviewEnabled = 1;
 int gPhotoViewMode = 1;
 char gCoreUrl[256] = "http://127.0.0.1:18080";
 char gDeviceName[129] = "VDR Suite OSD";
+std::mutex screenshotConfigMutex;
+char gScreenshotDir[512]="/srv/pictures/screenshots";
+std::string screenshotDirectory(){
+    std::lock_guard<std::mutex> lock(screenshotConfigMutex);
+    return gScreenshotDir;
+}
+void setScreenshotDirectory(const char *value){
+    std::lock_guard<std::mutex> lock(screenshotConfigMutex);
+    std::snprintf(gScreenshotDir,sizeof(gScreenshotDir),"%s",value);
+}
+cString captureScreenshot(int &code){
+    const auto directory=screenshotDirectory();
+    auto *device=cDevice::PrimaryDevice();
+    if(!device){code=550;return "Kein VDR-Ausgabegerät";}
+    int size=0;
+    std::unique_ptr<uchar,decltype(&std::free)> data(device->GrabImage(size,false),&std::free);
+    if(!data||size<=0){code=550;return "Ausgabeplugin konnte kein Bildschirmbild liefern";}
+    const auto rgb=suiteosd::ParseScreenshotPnm(data.get(),size_t(size));
+    std::string error;
+    const auto path=suiteosd::SaveScreenshotPng(directory,rgb,error);
+    if(path.empty()){code=550;return error.c_str();}
+    code=250;return path.c_str();
+}
 std::atomic<unsigned long> gProfileRevision{1};
 
 // VDR must close the Home OSD before epgsearch constructs its own cOsdMenu.
@@ -8607,6 +8632,7 @@ private:
     int photoView;
     char coreUrl[256] = {};
     char deviceName[129] = {};
+    char screenshotDir[512] = {};
     suiteosd::CoreAdminClient pairingClient{gCoreUrl};
     suiteosd::DevicePairing pairing;
     // Issued credential is retained only in memory until the private vault
@@ -8778,6 +8804,8 @@ protected:
         SetupStore("CoreURL", gCoreUrl);
         std::snprintf(gDeviceName, sizeof(gDeviceName), "%s", deviceName);
         SetupStore("DeviceName", gDeviceName);
+        setScreenshotDirectory(screenshotDir);
+        SetupStore("ScreenshotDir",screenshotDir);
     }
 public:
     cMenuSuiteOsdSetup(void)
@@ -8785,6 +8813,7 @@ public:
     {
         std::snprintf(coreUrl, sizeof(coreUrl), "%s", gCoreUrl);
         std::snprintf(deviceName, sizeof(deviceName), "%s", gDeviceName);
+        std::snprintf(screenshotDir,sizeof(screenshotDir),"%s",screenshotDirectory().c_str());
         SetSection("VDR Suite-OSD");
         Add(new cMenuEditBoolItem("Live-TV-Vorschau in Home und Aufnahmen", &livePreview));
         static const char * const views[] = {"Raster", "Karussell"};
@@ -8792,6 +8821,7 @@ public:
                                   &photoView, 2, views));
         Add(new cMenuEditStrItem("VDR-Suite Core URL", coreUrl, sizeof(coreUrl)));
         Add(new cMenuEditStrItem("Gerätename", deviceName, sizeof(deviceName)));
+        Add(new cMenuEditStrItem("Screenshot-Verzeichnis",screenshotDir,sizeof(screenshotDir)));
         verifyOnOpen=restoreDevice(pairingClient);
         visiblePairingStatus=verifyOnOpen?"Geräteberechtigung gespeichert":"Nicht gekoppelt";
         Add(stateItem = new cOsdItem(visiblePairingStatus.c_str(),osUnknown,false));
@@ -8890,9 +8920,19 @@ public:
         }
         suiteosd::homeTrace("main_menu_action");return new cSuiteHome(nativeHome);
     }
+    const char **SVDRPHelpPages() override {
+        static const char *pages[]={"SNAP\n    Speichert das aktuelle VDR-Bild als PNG im konfigurierten Screenshot-Verzeichnis.",nullptr};
+        return pages;
+    }
+    cString SVDRPCommand(const char *command,const char *option,int &code) override {
+        if(strcasecmp(command,"SNAP")!=0)return nullptr;
+        if(option&&*option){code=501;return "SNAP benötigt keine Parameter";}
+        return captureScreenshot(code);
+    }
     cMenuSetupPage *SetupMenu() override { return new cMenuSuiteOsdSetup(); }
     bool SetupParse(const char *Name, const char *Value) override
     {
+        if(std::strcmp(Name,"ScreenshotDir")==0){setScreenshotDirectory(Value);return true;}
         if (std::strcmp(Name, "LivePreview") == 0) {
             gLivePreviewEnabled = std::atoi(Value) != 0 ? 1 : 0;
             return true;

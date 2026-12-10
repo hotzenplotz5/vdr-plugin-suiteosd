@@ -22,6 +22,16 @@
 class TestDevice final : public cDevice {
 public:
     bool HasDecoder() const override {return true;}
+    // Explicit synthetic device result; production SNAP uses the same API.
+    uchar *GrabImage(int &size,bool jpeg,int,int,int) override {
+        size=0;
+        if(jpeg||!std::getenv("SUITEOSD_SCREENSHOT_DIR"))return nullptr;
+        const unsigned char ppm[]={'P','6','\n','2',' ','2','\n','2','5','5','\n',
+                                  255,0,0,0,255,0,0,0,255,255,255,255};
+        auto *data=static_cast<uchar*>(std::malloc(sizeof(ppm)));
+        if(data){std::memcpy(data,ppm,sizeof(ppm));size=sizeof(ppm);}
+        return data;
+    }
     bool SetPlayMode(ePlayMode) override {return true;}
     void GetOsdSize(int &w,int &h,double &aspect) override {
         w=1280;h=720;aspect=1.0;
