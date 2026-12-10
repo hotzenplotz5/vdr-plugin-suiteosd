@@ -124,6 +124,7 @@ class TestOsd final : public cOsd {
     bool fixtureGroups=false;
     bool fixtureConflictPreview=false;
     bool fixtureZapReady=false;
+    bool fixtureHomeCurrent=false;
     bool fixtureConflictUnavailable=false;
     // Sample actual composited dirty rectangles from RenderPixmaps(), not
     // draw calls or HTTP/worker counters. Keep the last displayed pixels.
@@ -215,6 +216,10 @@ public:
         }
         // Observe actual Home OSD text and native timer confirmation.
         if(s){
+            // Focus context is drawn independently of transient footer notices.
+            if(x==(suiteosd::HomeLayout::cardX(0)+4)*Width()/1600&&
+               y==(suiteosd::HomeLayout::viewportBottom+4)*Height()/900&&
+               std::strcmp(s,"Suite current fixture")==0)fixtureHomeCurrent=true;
             if(x==154*Width()/1600&&y==858*Height()/900){
                 if(std::strcmp(s,"OK: Details")==0)fixtureHomeAction="fixture_home_next_hint";
                 else if(std::strcmp(s,"OK: Live-TV")==0)fixtureHomeAction="fixture_home_live_hint";
@@ -323,7 +328,7 @@ public:
                     unsigned(expected[0]),unsigned(expected[1]),unsigned(expected[2]),unsigned(expected[3]),
                     unsigned(replayPixels[0]),unsigned(replayPixels[1]),unsigned(replayPixels[2]),unsigned(replayPixels[3]),
                     int(replayKnown[0]),int(replayKnown[1]),int(replayKnown[2]),int(replayKnown[3]));
-                replayFixtureDiagnostic+=diagnostic;
+                replayFixtureDiagnostic+=std::string(diagnostic).substr(0,std::strlen(diagnostic)-1)+"; ";
                 std::fputs(diagnostic,stderr);
             }
         }
@@ -354,7 +359,8 @@ public:
             fixtureGroups?"fixture_epg_groups":nullptr,
             fixtureConflictPreview?"fixture_epgsearch_conflict_preview":nullptr,
             fixtureConflictUnavailable?"fixture_native_timer_conflict_unavailable":nullptr,
-            fixtureZapReady?"fixture_zap_ready":nullptr})if(marker){
+            fixtureZapReady?"fixture_zap_ready":nullptr,
+            fixtureHomeCurrent?"fixture_home_current_programme":nullptr})if(marker){
             if(const char *mode=std::getenv("VDR_SUITEOSD_TIMING")){
                 const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
                     std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -363,7 +369,7 @@ public:
             }
         }
         fixtureTitle=nullptr;fixtureSearch=nullptr;fixtureTimerMenu=nullptr;fixtureHomeAction=nullptr;
-        fixtureConflictUnavailable=false;fixtureSchedule=nullptr;fixtureScheduleTimer=nullptr;fixtureGroups=false;fixtureConflictPreview=false;fixtureZapReady=false;
+        fixtureConflictUnavailable=false;fixtureSchedule=nullptr;fixtureScheduleTimer=nullptr;fixtureGroups=false;fixtureConflictPreview=false;fixtureZapReady=false;fixtureHomeCurrent=false;
     }
 };
 class TestProvider final : public cOsdProvider {
@@ -408,6 +414,9 @@ public:
         if(!Skins.Current()||std::strcmp(Skins.Current()->Name(),"suiteosd")!=0){
             code=550;return "Suite replay skin not selected";
         }
+        // VDR returns a dummy OSD when a default-level OSD is already open.
+        // Let its own startup channel display expire before probing the skin.
+        if(cOsd::IsOpen()){code=450;return "Default OSD still occupied";}
         cMarks marks;
         static_cast<cConfig<cMark>&>(marks).Add(new cMark(250));
         static_cast<cConfig<cMark>&>(marks).Add(new cMark(600));
@@ -429,7 +438,7 @@ public:
         replayFixturePhase=0;
         if(!withMarks||!withoutMarks){
             code=550;
-            return cString::sprintf("Replay mark pixel mismatch: %s",replayFixtureDiagnostic.c_str());
+            return cString::sprintf("Replay mark pixel mismatch: %s",replayFixtureDiagnostic.empty()?"no provider flush observed":replayFixtureDiagnostic.c_str());
         }
         code=250;
         return "Native replay mark pixels and removal PASS";
