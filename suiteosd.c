@@ -2034,15 +2034,60 @@ private:
         else if(!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&
                 !recordingDetails&&!homeProgrammeDetails&&homeCollections.empty()&&homeHeroVisible())draw();
     }
+    // EPG-only palette: the approved 10 December TV mockups supersede
+    // the older muted EPG colors, not the other Suite screens.
+    static constexpr tColor epgBackground=0xFF03132F, epgSurface=0xFF082652,
+        epgCard=0xFF063B81, epgFocus=0xFF00D9FF, epgMeta=0xFF9ADAF2,
+        epgNow=0xFFFF414D;
+
+    void epgPanel(int x,int y,int w,int h,bool focused=false)
+    {
+        if(w<=2||h<=2)return;
+        if(focused)fill(x-2,y-2,x+w+2,y+h+2,epgFocus);
+        else fill(x,y,x+w,y+h,0xFF1E5793);
+        fill(x+1,y+1,x+w-1,y+h-1,focused?0xFF075BB8:epgCard);
+    }
+
+    void epgHeader(const std::string &title)
+    {
+        // Bounded stripe gradient; no extra pixmaps, renderer or assets.
+        for(int y=0;y<77;y+=7){
+            const unsigned b=0x82u-unsigned(y)*0x42u/77u;
+            const unsigned g=0x3Eu-unsigned(y)*0x25u/77u;
+            fill(0,y,1599,std::min(77,y+7),0xFF030000u|(g<<8)|b);
+        }
+        print(33,24,"VDR Suite",fontLarge,kText,226);
+        fill(257,20,258,58,epgMeta);
+        print(276,24,title,fontLarge,kText,780);
+        print(1320,25,"Jetzt "+formatTime(time(nullptr)),fontBody,epgMeta,250);
+    }
+
+    void epgKey(int x,const std::string &label,tColor color)
+    {
+        if(osd)osd->DrawEllipse(X(x),Y(854),X(x+23)-1,Y(877)-1,color);
+        print(x+34,851,label,fontBody,kText,220);
+    }
+
+    void epgFooter(bool schedule)
+    {
+        epgPanel(16,839,1568,55);
+        printFit(36,851,"Pfeile: Sender / Sendung",fontBody,kText,345);
+        epgKey(420,schedule?"Aufnahme":"Jetzt",0xFFFF414D);
+        epgKey(665,schedule?"−1 Tag":"−24h",0xFF00D76B);
+        epgKey(860,schedule?"+1 Tag":"+24h",0xFFFFDA28);
+        epgKey(1055,"Ansicht",0xFF008CFF);
+        fill(1302,851,1360,878,epgMeta);
+        fill(1304,853,1358,876,epgSurface);
+        print(1311,851,"OK",fontBody,kText,55);
+        print(1372,851,"Details",fontBody,kText,190);
+    }
+
     void drawTimelineHeader()
     {
-        fill(0, 0, 1600, 77, kSurface);
-        print(33, 24, "VDR Suite", fontLarge, kText, 226);
-        print(276, 24, "EPG Zeitleiste", fontLarge);
-        print(1250, 25, "Jetzt " + formatTime(time(nullptr)), fontBody, kMuted);
+        epgHeader(timeline.view==suiteosd::Timeline::View::Live||timeline.view==suiteosd::Timeline::View::Now?"Jetzt & Gleich":"EPG Zeitleiste");
         if(timeline.channel>=0&&timeline.channel<int(timeline.channels.size()))
             drawZapStatus(timeline.channels[timeline.channel].number,970,25,255);
-        panel(149, 88, 1418, 96, false, kSurface);
+        epgPanel(149,88,1418,96);
         print(168, 96, std::string(ViewLabel(timeline.view)) +
               "  ·  Kanäle " +
               (timeline.channels.empty() ? "0" : std::to_string(timeline.firstChannel + 1)) +
@@ -2090,7 +2135,7 @@ private:
             const auto &channel = timeline.channels[index];
             const int y = top + 55 + n * (rowHeight + rowGap);
             const bool focusedChannel = index == timeline.channel;
-            panel(channelX, y, 222, rowHeight, focusedChannel, kSurface);
+            epgPanel(channelX,y,222,rowHeight,focusedChannel);
             drawChannelLogo(channel, channelX + 10, y + 13, 53, 39);
             print(channelX + 77, y + 9, std::to_string(channel.number),
                   fontSmall, kFocus, 50);
@@ -2107,8 +2152,7 @@ private:
                                        std::max(3, int(std::round(span * trackWidth)) - 5));
                 if (w <= 0) continue;
                 const bool selected = focusedChannel && timeline.event == eIndex;
-                panel(x + 2, y + 8, w - 3, rowHeight - 16, selected,
-                      selected ? kHighlight : kCardAlt);
+                epgPanel(x+2,y+5,w-3,rowHeight-10,selected);
                 if (w >= 65)
                     print(x + 12, y + 17, formatTime(e.start), fontSmall,
                           selected ? kText : kMuted, w - 25);
@@ -2123,31 +2167,27 @@ private:
         const time_t current = time(nullptr);
         if (current >= timeline.visibleStart && current < end) {
             const int x = timelineX(current, trackX, trackWidth);
-            fill(x, top + 33, x + 2, 824, 0xFFF97316);
-            print(x + 7, top - 4, "JETZT", fontSmall, 0xFFF97316, 83);
+            fill(x,top+33,x+2,824,epgNow);
+            printFit(x+7,top-4,"Jetzt",fontSmall,epgNow,83);
         }
     }
 
     void drawTimelineVertical()
     {
-        // Same alternative vertical-time mode as Webfrontend: channels at
-        // the top, time running downward. TV can show five channel columns.
-        const int startX = 300;
-        const int top = 259;
-        const int trackW = 252;
-        const int trackH = 538;
-        const int first = std::max(0, timeline.channel - 4);
-        panel(149, 205, 1420, 608, false, kBackground);
+        // Six TV columns as in the approved widescreen design.
+        const int startX=300,top=259,trackW=210,trackH=538;
+        const int first=std::max(0,std::min(timeline.channel-5,int(timeline.channels.size())-6));
+        panel(149,205,1420,608,false,epgBackground);
         print(161, 231, "ZEIT", fontSmall, kFocus);
-        for (int i = 0; i < 5 && first + i < int(timeline.channels.size()); ++i) {
+        for (int i=0;i<6&&first+i<int(timeline.channels.size());++i) {
             const int x = startX + i * trackW;
             const int index = first + i;
             const auto &channel = timeline.channels[index];
-            panel(x, 213, trackW - 5, 40, index == timeline.channel, kSurface);
+            epgPanel(x,213,trackW-5,40,index==timeline.channel);
             drawChannelLogo(channel, x + 7, 218, 43, 28);
             print(x + 57, 224, std::to_string(channel.number) + "  " + channel.name,
                   fontBody, kText, trackW - 66);
-            panel(x, top, trackW - 5, trackH, false, kBackground);
+            panel(x,top,trackW-5,trackH,false,epgBackground);
             for (int j = 0; j < int(channel.events.size()); ++j) {
                 const auto &e = channel.events[j];
                 double rel = 0, span = 0;
@@ -2155,11 +2195,14 @@ private:
                 const int y = top + int(rel * trackH);
                 const int h = std::min(trackH - (y - top),
                     std::max(3, int(span * trackH) - 4));
-                panel(x + 3, y + 2, trackW - 12, std::max(1, h - 3),
-                      index == timeline.channel && timeline.event == j,
-                      kCardAlt);
-                if (h >= 30)
-                    print(x + 13, y + 8, e.title, fontSmall, kText, trackW - 35);
+                epgPanel(x+3,y+2,trackW-12,std::max(1,h-3),
+                      index==timeline.channel&&timeline.event==j);
+                if(h>=30){
+                    const auto lines=suiteosd::HeroLines(e.title,fontSmall,X(trackW-30));
+                    const int count=std::min(int(lines.size()),std::min(2,(h-12)/23));
+                    for(int l=0;l<count;++l)printFit(x+12,y+7+l*23,lines[l],fontSmall,kText,trackW-30);
+                    if(h>=count*23+34)printFit(x+12,y+7+count*23,formatTime(e.start)+" – "+formatTime(e.end),fontSmall,epgMeta,trackW-30);
+                }
             }
         }
         for (time_t tick = ((timeline.visibleStart + 1799) / 1800) * 1800;
@@ -2167,7 +2210,7 @@ private:
              tick += 1800) {
             const int y = top + int(double(tick - timeline.visibleStart) * trackH /
                                    suiteosd::Timeline::kWindowSeconds);
-            fill(281, y, 1550, y + 1, kLine);
+            fill(281,y,297,y+1,epgMeta);
             print(160, y - 9, formatTime(tick), fontSmall);
         }
         const time_t current = time(nullptr);
@@ -2175,62 +2218,52 @@ private:
             current < timeline.visibleStart + suiteosd::Timeline::kWindowSeconds) {
             const int y = top + int(double(current - timeline.visibleStart) * trackH /
                                    suiteosd::Timeline::kWindowSeconds);
-            fill(282, y, 1555, y + 2, 0xFFF97316);
-            print(159, y + 6, "JETZT", fontSmall, 0xFFF97316);
+            fill(282,y,1555,y+2,epgNow);
+            print(159,y+6,"Jetzt",fontSmall,epgNow);
         }
     }
 
     int timelineListEventIndex(const suiteosd::TimelineChannel &row) const
     {
-        int present = -1;
-        int following = -1;
-        for (int i = 0; i < int(row.events.size()); ++i) {
-            const auto &e = row.events[i];
-            if (e.start <= timeline.now && e.end > timeline.now) {
-                present = i;
-                if (i + 1 < int(row.events.size()))
-                    following = i + 1;
-                break;
-            }
-            if (e.start > timeline.now) {
-                following = i;
-                break;
-            }
-        }
-        if (timeline.view == suiteosd::Timeline::View::Next)
-            return following;
-        return present;
+        return suiteosd::Timeline::ListEventIndex(row,timeline.now,
+            timeline.view==suiteosd::Timeline::View::Next);
     }
 
     void drawTimelineList()
     {
         const int top = 211;
+        const bool combined=timeline.view!=suiteosd::Timeline::View::Next;
         for (int n = 0; n < suiteosd::Timeline::kRows; ++n) {
             const int index = timeline.firstChannel + n;
             if (index >= int(timeline.channels.size())) break;
             const auto &ch = timeline.channels[index];
             const int y = top + n * 87;
             const bool selected = index == timeline.channel;
-            panel(153, y, 1409, 77, selected, kSurface);
-            drawChannelLogo(ch, 172, y + 18, 53, 39);
-            print(232, y + 10, std::to_string(ch.number) + "   " + ch.name,
-                  fontBody, kFocus, 180);
+            epgPanel(153,y,1409,77,selected);
+            drawChannelLogo(ch,166,y+12,90,52);
+            printFit(268,y+23,std::to_string(ch.number)+"  "+ch.name,fontBody,kText,245);
             const int eventIndex = timelineListEventIndex(ch);
-            if (eventIndex < 0) {
-                print(452, y + 17, "Keine Programminformation", fontBody, kMuted);
-                continue;
-            }
-            const auto &e = ch.events[eventIndex];
-            print(451, y + 13, e.title, fontBody, kText, 800);
-            print(451, y + 47, formatTime(e.start) + "–" + formatTime(e.end) +
-                  (e.subtitle.empty() ? "" : "  ·  " + e.subtitle),
-                  fontSmall, kMuted, 900);
-            if (timeline.view == suiteosd::Timeline::View::Live ||
-                timeline.view == suiteosd::Timeline::View::Now) {
-                const int progress = e.end > e.start ?
-                    std::clamp(int(100 * (timeline.now - e.start) / (e.end - e.start)), 0, 100) : 0;
-                fill(1302, y + 63, 1533, y + 67, kLine);
-                fill(1302, y + 63, 1302 + progress * 231 / 100, y + 67, kFocus);
+            if (eventIndex >= 0) {
+                const auto &e=ch.events[eventIndex];
+                printFit(527,y+7,e.title,fontBody,kText,combined?580:990);
+                printFit(527,y+43,formatTime(e.start)+" – "+formatTime(e.end),
+                    fontSmall,epgMeta,260);
+                if(combined){
+                    const int progress=suiteosd::Timeline::Progress(e,timeline.now);
+                    fill(805,y+48,1035,y+55,0xFF245A96);
+                    if(progress>0)fill(805,y+48,805+230*progress/100,y+55,0xFF39E5F5);
+                    print(1044,y+41,std::to_string(progress)+" %",fontSmall,epgMeta,65);
+                }
+            }else printFit(527,y+23,"Keine Programminformation",fontBody,epgMeta,580);
+            if(combined){
+                fill(1120,y+12,1121,y+65,0xFF3271A9);
+                print(1135,y+4,"Danach:",fontSmall,epgMeta,400);
+                const int next=suiteosd::Timeline::ListEventIndex(ch,timeline.now,true);
+                if(next>=0){
+                    const auto &e=ch.events[next];
+                    printFit(1135,y+25,e.title,fontBody,kText,410);
+                    printFit(1135,y+52,formatTime(e.start)+" – "+formatTime(e.end),fontSmall,epgMeta,410);
+                }else printFit(1135,y+28,"Keine Programmdaten",fontSmall,epgMeta,410);
             }
         }
     }
@@ -2532,15 +2565,13 @@ private:
         return buf;
     }
     void drawChannelSchedule(){
-        fill(0,0,1599,899,kBackground);
-        fill(0,0,1600,77,kSurface);
-        print(33,24,"VDR Suite",fontLarge,kText,226);
-        print(276,24,"Senderprogramm",fontLarge,kText,700);
+        fill(0,0,1599,899,epgBackground);
+        epgHeader("Senderprogramm");
         if(timeline.channel>=0&&timeline.channel<int(timeline.channels.size()))
             drawZapStatus(timeline.channels[timeline.channel].number,1080,25,400);
         if(timeline.channels.empty()){
             print(160,220,"Keine Sender vorhanden",fontBody,kMuted);
-            print(160,849,"Blau: Ansicht · Zurück",fontSmall,kText);drawSidebar();return;
+            epgFooter(true);drawSidebar();return;
         }
         const auto &ch=timeline.channels[timeline.channel];
         drawChannelLogo(ch,150,90,98,55);
@@ -2549,7 +2580,7 @@ private:
         const int firstDay=std::max(0,std::min(channelSchedule.day-2,int(channelSchedule.days.size())-7));
         for(int i=firstDay;i<std::min(firstDay+7,int(channelSchedule.days.size()));++i){
             const int x=150+(i-firstDay)*202;
-            panel(x,158,195,53,i==channelSchedule.day,kCardAlt);
+            epgPanel(x,158,195,53,i==channelSchedule.day);
             print(x+12,170,scheduleDayLabel(channelSchedule.days[i],i),fontBody,kText,175);
         }
         const int first=channelSchedule.first;
@@ -2566,7 +2597,7 @@ private:
             const auto *e=channelSchedule.At(i);
             if(!e)continue;
             const int y=225+(i-first)*119;
-            panel(150,y,795,110,i==channelSchedule.selected,kSurface);
+            epgPanel(150,y,795,110,i==channelSchedule.selected);
             const auto p=channelProgramme(*e);
             const auto &art=nativeHome.landscapeProgramme(p);
             if(art.valid())homePicture(art,162,y+10,160,90);
@@ -2580,7 +2611,7 @@ private:
             const auto p=channelProgramme(*selected);
             nativeHome.requestFocus(p);
             const auto found=focusPreviews.find(NativeHomeCache::focusProgrammeKey(p));
-            panel(961,225,607,585,false,kSurface);
+            epgPanel(961,225,607,585);
             if(found!=focusPreviews.end()&&found->second.fanart.valid())homePicture(found->second.fanart,978,240,572,230);
             else drawChannelLogo(ch,1170,310,180,90);
             printFit(984,484,p.title,fontLarge,kText,560);
@@ -2590,15 +2621,14 @@ private:
             for(int i=0;i<std::min(5,int(lines.size()));++i)print(984,580+i*32,lines[i],fontSmall,kMuted,555);
             print(984,760,p.timerScheduled?"Timer vorhanden":p.end<=time(nullptr)?"Sendung beendet":"Rot: Aufnahme programmieren",fontSmall,kFocus,550);
         }
-        fill(150,839,1580,895,kSurface);
-        printFit(160,849,"Rot: Timer  ·  Grün/Gelb: Tag zurück/vor  ·  Blau: Ansicht  ·  OK: Details  ·  Zurück",fontSmall,kText,1400);
+        epgFooter(true);
         drawTimelineDetails();
         drawSidebar();
     }
     void drawTimeline()
     {
         if(channelScheduleActive()){drawChannelSchedule();return;}
-        fill(0, 0, 1599, 899, kBackground);
+        fill(0,0,1599,899,epgBackground);
         drawTimelineHeader();
         if (timeline.view == suiteosd::Timeline::View::Horizontal)
             drawTimelineHorizontal();
@@ -2606,12 +2636,7 @@ private:
             drawTimelineVertical();
         else
             drawTimelineList();
-        fill(16, 843, 1584, 894, kSurface);
-        print(153, 851, "Pfeile: Sender / Sendung", fontSmall);
-        print(536, 851, "Rot: Jetzt", fontSmall);
-        print(749, 851, "Grün/Gelb: 24h", fontSmall);
-        print(1025, 851, "Blau: Ansicht", fontSmall);
-        print(1341, 851, "OK: Details", fontSmall);
+        epgFooter(false);
         drawTimelineDetails();
         drawSidebar();
     }
@@ -2643,6 +2668,13 @@ private:
 
     eOSState timelineKey(eKeys base)
     {
+        const time_t current=time(nullptr);
+        const bool minuteChanged=current/60!=timeline.now/60;
+        timeline.UpdateClock(current);
+        if(base==kNone){
+            if(minuteChanged&&!timelineDetails)draw();
+            return osContinue;
+        }
         if (timelineDetails) {
             if (timelineTimerConfirm) {
                 if (base == kOk) {

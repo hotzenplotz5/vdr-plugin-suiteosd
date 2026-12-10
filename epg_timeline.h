@@ -210,6 +210,33 @@ struct Timeline {
         PickAt(focusTime);
     }
 
+    // The open OSD keeps its navigation position, but current-event lookup
+    // and progress must use the live clock, not the opening timestamp.
+    bool UpdateClock(time_t currentTime)
+    {
+        if (now == currentTime) return false;
+        now = currentTime;
+        return true;
+    }
+
+    static int ListEventIndex(const TimelineChannel &row, time_t at, bool next)
+    {
+        for (int i = 0; i < int(row.events.size()); ++i) {
+            const auto &e = row.events[i];
+            if (e.start <= at && e.end > at)
+                return next ? (i + 1 < int(row.events.size()) ? i + 1 : -1) : i;
+            if (e.start > at) return next ? i : -1;
+        }
+        return -1;
+    }
+
+    static int Progress(const TimelineEvent &e, time_t at)
+    {
+        if (e.end <= e.start || at <= e.start) return 0;
+        if (at >= e.end) return 100;
+        return int(100.0 * double(at - e.start) / double(e.end - e.start));
+    }
+
     void JumpNow()
     {
         dayPage = 0;

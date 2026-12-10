@@ -70,6 +70,22 @@ int main()
     t.MoveChannel(1000);
     assert(t.channel == 14);
 
+    // Current and next change at the exact end boundary, even when the
+    // OSD was opened before the transition.
+    TimelineChannel clockRow;
+    clockRow.events = {{1,now-60,now+60,"First"},{2,now+60,now+120,"Second"},
+                       {3,now+180,now+240,"After gap"}};
+    assert(Timeline::ListEventIndex(clockRow,now,false)==0);
+    assert(Timeline::ListEventIndex(clockRow,now,true)==1);
+    assert(Timeline::Progress(clockRow.events[0],now)==50);
+    assert(t.UpdateClock(now+60));
+    assert(!t.UpdateClock(now+60));
+    assert(Timeline::ListEventIndex(clockRow,t.now,false)==1);
+    assert(Timeline::ListEventIndex(clockRow,now+120,false)==-1);
+    assert(Timeline::ListEventIndex(clockRow,now+120,true)==2);
+    assert(Timeline::Progress(clockRow.events[0],now+60)==100);
+    assert(Timeline::Progress(clockRow.events[2],now)==0);
+
     // VDR group separators become the same named EPG filter as Webfrontend.
     Timeline grouped;
     grouped.channels.push_back({1, "Das Erste", "Das Erste", "Öffentlich-Rechtlich", {}});

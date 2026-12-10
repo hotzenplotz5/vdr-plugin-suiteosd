@@ -1,0 +1,22 @@
+# EPG TV-Redesign – Freigabe 10.12.2026
+
+Die vier ausdrücklich freigegebenen 16:9-TV-Mockups (Jetzt & Gleich, horizontal,
+vertikal, Senderprogramm) sind die visuelle Referenz für diesen EPG-Branch.
+Die neue blaue EPG-Palette, cyanfarbener Fokus, rote Jetzt-Linie und farbige
+Fernbedienungspunkte ersetzen ältere widersprechende EPG-Farbvorgaben;
+andere Suite-Ansichten bleiben unverändert. Die gezeigten Programmdaten sind
+Illustrationen, keine Quelle für Produktionsdaten.
+
+Native VDR-Owner, vorhandene Navigation, sechs Ansichtsmodi, Timer, TVScraper,
+ZapCache, API-v1-/Pairing- und History-Verträge bleiben erhalten. Keine neue
+EPG-Datenhaltung, keine HTTP-Migration.
+
+Erster Kandidat: gemeinsame EPG-Kopf-/Fußzeile, EPG-Farben, Jetzt-&-Gleich-Spalten,
+vertikale sechs Spalten, rote Jetzt-Markierung und Zeitaktualisierung ohne
+Neuauswahl bei Leerlauf. 1600x900 bestehender logischer Canvas skaliert auf OSD.
+Die zusätzlichen Entwürfe für Suche, Aufnahmen, Timer und Konflikte sind
+noch keine implementierten Funktionen. Weitere Arbeit: exakte Mockup-Treue
+(Gradienten, Radien, Fokus, Sidebar, Artwork), native Schedule-Aktualisierung,
+Auswahlstabilität, Timer-Readback und echte TV-Abnahme. Kein main-Merge.
+
+Nachweis: UNIT/CONTRACT, BUILD, CI, PACKAGE/INSTALL, REAL-VDR/TV separat.
