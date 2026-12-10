@@ -57,13 +57,20 @@ class TestOsd final : public cOsd {
     std::vector<tColor> frame;
     std::string pendingScreen,screen;
     bool visualDrawn=false;
+    bool visualHomeProgram=false;
 
     void identifyScreen(int x,int y,const char *s){
         if(!visualDir||!s)return;
         auto at=[&](int a,int b){return x==a*Width()/1600&&y==b*Height()/900;};
         auto eq=[&](const char *v){return std::strcmp(s,v)==0;};
         auto starts=[&](const char *v){return std::strncmp(s,v,std::strlen(v))==0;};
-        if(at(104,15)&&eq("VDR Suite"))pendingScreen="home";
+        if(at(104,15)&&eq("VDR Suite")){pendingScreen="home";visualHomeProgram=false;}
+        // Match a real synthetic programme drawn by the Home renderer,
+        // not an API response or merely the first empty Home flush.
+        if((pendingScreen=="home"||screen=="home")&&
+            (eq("Morgenmagazin")||eq("Natur und Reisen")||eq("Wissenschaft heute")||
+             eq("Krimi am Vormittag")||eq("Kultur und Gesellschaft")||eq("Nachrichten")))
+            visualHomeProgram=true;
         if(at(276,24)){
             if(eq("Senderprogramm"))pendingScreen="schedule";
             else if(eq("Sendungsdetails"))pendingScreen="details";
@@ -294,6 +301,10 @@ public:
             if(!pendingScreen.empty())screen=std::move(pendingScreen);
             pendingScreen.clear();visualDrawn=false;
             if(Active())lastVisualOsd=this;
+            if(screen=="home"&&visualHomeProgram){
+                suiteosd::homeTrace("fixture_visual_home_program");
+                visualHomeProgram=false;
+            }
         }
         if(replayFixturePhase){
             using namespace suiteosd;

@@ -429,6 +429,13 @@ def measure(mode):
             assert svdrp("PLUG suiteosd SNAP")==250
             assert len(set(capture_dir.glob("*.png"))-before)==1
             print("NATIVE_DEVICE_SCREENSHOT PASS production SNAP with fixture provider, configured path and unique PNGs",flush=True)
+            snap("01-home-cold","home")
+            # Use Home's existing explicit refresh after injecting fixture EPG.
+            # Unlike the general artwork-readiness benchmark, this waits for
+            # an actual known programme rendered on the native Home surface.
+            visual_start=cursor()
+            key("0")
+            stage("fixture_visual_home_program",visual_start)
             snap("01-home","home")
             key("Green");snap("03-epg-horizontal","horizontal")
             key("Blue");snap("04-epg-vertikal","vertical")

@@ -170,3 +170,12 @@ Titel und Beschreibung; Sendungsdetails ohne Bild nutzen die ganze Breite.
 Aufnahmen behalten vorhandene Navigation/Videovorschau, aber 2:3-Poster
 und separaten Titel-/Episodenbereich statt Datumszeile. Kein Eingriff in
 History, Wiedergabe, Timer-Owner oder Core-API. PNG-/TV-Abnahme getrennt.
+
+Der visuelle Test bewahrt den kalten Home-Frame gesondert auf und nutzt
+anschließend den vorhandenen nativen Refresh (Taste 0). Ein Fixture-Marker
+wird erst beim Flush eines tatsächlich gezeichneten synthetischen Programms
+emittiert. Die Hauptreferenz ist somit nicht mehr nur der erste leere Frame;
+vollständige Artwork-Readiness ist weiterhin eine separate Diagnose.
+Auch der Home-Fokustitel respektiert den bereits aufgelösten kanonischen
+Titel bei vorhandener Artwork-ID. Native Timer-Skin respektiert weiterhin
+VDRs konfigurierten OSD-Rand; kein globaler Geometrieeingriff.

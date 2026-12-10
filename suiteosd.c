@@ -5190,9 +5190,11 @@ private:
             title=p->title;facts=p->channel+" · "+p->time;
         }else if(card){
             title=card->title;facts=card->subtitle;
-            if(card->kind==suiteosd::CoreHomeCard::Kind::Recording&&card->recording.preferredArtworkId.empty()){
+            if(card->kind==suiteosd::CoreHomeCard::Kind::Recording&&card->seriesKey.empty()){
                 const auto *loaded=publicHomePoster(card->recording);
-                if(loaded&&loaded->detailStatus.ok&&!loaded->detail.title.empty())title=loaded->detail.title;
+                if(loaded&&loaded->detailStatus.ok&&!loaded->detail.title.empty()&&
+                   (card->recording.preferredArtworkId.empty()||!loaded->detail.metadataSeriesTitle.empty()||
+                    !loaded->detail.metadataProviderTitle.empty()))title=loaded->detail.title;
             }
         }else if(homeCollections.empty()&&nav.section==suiteosd::Navigation::kNew){
             const auto it=homeRails.find(nav.section);
