@@ -15,6 +15,10 @@
 #include <cstring>
 #include <chrono>
 #include <array>
+#include <vector>
+#include <string>
+#include <png.h>
+#include <cctype>
 class TestDevice final : public cDevice {
 public:
     bool HasDecoder() const override {return true;}
@@ -32,7 +36,65 @@ public:
 // Explicit synthetic replay display probe, never edits a recording.
 static int replayFixturePhase=0;
 static bool replayFixtureSeen=false;
+class TestOsd;
+static TestOsd *lastVisualOsd=nullptr;
+
+// Only enabled by the independent visual fixture. Keep one composited
+// frame per OSD; the real provider returns dirty rectangles, not full frames.
 class TestOsd final : public cOsd {
+    const char *visualDir=std::getenv("SUITEOSD_SCREENSHOT_DIR");
+    int frameW=0,frameH=0;
+    std::vector<tColor> frame;
+    std::string pendingScreen,screen;
+    bool visualDrawn=false;
+
+    void identifyScreen(int x,int y,const char *s){
+        if(!visualDir||!s)return;
+        auto at=[&](int a,int b){return x==a*Width()/1600&&y==b*Height()/900;};
+        auto eq=[&](const char *v){return std::strcmp(s,v)==0;};
+        auto starts=[&](const char *v){return std::strncmp(s,v,std::strlen(v))==0;};
+        if(at(104,15)&&eq("VDR Suite"))pendingScreen="home";
+        if(at(276,24)){
+            if(eq("Senderprogramm"))pendingScreen="schedule";
+            else if(eq("Sendungsdetails"))pendingScreen="details";
+            else if(eq("Timer anlegen"))pendingScreen="confirm";
+            else if(eq("Sendergruppen"))pendingScreen="groups";
+            else if(eq("Aufnahmen"))pendingScreen="recordings";
+            else if(eq("Suche"))pendingScreen="search";
+        }
+        if(at(168,96)){
+            if(starts("Zeit horizontal"))pendingScreen="horizontal";
+            else if(starts("Zeit vertikal"))pendingScreen="vertical";
+            else if(starts("Live-Liste"))pendingScreen="live";
+            else if(starts("Läuft jetzt"))pendingScreen="now";
+            else if(starts("Als nächstes"))pendingScreen="next";
+        }
+        if(at(154,110)&&eq("Aufnahmen, EPG und Personen"))pendingScreen="search";
+        if(at(157,108)&&eq("a"))pendingScreen="results";
+        if(eq("Edit timer"))pendingScreen="editor";
+        if(eq("Fixture native conflicts"))pendingScreen="conflicts";
+    }
+
+    void collectVisual(cPixmapMemory &memory){
+        if(!visualDir)return;
+        int w=0,h=0;double aspect=1.0;
+        if(auto *device=cDevice::PrimaryDevice())device->GetOsdSize(w,h,aspect);
+        if(w<=0||h<=0)return;
+        if(w!=frameW||h!=frameH){
+            frameW=w;frameH=h;frame.assign(size_t(w)*h,0);
+        }
+        const auto &r=memory.ViewPort();
+        const int x=Left()+r.X(),y=Top()+r.Y();
+        const int x0=std::max(0,x),y0=std::max(0,y);
+        const int x1=std::min(w,x+r.Width()),y1=std::min(h,y+r.Height());
+        if(x1<=x0||y1<=y0)return;
+        for(int row=y0;row<y1;++row){
+            const auto offset=(size_t(row-y)*r.Width()+x0-x)*sizeof(tColor);
+            std::memcpy(frame.data()+size_t(row)*w+x0,memory.Data()+offset,size_t(x1-x0)*sizeof(tColor));
+        }
+        visualDrawn=true;
+    }
+
     const char *fixtureTitle=nullptr;
     const char *fixtureSearch=nullptr;
     const char *fixtureTimerMenu=nullptr;
@@ -50,9 +112,46 @@ class TestOsd final : public cOsd {
     bool movieReported=false;
 public:
     TestOsd(int x,int y,uint level):cOsd(x,y,level){}
+    ~TestOsd() override {if(lastVisualOsd==this)lastVisualOsd=nullptr;}
+    void SetActive(bool on) override {
+        cOsd::SetActive(on);
+        if(!on&&lastVisualOsd==this)lastVisualOsd=nullptr;
+    }
+
+    // SVDRP is handled by the test VDR main loop. No filesystem writes
+    // inside RenderPixmaps/LOCK_PIXMAPS or normal timing runs.
+    cString SaveVisual(const char *option,int &code){
+        char filename[96]={},expected[40]={},extra[2]={};
+        if(!visualDir||!option||std::sscanf(option,"%95s %39s %1s",filename,expected,extra)!=2){
+            code=501;return "SNAP requires name and expected screen";
+        }
+        const std::string name=filename;
+        if(name.empty()||name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-")!=std::string::npos){
+            code=501;return "Invalid screenshot name";
+        }
+        if(!Active()||frame.empty()||screen!=expected){
+            code=550;return cString::sprintf("Current screen: %s",screen.c_str());
+        }
+        std::vector<unsigned char> rgba(frame.size()*4);
+        for(size_t i=0;i<frame.size();++i){
+            const tColor c=frame[i];
+            rgba[i*4]=static_cast<unsigned char>(c>>16);
+            rgba[i*4+1]=static_cast<unsigned char>(c>>8);
+            rgba[i*4+2]=static_cast<unsigned char>(c);
+            rgba[i*4+3]=static_cast<unsigned char>(c>>24);
+        }
+        const std::string path=std::string(visualDir)+"/"+name+".png";
+        png_image image{};
+        image.version=PNG_IMAGE_VERSION;image.width=frameW;image.height=frameH;image.format=PNG_FORMAT_RGBA;
+        const bool ok=png_image_write_to_file(&image,path.c_str(),0,rgba.data(),0,nullptr)!=0;
+        if(!ok){const std::string error=image.message;png_image_free(&image);code=550;return cString::sprintf("PNG error: %s",error.c_str());}
+        png_image_free(&image);
+        code=250;return cString::sprintf("%s %dx%d",screen.c_str(),frameW,frameH);
+    }
     void DrawText(int x,int y,const char *s,tColor fg,tColor bg,const cFont *font,
                   int w=0,int h=0,int alignment=taDefault) override {
         cOsd::DrawText(x,y,s,fg,bg,font,w,h,alignment);
+        identifyScreen(x,y,s);
         if(s&&std::strcmp(s,"Puffer bereit")==0)fixtureZapReady=true;
         if(s&&std::strcmp(s,"Aufnahmeanteil: 75 %")==0)fixtureConflictPreview=true;
         // Search timer markers are emitted only after the actual OSD flush.
@@ -132,6 +231,7 @@ public:
             while(auto *pixmap=RenderPixmaps()){
                 if(auto *memory=dynamic_cast<cPixmapMemory *>(pixmap)){
                     const auto &r=memory->ViewPort();
+                    collectVisual(*memory);
                     if(replayFixturePhase){
                         const int x0=369*Width()/1600;
                         const int w=1129*Width()/1600-x0+1;
@@ -171,6 +271,11 @@ public:
                 }
                 DestroyPixmap(pixmap);
             }
+        }
+        if(visualDir&&visualDrawn){
+            if(!pendingScreen.empty())screen=std::move(pendingScreen);
+            pendingScreen.clear();visualDrawn=false;
+            if(Active())lastVisualOsd=this;
         }
         if(replayFixturePhase){
             using namespace suiteosd;
@@ -252,6 +357,10 @@ public:
             if(option&&std::strcmp(option,"on")==0){selectedZap.store(0);zapFixture.store(true);}
             if(option&&std::strcmp(option,"off")==0){zapFixture.store(false);selectedZap.store(0);}
             code=250;return cString::sprintf("%d",selectedZap.load());
+        }
+        if(std::strcmp(command,"SNAP")==0){
+            if(!lastVisualOsd){code=550;return "No active visual frame";}
+            return lastVisualOsd->SaveVisual(option,code);
         }
         if(std::strcmp(command,"REPL")!=0)return nullptr;
         if(!Skins.Current()||std::strcmp(Skins.Current()->Name(),"suiteosd")!=0){

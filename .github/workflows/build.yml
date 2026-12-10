@@ -197,7 +197,7 @@ jobs:
           api=$(sed -n 's/^#define APIVERSION[[:space:]]*"\([^"]*\)".*/\1/p' upstream/vdr/config.h)
           test -n "$api"
           cp libvdr-suiteosd.so "$RUNNER_TEMP/suiteosd-native-lib/libvdr-suiteosd.so.$api"
-          g++ -std=c++17 -shared -fPIC -pthread -Iupstream/vdr/include -o "$RUNNER_TEMP/suiteosd-native-lib/libvdr-suiteosdtestoutput.so.$api" tests/native-home-output.c
+          g++ -std=c++17 -shared -fPIC -pthread -Iupstream/vdr/include -o "$RUNNER_TEMP/suiteosd-native-lib/libvdr-suiteosdtestoutput.so.$api" tests/native-home-output.c -lpng
           g++ -std=c++17 -shared -fPIC -pthread -Iupstream/vdr/include -o "$RUNNER_TEMP/suiteosd-native-lib/libvdr-epgsearch.so.$api" tests/native-epgsearch-owner.c
           status=0
           python3 tests/native-home-timing.py upstream/vdr "$RUNNER_TEMP/suiteosd-native-lib" "$RUNNER_TEMP/suiteosd-native-home" --recordings 1000 || status=1
@@ -206,3 +206,23 @@ jobs:
           # Independent of the existing replay/Home timing diagnostics.
           python3 tests/native-home-timing.py upstream/vdr "$RUNNER_TEMP/suiteosd-native-lib" "$RUNNER_TEMP/suiteosd-native-home" --recordings 1 --epg-only || status=1
           exit "$status"
+      - name: Native OSD visual screenshots (non-gating diagnostic)
+        if: matrix.vdr == '2.8.4'
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          set -u
+          status=0
+          for size in 1280x720 1920x1080 3840x2160; do
+            python3 tests/native-home-timing.py upstream/vdr "$RUNNER_TEMP/suiteosd-native-lib" "$RUNNER_TEMP/suiteosd-native-visual" --recordings 8 --size "$size" --screenshots "$RUNNER_TEMP/suiteosd-screenshots" || status=1
+          done
+          exit "$status"
+      - name: Preserve native OSD screenshots
+        if: always() && matrix.vdr == '2.8.4'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: suiteosd-screenshots-${{ github.sha }}
+          path: ${{ runner.temp }}/suiteosd-screenshots/
+          retention-days: 14
+          if-no-files-found: warn

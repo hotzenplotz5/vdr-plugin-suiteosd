@@ -29,6 +29,7 @@ parser.add_argument("--recordings", type=int, default=0)
 parser.add_argument("--size", choices=("1280x720","1920x1080","3840x2160"),default="1280x720")
 parser.add_argument("--mode", choices=("both","fast","baseline"),default="both")
 parser.add_argument("--epg-only", action="store_true",help="Independent native EPG and conflict-owner diagnostic")
+parser.add_argument("--screenshots", type=Path,help="Independent native OSD PNG export directory")
 args = parser.parse_args()
 vdr, plugins, work = (p.resolve() for p in (args.vdr, args.plugins, args.work))
 work.mkdir(parents=True, exist_ok=True)
@@ -234,7 +235,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 trace_re=re.compile(r"HOME_TRACE mode=(\w+) id=(\d+) stage=(\w+) ns=(\d+)")
 def measure(mode):
-    folder=work/args.size/(mode+"-epg" if args.epg_only else mode)
+    folder=work/args.size/(mode+"-visual" if args.screenshots else mode+"-epg" if args.epg_only else mode)
+    shots=args.screenshots.resolve()/args.size if args.screenshots else None
+    if shots: shots.mkdir(parents=True,exist_ok=True)
     config=folder/"config"
     for name in ("config/plugins/suiteosd","cache","resource","video"):
         (folder/name).mkdir(parents=True,exist_ok=True)
@@ -255,8 +258,8 @@ def measure(mode):
     origin=f"http://127.0.0.1:{core.server_port}"
     # The actual native timer skin is exercised only in the fast 720p
     # fixture. Do not select or change the skin on a real system.
-    search_owner_fixture=args.epg_only or (mode=="fast" and args.recordings and args.size=="1920x1080")
-    skin="OSDSkin = suiteosd\n" if args.epg_only or (mode=="fast" and args.recordings and args.size in ("1280x720","1920x1080")) else ""
+    search_owner_fixture=bool(shots) or args.epg_only or (mode=="fast" and args.recordings and args.size=="1920x1080")
+    skin="OSDSkin = suiteosd\n" if shots or args.epg_only or (mode=="fast" and args.recordings and args.size in ("1280x720","1920x1080")) else ""
     (config/"setup.conf").write_text(f"PrimaryDVB = 1\n{skin}suiteosd.CoreURL = {origin}\nsuiteosd.LivePreview = 1\n")
     profile=config/"plugins/suiteosd/device-profiles.json"
     profile.write_text(json.dumps({origin:{"deviceId":"fixture-device","credentialId":"fixture-credential","secret":"fixture-secret"}}))
@@ -268,8 +271,11 @@ def measure(mode):
              "--cachedir="+str(folder/"cache"),"--resdir="+str(folder/"resource"),"-E-",
              "-L",str(plugins),"-p",str(port),"-P","suiteosdtestoutput","-P","suiteosd"]
     if search_owner_fixture: command.extend(["-P","epgsearch"])
+    env={**os.environ,"LC_ALL":"C.UTF-8","VDR_SUITEOSD_TIMING":mode,"SUITEOSD_TEST_SIZE":args.size}
+    env.pop("SUITEOSD_SCREENSHOT_DIR",None)
+    if shots: env["SUITEOSD_SCREENSHOT_DIR"]=str(shots)
     process=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
-                             text=True,errors="replace",bufsize=1,env={**os.environ,"LC_ALL":"C.UTF-8","VDR_SUITEOSD_TIMING":mode,"SUITEOSD_TEST_SIZE":args.size})
+                             text=True,errors="replace",bufsize=1,env=env)
     cv=threading.Condition()
     traces=[]
     def observer():
@@ -323,6 +329,100 @@ def measure(mode):
         print(f"NATIVE_HOME {mode} first_ms={(stamps['first_flush']-entered)/1e6:.3f} "
               f"plugin_first_ms={(stamps['first_flush']-stamps['main_menu_action'])/1e6:.3f} "
               f"initial_complete_ms={(stamps['initial_home_resolved']-entered)/1e6:.3f}",flush=True)
+    def capture_visuals():
+        # Real EPG records in the disposable VDR, with relative timestamps
+        # and varied durations. No real broadcast, logos or copyrighted art.
+        now=int(time.time())
+        titles=("Morgenmagazin","Natur und Reisen","Wissenschaft heute",
+                "Krimi am Vormittag","Kultur und Gesellschaft","Nachrichten",
+                "Die Geschichte Europas – eine Reise durch die Jahrhunderte")
+        rows=[]
+        for line in (config/"channels.conf").read_text().splitlines():
+            if not line or line.startswith(":"): continue
+            fields=line.split(":")
+            if len(fields)!=13 or fields[3]!="S19.2E": continue
+            ident=f"{fields[3]}-{fields[10]}-{fields[11]}-{fields[9]}"
+            if fields[12]!="0": ident+="-"+fields[12]
+            name=fields[0].split(";")[0]
+            rows.append((ident,name))
+            if len(rows)>=24: break
+        assert len(rows)>=7,rows
+        fixture=[]
+        for i,(ident,name) in enumerate(rows):
+            fixture.append(f"C {ident} {name}")
+            stamp=now-900-(i%4)*120
+            for j in range(12):
+                duration=(1800,2700,3600,2400)[(i+j)%4]
+                title=titles[(i+j)%len(titles)]
+                fixture.extend((f"E {2000+i*20+j} {stamp} {duration} 50 FF",f"T {title}",
+                                "S Synthetisches Testprogramm",
+                                "D Diese Programmbeschreibung gehört ausschließlich zum isolierten visuellen VDR-Test. Sie dient der Kontrolle von Textumbrüchen, Fokus, Zeitachsen und Fernbedienung.", "e"))
+                stamp+=duration
+            fixture.append("c")
+        epg=folder/"visual.epg"
+        epg.write_text("\n".join(fixture)+"\n")
+        assert svdrp("PUTE "+str(epg))==250
+        manifest={"source_commit":os.environ.get("GITHUB_SHA","local"),"resolution":args.size,
+                  "fixture_time":now,"fixture":"synthetic native EPG / Core / conflict-owner","screenshots":[]}
+        def save_manifest():
+            (shots/"manifest.json").write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+"\n")
+        def snap(name,expected):
+            deadline=time.monotonic()+15
+            while True:
+                code,reply=svdrp_reply("PLUG suiteosdtestoutput SNAP "+name+" "+expected)
+                if code==250:break
+                assert time.monotonic()<deadline,(name,code,reply)
+                time.sleep(.15)
+            path=shots/(name+".png")
+            raw=path.read_bytes()
+            assert raw[:8]==b"\x89PNG\r\n\x1a\n" and raw[12:16]==b"IHDR"
+            dimensions=struct.unpack(">II",raw[16:24])
+            assert dimensions==tuple(map(int,args.size.split("x"))),(name,dimensions)
+            manifest["screenshots"].append({"file":path.name,"screen":expected,
+                                            "sha256":hashlib.sha256(raw).hexdigest()})
+            save_manifest()
+            print(f"NATIVE_SCREENSHOT PASS {args.size} {path.name}",flush=True)
+        def visual_home():
+            start=cursor()
+            assert svdrp("PLUG suiteosd MAIN")==250
+            stage("first_flush",start)
+        def close_home():
+            start=cursor();key("Back");stage("close_end",start)
+        save_manifest()
+        try:
+            visual_home()
+            snap("01-home","home")
+            key("Green");snap("03-epg-horizontal","horizontal")
+            key("Blue");snap("04-epg-vertikal","vertical")
+            key("Blue");snap("02-epg-jetzt-und-gleich","live")
+            key("Blue");snap("02b-epg-laeuft-jetzt","now")
+            key("Blue");snap("02c-epg-als-naechstes","next")
+            key("Blue");snap("05-senderprogramm","schedule")
+            key("0");snap("12-sendergruppen","groups")
+            key("Back");snap("05-senderprogramm","schedule")
+            key("Ok");snap("06-sendungsdetails","details")
+            key("Red");snap("07-timer-anlegen","confirm")
+            key("Green");snap("08-timer-editor","editor")
+            assert svdrp("HITK Back")==250
+            # Return path is deliberately the actual native editor handoff.
+            snap("06b-sendungsdetails-nach-editor","details")
+            key("Back");key("Back")
+            # Home's native recording and search entries.
+            key("Recordings");snap("11-aufnahmen","recordings")
+            key("Back")
+            key("Up")
+            for _ in range(11):key("Down")
+            key("Ok");snap("09-suche","search")
+            key("Ok");key("Red");snap("10-suchergebnisse","results")
+            key("Back")
+            key("Up")
+            for _ in range(4):key("Down")
+            key("Yellow");snap("13-timerkonflikte","conflicts")
+            assert svdrp("LSTT ID")==550,"visual fixture unexpectedly created a timer"
+        finally:
+            save_manifest()
+        print(f"NATIVE_SCREENSHOT_SET PASS {args.size} {len(manifest['screenshots'])} captures",flush=True)
+
     def check_epg_schedule(channel,start_time):
         # Home's direct remote actions: use the same local future event,
         # with a real current event on its channel. No production timer.
@@ -450,6 +550,9 @@ def measure(mode):
     try:
         # This is an external observer, not a remote input used to wake a worker.
         stage("snapshot_submit")
+        if shots:
+            capture_visuals()
+            return
         if args.epg_only:
             channel="S19.2E-1-1089-12003"
             start_time=int(time.time())+7200
@@ -844,5 +947,5 @@ def measure(mode):
             except subprocess.TimeoutExpired: process.kill();process.wait()
         reader.join(timeout=5)
         core.shutdown();core.server_close()
-for mode in (("fast",) if args.epg_only else ("baseline","fast") if args.mode=="both" else (args.mode,)):
+for mode in (("fast",) if args.epg_only or args.screenshots else ("baseline","fast") if args.mode=="both" else (args.mode,)):
     measure(mode)

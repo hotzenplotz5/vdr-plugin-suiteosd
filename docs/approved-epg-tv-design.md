@@ -97,3 +97,20 @@ Workflow ist deshalb kein Nachweis der nativen EPG-Aktionen. Der bestehende
 Test bleibt unverändert aktiv; zusätzlich wird die EPG-/Timer-/Konflikt-
 Teststrecke im selben diagnostischen Job unabhängig ausgeführt. Kein neuer
 Gate, keine Änderung an Replay/History, kein Verschweigen des alten Fehlers.
+
+## OSD.VISUAL.0 – Native Screenshot Infrastructure (10.12.2026)
+
+Nur der bestehende Testprovider `suiteosdtestoutput` erhält einen opt-in
+RGBA-Bildpuffer. Die bereits von VDR zusammengesetzten Dirty Rectangles
+werden vor DestroyPixmap unter Beachtung von OSD-Offset und Bildgrenzen
+übernommen. SNAP exportiert den tatsächlich aktiven Frame als PNG inklusive
+Alpha-Kanal. Keine Bildgenerierung, keine Änderung an Produktcode/VAAPIVideo,
+keine Aufnahme des Live-TV-Videoplans. Die Testmenüführung verwendet SVDRP
+und echte native Remote-Keys, isolierte EPG-/Core-/Konflikt-Fixtures. Die
+PNG-Dateinamen werden mit der beobachteten Menüidentität abgeglichen;
+SHA256, Auflösung, Commit und Fixture-Zeit stehen in manifest.json.
+Die CI exportiert HD, Full HD und UHD, auch bei partiell fehlgeschlagener
+Diagnose. Bestehende Timing-/Replay-Tests laufen ohne Bildpuffer weiter.
+Noch kein pixelgenauer Baseline-Vergleich: relative EPG-/Uhrzeiten und
+Schriften/Artwork müssen für eine reproduzierbare Freigabereferenz fixiert
+werden; Bildschirmbilder sind keine reale TV-Abnahme.
