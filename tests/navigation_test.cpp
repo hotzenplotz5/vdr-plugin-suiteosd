@@ -111,7 +111,11 @@ int main()
     assert(n.section == 0 && !n.sideFocused);
     n.card[0]=0;
     n.Move(Direction::Up, 3, 6);
-    assert(n.sideFocused); // collapsed icon rail expands all labels when focused
+    assert(n.IconSidebar());
+    n.Move(Direction::Left,3,7);assert(n.ExpandedSidebar());
+    n.Move(Direction::Right,3,7);assert(n.IconSidebar());
+    n.Move(Direction::Left,3,7);assert(n.ExpandedSidebar());
+    assert(n.Move(Direction::Back,3,7)==Activation::None&&n.IconSidebar());
     n.Move(Direction::Down, 1, 5);
     assert(n.sideIndex == 1);
     n.Move(Direction::Right, 1, 5);
@@ -150,17 +154,17 @@ int main()
 
     Navigation posterRails;
     posterRails.Move(Direction::Down, 12, Navigation::kHomeVisibleCards);
-    for(int i=0;i<6;++i)posterRails.Move(Direction::Right,12,Navigation::kHomeVisibleCards);
-    assert(posterRails.card[1]==6 && posterRails.firstCard[1]==1);
-    static_assert(HomeLayout::columns==6 && HomeLayout::rows==2);
+    for(int i=0;i<7;++i)posterRails.Move(Direction::Right,12,Navigation::kHomeVisibleCards);
+    assert(posterRails.card[1]==7 && posterRails.firstCard[1]==1);
+    static_assert(HomeLayout::columns==7 && HomeLayout::rows==2);
     static_assert(HomeLayout::cardWidth==184 && HomeLayout::cardHeight==326);
     static_assert(HomeLayout::posterW*3==HomeLayout::posterH*2);
     static_assert(HomeLayout::titleHeight-HomeLayout::frameMargin>HomeLayout::headingFont);
-    static_assert(HomeLayout::left>HomeLayout::sidebarWidth);
+    static_assert(HomeLayout::left<HomeLayout::sidebarWidth&&HomeLayout::iconLeft>HomeLayout::sidebarWidth);
     static_assert(HomeLayout::expandedLeft>HomeLayout::expandedSidebarWidth);
     for(bool expanded:{false,true}){
         for(int i=1;i<HomeLayout::visibleColumns(expanded);++i)
-            assert(HomeLayout::cardX(i,expanded)-HomeLayout::cardX(i-1,expanded)-HomeLayout::cardWidth==(expanded?24:39));
+            assert(HomeLayout::cardX(i,expanded)-HomeLayout::cardX(i-1,expanded)-HomeLayout::cardWidth==(expanded?HomeLayout::expandedGap:HomeLayout::gap));
         assert(HomeLayout::cardX(HomeLayout::visibleColumns(expanded)-1,expanded)+HomeLayout::cardWidth+7<=HomeLayout::railRight-9);
     }
     posterRails.Move(Direction::Down,12,Navigation::kHomeVisibleCards);
@@ -174,7 +178,7 @@ int main()
     assert(posterRails.firstVisibleSection==2);
     posterRails.Move(Direction::Up,12,Navigation::kHomeVisibleCards);
     assert(posterRails.firstVisibleSection==1);
-    assert(posterRails.card[1]==6 && posterRails.firstCard[1]==1);
+    assert(posterRails.card[1]==7 && posterRails.firstCard[1]==1);
     static_assert(HomeLayout::videoY+HomeLayout::videoH<=HomeLayout::liveY+HomeLayout::liveH-32);
     static_assert(HomeLayout::videoW*9==HomeLayout::videoH*16);
     // An odd OSD origin must not cause the output provider's chroma
@@ -251,6 +255,14 @@ int main()
     hero.Move(Direction::Right,123,6);assert(!hero.sideFocused&&hero.card[0]==1);
     assert(HomeLayout::channelIndex(0,-1,123)==122);
     assert(HomeLayout::channelIndex(122,1,123)==0);
+    Navigation sidebar;sidebar.Move(Direction::Down,12,7);
+    sidebar.Move(Direction::Left,12,7);assert(sidebar.IconSidebar());
+    const auto selection=sidebar.card,scroll=sidebar.firstCard;const int row=sidebar.firstVisibleSection;
+    sidebar.Move(Direction::Left,12,7);assert(sidebar.ExpandedSidebar());
+    sidebar.Move(Direction::Down,12,7);assert(sidebar.sideIndex==1);
+    sidebar.Move(Direction::Right,12,7);assert(sidebar.IconSidebar());
+    sidebar.Move(Direction::Right,12,7);assert(!sidebar.sideFocused&&sidebar.card==selection&&sidebar.firstCard==scroll&&sidebar.firstVisibleSection==row);
+    assert(HomeLayout::cardX(6,false,true)+HomeLayout::cardWidth+7<=HomeLayout::railRight-9);
     Navigation direct;
     direct.card[0]=0;
     direct.Move(Direction::Up, 3, 6);

@@ -2,6 +2,10 @@
 
 **Freigabe:** Nutzer am 23.11.2026, nach mehreren Entwürfen. Die finale visuelle Vorlage ist die ausdrücklich mit „Perfekt!!! Los!“ bestätigte TV-OSD-Ansicht, abgeleitet aus dem echten VDR-Suite-Webfrontend-Home.
 
+## Maintainer-Freigabe 10.12.2026 – Home ohne permanente Sidebar
+
+Verbindlich: Sidebar standardmäßig verborgen (7 Karten); Links am Anfang eines Rails oder Hoch im Live-Hero zeigt nur Symbole (7 Karten), weiteres Links zeigt Symbole und Beschriftungen (6 Karten). Rechts/Zurück schließen stufenweise; Hoch/Runter und OK bleiben auf den vorhandenen Menü-Ownern. Auswahl, Scrollposition, zirkuläre Hero-Sendernavigation und 2:3-Poster bleiben erhalten. Zwei gecachte Vollbildraster, schmale Icon-Fläche direkt gezeichnet, keine dritte Vollbildkopie. Reale TV-Abnahme und neue CI-Screenshots stehen noch aus. Diese Vorgabe ersetzt die früheren widersprechenden Sidebar-/Spaltenvorgaben.
+
 ## Maintainer-Freigabe 09.12.2026 – Home v2, separater Covertext
 
 Zwei größere sichtbare Rails, sechs Karten mit eigenständigem 2:3-Poster und opakem Titelbereich darunter. Keine permanente rechte Detailspalte; kompakter Fokuskontext im unteren Band, vollständige Details über Info bzw. bestehende OK-Aktion. Die native Live-TV-/Timer-/Aufnahmenavigation und sämtliche Rails bleiben erhalten. EPG-Fallbackbilder bleiben bei nativer Invalidierung sichtbar bis zum gültigen Ersatz. Webreferenz: `home-recording-discovery.js`, `.media-home-discovery-artwork` und `.media-home-discovery-copy`. Reale TV-Abnahme und Performance-Messung offen. Diese Entscheidung ersetzt widersprechende historische Größen- und Detailspaltenvorgaben.

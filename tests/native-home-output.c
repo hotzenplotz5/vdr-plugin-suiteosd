@@ -134,8 +134,8 @@ class TestOsd final : public cOsd {
     bool fixtureConflictUnavailable=false;
     // Sample actual composited dirty rectangles from RenderPixmaps(), not
     // draw calls or HTTP/worker counters. Keep the last displayed pixels.
-    std::array<tColor,6> moviePixels{};
-    std::array<bool,6> movieKnown{};
+    std::array<tColor,7> moviePixels{};
+    std::array<bool,7> movieKnown{};
     bool movieReported=false;
 public:
     TestOsd(int x,int y,uint level):cOsd(x,y,level){}
@@ -230,7 +230,7 @@ public:
                 else if(std::strcmp(s,"Rom")==0)fixtureHomeRecordingTitle="fixture_home_rom";
                 else if(std::strcmp(s,"Battlestar Galactica")==0)fixtureHomeRecordingTitle="fixture_history_series_flushed";
             }
-            if(x==154*Width()/1600&&y==858*Height()/900){
+            if(x==(suiteosd::HomeLayout::left+14)*Width()/1600&&y==858*Height()/900){
                 if(std::strcmp(s,"OK: Details")==0)fixtureHomeAction="fixture_home_next_hint";
                 else if(std::strcmp(s,"OK: Live-TV")==0)fixtureHomeAction="fixture_home_live_hint";
             }else if(x==301*Width()/1600&&y==190*Height()/900){
@@ -301,7 +301,7 @@ public:
                             }
                         }
                     }
-                    for(int i=0;i<6;++i){
+                    for(int i=0;i<7;++i){
                         const int x=(suiteosd::HomeLayout::cardX(i)+suiteosd::HomeLayout::cardWidth/2)*Width()/1600;
                         const int y=(suiteosd::HomeLayout::headingY(suiteosd::HomeLayout::rows-1)+suiteosd::HomeLayout::titleHeight+45)*Height()/900;
                         if(x>=r.X()&&x<r.X()+r.Width()&&y>=r.Y()&&y<r.Y()+r.Height()){
@@ -343,9 +343,9 @@ public:
             }
         }
         if(!movieReported){
-            const std::array<tColor,6> expected{{0xFFE01820u,0xFF18E020u,0xFFE0E020u,0xFF1820E0u,0xFFE020E0u,0xFF20E0E0u}};
+            const std::array<tColor,7> expected{{0xFFE01820u,0xFF18E020u,0xFFE0E020u,0xFF1820E0u,0xFFE020E0u,0xFF20E0E0u,0xFF907030u}};
             bool matches=true;
-            for(int i=0;i<6;++i){
+            for(int i=0;i<7;++i){
                 matches=matches&&movieKnown[i];
                 if(i==2){ // failed artwork must not show any other fixture's poster
                     for(auto color:expected)matches=matches&&moviePixels[i]!=color;

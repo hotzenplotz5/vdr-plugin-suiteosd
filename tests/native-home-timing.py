@@ -43,7 +43,7 @@ def portrait(rgb):
             + chunk(b"IEND",b""))
 png=portrait((32,128,176))
 movie_pngs={i+101:portrait(rgb) for i,rgb in enumerate(
-    [(224,24,32),(24,224,32),(224,224,32),(24,32,224),(224,32,224),(32,224,224)])}
+    [(224,24,32),(24,224,32),(224,224,32),(24,32,224),(224,32,224),(32,224,224),(144,112,48)])}
 class Core(http.server.ThreadingHTTPServer):
     daemon_threads = True
     def __init__(self):
@@ -471,6 +471,10 @@ def measure(mode):
             key("0")
             stage("fixture_visual_home_program",visual_start)
             snap("01-home","home")
+            key("Up");snap("01g-home-sidebar-icons","home")
+            key("Left");snap("01h-home-sidebar-expanded","home")
+            key("Right");snap("01i-home-sidebar-icons-return","home")
+            key("Right");snap("01j-home-sidebar-hidden-return","home")
             key("Green");snap("03-epg-horizontal","horizontal")
             # Exercise a real group change against the fixture's native VDR
             # channels.conf (ARD und ZDF contains exactly two channels).
@@ -785,12 +789,12 @@ def measure(mode):
             # Movies precede series at section 6, as in Web Home. One artwork returns 503.
             start=cursor()
             for _ in range(3): key("Down")
-            until("five movie posters in actual composed frame",
+            until("six movie posters in actual composed frame",
                   lambda t:any(s=="fixture_movie_posters_flushed" for _,s,_ in t[start:]),60)
             with core.lock:
                 assert any(f"rec_{103:032x}/artwork/" in path for path in core.requests),"failed artwork was not requested"
                 assert not any(path==f"/api/v1/recordings/rec_{i:032x}/artwork" for i in range(101,107) for path in core.requests),"compact artwork unexpectedly needed a manifest"
-            print("NATIVE_MOVIE_POSTERS PASS five different visible pixels with one failed artwork",flush=True)
+            print("NATIVE_MOVIE_POSTERS PASS six different visible pixels with one failed artwork",flush=True)
             # Series is section 7. The existing collection navigation must
             # open the canonical group and its season without another query.
             key("Down")

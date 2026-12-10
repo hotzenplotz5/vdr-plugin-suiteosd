@@ -24,6 +24,10 @@ struct Navigation {
     static constexpr int kPicturesItem = 8;
     static constexpr int kSidebarStep = 50; // all thirteen entries fit in both 900-unit layouts
     bool sideFocused = false;
+    bool sideExpanded = false;
+    bool ExpandedSidebar() const { return sideFocused&&sideExpanded; }
+    bool IconSidebar() const { return sideFocused&&!sideExpanded; }
+    int SidebarState() const { return ExpandedSidebar()?2:IconSidebar()?1:0; }
     int sideIndex = 0;
     int section = 0;
     std::array<int, kSections> card = {{0, 0, 0, 0}};
@@ -49,17 +53,23 @@ struct Navigation {
 
     Activation Move(Direction key, int sectionCount, int visibleCards)
     {
-        if (key == Direction::Back)
-            return sideFocused ? (sideFocused = false, Activation::None) : Activation::Close;
+        if (key == Direction::Back) {
+            if(!sideFocused)return Activation::Close;
+            if(sideExpanded)sideExpanded=false;else sideFocused=false;
+            return Activation::None;
+        }
         if (sideFocused) {
             if (key == Direction::Up)
                 sideIndex = std::max(0, sideIndex - 1);
             else if (key == Direction::Down)
                 sideIndex = std::min(kSidebarItems - 1, sideIndex + 1);
-            else if (key == Direction::Right)
-                sideFocused = false;
+            else if (key == Direction::Left)
+                sideExpanded = true;
+            else if (key == Direction::Right) {
+                if(sideExpanded)sideExpanded=false;else sideFocused=false;
+            }
             else if (key == Direction::Select) {
-                sideFocused = false;
+                sideFocused = false;sideExpanded=false;
                 switch (sideIndex) {
                 case 0: section = 0; break; // Home stays in the approved Suite dashboard
                 default: return Activation::Module; // VDR menus or installed plugins
@@ -75,11 +85,12 @@ struct Navigation {
                 firstCard[0]=0;
                 return Activation::None;
             }
-            if(key==Direction::Up){sideFocused=true;sideIndex=0;return Activation::None;}
+            if(key==Direction::Up){sideFocused=true;sideExpanded=false;sideIndex=0;return Activation::None;}
         }
         if (key == Direction::Left) {
-            if (card[section] == 0)
-                sideFocused = true;
+            if (card[section] == 0) {
+                sideFocused = true;sideExpanded=false;
+            }
             else
                 --card[section];
         } else if (key == Direction::Right) {

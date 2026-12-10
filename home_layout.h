@@ -20,10 +20,10 @@ constexpr PreviewRect AlignPreviewRect(int x,int y,int w,int h) {
     return {ax,ay,std::max(0,(w-(ax-x))&~1),std::max(0,(h-(ay-y))&~1)};
 }
 struct HomeLayout {
-    static constexpr int columns=6, rows=2;
-    static constexpr int cardWidth=184, cardHeight=326, gap=39, expandedGap=24;
+    static constexpr int columns=7, rows=2;
+    static constexpr int cardWidth=184, cardHeight=326, gap=40, iconGap=27, expandedGap=37;
     static constexpr int sidebarWidth=102, expandedSidebarWidth=262;
-    static constexpr int left=140, top=82, viewportBottom=818, rowStep=(viewportBottom-top)/rows, titleHeight=38;
+    static constexpr int left=32, iconLeft=sidebarWidth+10, top=82, viewportBottom=818, rowStep=(viewportBottom-top)/rows, titleHeight=38;
     static constexpr int frameMargin=4, headingFont=29;
     static constexpr int expandedLeft=expandedSidebarWidth+10;
     static constexpr int radius=16;
@@ -31,17 +31,18 @@ struct HomeLayout {
     // EPG artwork and opaque metadata share the existing card dimensions.
     static constexpr int programmeArtworkH=244;
     static constexpr int rightWidth=426, railRight=1582;
-    static constexpr int visibleColumns(bool /*expanded*/){return columns;}
+    static constexpr int visibleColumns(bool expanded){return expanded?6:columns;}
+    static constexpr int railLeft(bool expanded,bool icons=false){return expanded?expandedLeft:icons?iconLeft:left;}
     static constexpr int liveY=top+titleHeight, liveH=280;
     static constexpr int heroRight=railRight-18,heroGap=14;
     static constexpr int videoW=400, videoH=225, videoY=liveY+8;
     static constexpr int neighborW(bool expanded){return expanded?148:180;}
-    static constexpr int heroX(bool expanded){return (expanded?expandedLeft:left)+neighborW(expanded)+heroGap;}
+    static constexpr int heroX(bool expanded,bool icons=false){return railLeft(expanded,icons)+neighborW(expanded)+heroGap;}
     static constexpr int nextX(bool expanded){return heroRight-neighborW(expanded);}
-    static constexpr int heroW(bool expanded){return nextX(expanded)-heroGap-heroX(expanded);}
-    static constexpr int videoX(bool expanded){return heroX(expanded)+12;}
+    static constexpr int heroW(bool expanded,bool icons=false){return nextX(expanded)-heroGap-heroX(expanded,icons);}
+    static constexpr int videoX(bool expanded,bool icons=false){return heroX(expanded,icons)+12;}
     static constexpr int detailY=94, detailBottom=850;
-    static constexpr int cardX(int column,bool expanded=false){return (expanded?expandedLeft:left)+column*(cardWidth+(expanded?expandedGap:gap));}
+    static constexpr int cardX(int column,bool expanded=false,bool icons=false){return railLeft(expanded,icons)+column*(cardWidth+(expanded?expandedGap:icons?iconGap:gap));}
     static constexpr int headingY(int row){return top+row*rowStep;}
     static constexpr int firstRow(int section,int sections,int first=0){
         const int last=std::max(0,sections-rows);
@@ -80,6 +81,8 @@ static_assert(HomeLayout::rowStep>=HomeLayout::titleHeight+HomeLayout::cardHeigh
 static_assert(HomeLayout::cardX(HomeLayout::visibleColumns(true)-1,true)+HomeLayout::cardWidth+7<=HomeLayout::railRight-9);
 static_assert(HomeLayout::titleHeight-HomeLayout::frameMargin>HomeLayout::headingFont);
 static_assert(HomeLayout::gap>=18 && HomeLayout::expandedGap>=14);
+static_assert(HomeLayout::cardX(HomeLayout::columns-1,false,true)+HomeLayout::cardWidth+7<=HomeLayout::railRight-9);
+static_assert(HomeLayout::heroW(false,true)>HomeLayout::videoW+180);
 static_assert(HomeLayout::videoY+HomeLayout::videoH<=HomeLayout::liveY+HomeLayout::liveH-32);
 static_assert(HomeLayout::videoW*9==HomeLayout::videoH*16);
 static_assert(HomeLayout::heroX(false)+HomeLayout::heroW(false)+HomeLayout::heroGap==HomeLayout::nextX(false));
