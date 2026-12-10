@@ -28,6 +28,7 @@ parser.add_argument("work", type=Path)
 parser.add_argument("--recordings", type=int, default=0)
 parser.add_argument("--size", choices=("1280x720","1920x1080","3840x2160"),default="1280x720")
 parser.add_argument("--mode", choices=("both","fast","baseline"),default="both")
+parser.add_argument("--epg-only", action="store_true",help="Independent native EPG and conflict-owner diagnostic")
 args = parser.parse_args()
 vdr, plugins, work = (p.resolve() for p in (args.vdr, args.plugins, args.work))
 work.mkdir(parents=True, exist_ok=True)
@@ -233,7 +234,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 trace_re=re.compile(r"HOME_TRACE mode=(\w+) id=(\d+) stage=(\w+) ns=(\d+)")
 def measure(mode):
-    folder=work/args.size/mode
+    folder=work/args.size/(mode+"-epg" if args.epg_only else mode)
     config=folder/"config"
     for name in ("config/plugins/suiteosd","cache","resource","video"):
         (folder/name).mkdir(parents=True,exist_ok=True)
@@ -254,8 +255,8 @@ def measure(mode):
     origin=f"http://127.0.0.1:{core.server_port}"
     # The actual native timer skin is exercised only in the fast 720p
     # fixture. Do not select or change the skin on a real system.
-    search_owner_fixture=mode=="fast" and args.recordings and args.size=="1920x1080"
-    skin="OSDSkin = suiteosd\n" if mode=="fast" and args.recordings and args.size in ("1280x720","1920x1080") else ""
+    search_owner_fixture=args.epg_only or (mode=="fast" and args.recordings and args.size=="1920x1080")
+    skin="OSDSkin = suiteosd\n" if args.epg_only or (mode=="fast" and args.recordings and args.size in ("1280x720","1920x1080")) else ""
     (config/"setup.conf").write_text(f"PrimaryDVB = 1\n{skin}suiteosd.CoreURL = {origin}\nsuiteosd.LivePreview = 1\n")
     profile=config/"plugins/suiteosd/device-profiles.json"
     profile.write_text(json.dumps({origin:{"deviceId":"fixture-device","credentialId":"fixture-credential","secret":"fixture-secret"}}))
@@ -322,9 +323,147 @@ def measure(mode):
         print(f"NATIVE_HOME {mode} first_ms={(stamps['first_flush']-entered)/1e6:.3f} "
               f"plugin_first_ms={(stamps['first_flush']-stamps['main_menu_action'])/1e6:.3f} "
               f"initial_complete_ms={(stamps['initial_home_resolved']-entered)/1e6:.3f}",flush=True)
+    def check_epg_schedule(channel,start_time):
+        # Home's direct remote actions: use the same local future event,
+        # with a real current event on its channel. No production timer.
+        current_start=int(time.time())-60
+        current_epg=folder/"home-current-fixture.epg"
+        current_epg.write_text(f"C {channel} RTL Television\nE 12346 {current_start} {start_time-current_start} 50 FF\n"
+                               "T Suite current fixture\nD Native Home remote test\ne\nc\n")
+        assert svdrp("PUTE "+str(current_epg))==250
+        local=time.localtime()
+        tomorrow=int(time.mktime((local.tm_year,local.tm_mon,local.tm_mday+1,12,0,0,0,0,-1)))
+        tomorrow_epg=folder/"home-tomorrow-fixture.epg"
+        tomorrow_epg.write_text(f"C {channel} RTL Television\nE 12347 {tomorrow} 1800 50 FF\n"
+                                "T Suite tomorrow fixture\nD Channel schedule test\ne\nc\n")
+        assert svdrp("PUTE "+str(tomorrow_epg))==250
+        open_home()
+        key("0")  # explicit native snapshot refresh after PUTE
+        channel_before=svdrp_reply("CHAN")
+        start=cursor()
+        key("Yellow");stage("fixture_schedule_today",start)
+        # Both earlier events can intersect tomorrow, including the
+        # current event that ends at start_time after midnight.
+        midnight=int(time.mktime((local.tm_year,local.tm_mon,local.tm_mday+1,0,0,0,0,0,-1)))
+        start=cursor()
+        key("Yellow")
+        for end in (start_time,start_time+1800):
+            if end>midnight:
+                key("Down")
+        stage("fixture_schedule_tomorrow",start)
+        stage("fixture_epg_key_pixels",start)
+        start=cursor()
+        key("0");stage("fixture_epg_groups",start)
+        key("Right");key("Down");key("Left")
+        start=cursor()
+        key("Back");stage("fixture_schedule_tomorrow",start)
+        start=cursor()
+        key("0");stage("fixture_epg_groups",start)
+        start=cursor()
+        key("Ok");stage("fixture_schedule_tomorrow",start)
+        assert svdrp_reply("CHAN")==channel_before
+        print("NATIVE_EPG_GROUPS PASS preview, cancel, apply and selected event/tuned channel preserved",flush=True)
+        # Exercise the actual EPG owner, not the Home/Search timer path.
+        # Only the disposable VDR is mutated; this event is in the future.
+        start=cursor()
+        key("Red");stage("fixture_epg_timer_confirm",start)
+        key("Back");key("Back")
+        assert svdrp("LSTT ID")==550,"cancelled EPG timer was created"
+        start=cursor()
+        key("Red");stage("fixture_epg_timer_confirm",start)
+        key("Ok");stage("fixture_timer_created",start)
+        epg_code,epg_rows=svdrp_reply("LSTT ID")
+        assert epg_code==250 and len(epg_rows)==1 and channel in epg_rows[0] and "Suite tomorrow fixture" in epg_rows[0],epg_rows
+        start=cursor()
+        key("Back");stage("fixture_schedule_timer_present",start)
+        stage("fixture_schedule_tomorrow",start)
+        # Delete externally, then wait for the real native revision readback
+        # while the EPG stays open; no input is injected to wake the refresh.
+        start=cursor()
+        assert svdrp("DELT "+epg_rows[0].split(" ",1)[0])==250
+        assert svdrp("LSTT ID")==550
+        stage("fixture_schedule_timer_absent",start)
+        stage("fixture_schedule_tomorrow",start)
+        print("NATIVE_EPG_TIMER PASS colored footer pixels, cancel, create, native LSTT, external delete and stable selected event",flush=True)
+        # Green in the confirmation must open VDR's real cMenuEditTimer.
+        # The editor owns its keys; do not wait for Suite key_enter here.
+        start=cursor()
+        key("Red");stage("fixture_epg_timer_confirm",start)
+        start=cursor()
+        key("Green");stage("fixture_native_timer_editor",start)
+        start=cursor()
+        assert svdrp("HITK Back")==250
+        stage("fixture_epg_timer_return",start)
+        assert svdrp("LSTT ID")==550,"cancelled native EPG editor created a timer"
+        start=cursor()
+        key("Back");stage("fixture_schedule_tomorrow",start)
+        start=cursor()
+        key("Red");stage("fixture_epg_timer_confirm",start)
+        start=cursor()
+        key("Green");stage("fixture_native_timer_editor",start)
+        start=cursor()
+        assert svdrp("HITK Ok")==250
+        stage("fixture_epg_timer_return",start)
+        editor_code,editor_rows=svdrp_reply("LSTT ID")
+        assert editor_code==250 and len(editor_rows)==1 and channel in editor_rows[0] and "Suite tomorrow fixture" in editor_rows[0],editor_rows
+        start=cursor()
+        key("Back");stage("fixture_schedule_timer_present",start)
+        stage("fixture_schedule_tomorrow",start)
+        start=cursor()
+        assert svdrp("DELT "+editor_rows[0].split(" ",1)[0])==250
+        stage("fixture_schedule_timer_absent",start)
+        print("NATIVE_EPG_EDITOR PASS actual VDR editor, cancel, save, LSTT, selected event return and external delete",flush=True)
+        start=cursor()
+        key("Green")
+        # Day change selects the first event of today; the current event
+        # is the first fixture on this channel.
+        stage("fixture_schedule_today",start)
+        start=cursor()
+        key("Back");stage("fixture_home_live_hint",start)
+        assert svdrp_reply("CHAN")==channel_before
+        print("NATIVE_CHANNEL_SCHEDULE PASS Yellow shortcut, tomorrow, today, Back and unchanged tuned channel",flush=True)
+    def check_conflict_owner():
+        # No epgsearchonly wrapper is loaded. A real VDR menu from the
+        # named owner must open, not its general MainMenuAction.
+        core.hold=False
+        open_home()
+        key("Up")
+        for _ in range(5): key("Down")
+        start=cursor()
+        key("Ok");stage("fixture_epgsearch_direct",start)
+        start=cursor()
+        assert svdrp("HITK Ok")==250
+        stage("fixture_epgsearch_child",start)
+        start=cursor()
+        assert svdrp("HITK Back")==250
+        stage("fixture_epgsearch_direct",start)
+        assert svdrp("HITK Back")==250
+        open_home()
+        key("Up")
+        for _ in range(4): key("Down")
+        start=cursor()
+        key("Yellow");stage("fixture_epgsearch_conflicts",start)
+        stage("fixture_epgsearch_conflict_preview",start)
+        assert svdrp("HITK Back")==250
+        open_home() # consumed handoff must not reopen the owner menu
+        print("NATIVE_EPGSEARCH_HANDOFF PASS direct service, child menu, conflict menu, one-shot return",flush=True)
     try:
         # This is an external observer, not a remote input used to wake a worker.
         stage("snapshot_submit")
+        if args.epg_only:
+            channel="S19.2E-1-1089-12003"
+            start_time=int(time.time())+7200
+            epg_file=folder/"epg-only-future.epg"
+            epg_file.write_text(f"C {channel} RTL Television\nE 12345 {start_time} 1800 50 FF\n"
+                                "T Suite timer fixture\nD Independent native EPG diagnostic\ne\nc\n")
+            assert svdrp("PUTE "+str(epg_file))==250
+            assert svdrp("LSTT ID")==550
+            check_epg_schedule(channel,start_time)
+            start=cursor()
+            key("Back");stage("close_end",start)
+            check_conflict_owner()
+            print("NATIVE_EPG_ONLY PASS independent native EPG, timer and conflict owner diagnostic",flush=True)
+            return
         if skin:
             code, rows = svdrp_reply("PLUG suiteosdtestoutput REPL")
             assert code == 250, rows
@@ -659,104 +798,7 @@ def measure(mode):
                 assert time.monotonic()<deadline,"confirmed native timer was not deleted"
                 time.sleep(0.05)
             print("NATIVE_TIMER_MENU PASS Suite columns, missing optional epgsearch, native toggle, editor, delete cancel/confirm and readback",flush=True)
-            # Home's direct remote actions: use the same local future event,
-            # with a real current event on its channel. No production timer.
-            current_start=int(time.time())-60
-            current_epg=folder/"home-current-fixture.epg"
-            current_epg.write_text(f"C {channel} RTL Television\nE 12346 {current_start} {start_time-current_start} 50 FF\n"
-                                   "T Suite current fixture\nD Native Home remote test\ne\nc\n")
-            assert svdrp("PUTE "+str(current_epg))==250
-            local=time.localtime()
-            tomorrow=int(time.mktime((local.tm_year,local.tm_mon,local.tm_mday+1,12,0,0,0,0,-1)))
-            tomorrow_epg=folder/"home-tomorrow-fixture.epg"
-            tomorrow_epg.write_text(f"C {channel} RTL Television\nE 12347 {tomorrow} 1800 50 FF\n"
-                                    "T Suite tomorrow fixture\nD Channel schedule test\ne\nc\n")
-            assert svdrp("PUTE "+str(tomorrow_epg))==250
-            open_home()
-            key("0")  # explicit native snapshot refresh after PUTE
-            channel_before=svdrp_reply("CHAN")
-            start=cursor()
-            key("Yellow");stage("fixture_schedule_today",start)
-            # Both earlier events can intersect tomorrow, including the
-            # current event that ends at start_time after midnight.
-            midnight=int(time.mktime((local.tm_year,local.tm_mon,local.tm_mday+1,0,0,0,0,0,-1)))
-            start=cursor()
-            key("Yellow")
-            for end in (start_time,start_time+1800):
-                if end>midnight:
-                    key("Down")
-            stage("fixture_schedule_tomorrow",start)
-            stage("fixture_epg_key_pixels",start)
-            start=cursor()
-            key("0");stage("fixture_epg_groups",start)
-            key("Right");key("Down");key("Left")
-            start=cursor()
-            key("Back");stage("fixture_schedule_tomorrow",start)
-            start=cursor()
-            key("0");stage("fixture_epg_groups",start)
-            start=cursor()
-            key("Ok");stage("fixture_schedule_tomorrow",start)
-            assert svdrp_reply("CHAN")==channel_before
-            print("NATIVE_EPG_GROUPS PASS preview, cancel, apply and selected event/tuned channel preserved",flush=True)
-            # Exercise the actual EPG owner, not the Home/Search timer path.
-            # Only the disposable VDR is mutated; this event is in the future.
-            start=cursor()
-            key("Red");stage("fixture_epg_timer_confirm",start)
-            key("Back");key("Back")
-            assert svdrp("LSTT ID")==550,"cancelled EPG timer was created"
-            start=cursor()
-            key("Red");stage("fixture_epg_timer_confirm",start)
-            key("Ok");stage("fixture_timer_created",start)
-            epg_code,epg_rows=svdrp_reply("LSTT ID")
-            assert epg_code==250 and len(epg_rows)==1 and channel in epg_rows[0] and "Suite tomorrow fixture" in epg_rows[0],epg_rows
-            start=cursor()
-            key("Back");stage("fixture_schedule_timer_present",start)
-            stage("fixture_schedule_tomorrow",start)
-            # Delete externally, then wait for the real native revision readback
-            # while the EPG stays open; no input is injected to wake the refresh.
-            start=cursor()
-            assert svdrp("DELT "+epg_rows[0].split(" ",1)[0])==250
-            assert svdrp("LSTT ID")==550
-            stage("fixture_schedule_timer_absent",start)
-            stage("fixture_schedule_tomorrow",start)
-            print("NATIVE_EPG_TIMER PASS colored footer pixels, cancel, create, native LSTT, external delete and stable selected event",flush=True)
-            # Green in the confirmation must open VDR's real cMenuEditTimer.
-            # The editor owns its keys; do not wait for Suite key_enter here.
-            start=cursor()
-            key("Red");stage("fixture_epg_timer_confirm",start)
-            start=cursor()
-            key("Green");stage("fixture_native_timer_editor",start)
-            start=cursor()
-            assert svdrp("HITK Back")==250
-            stage("fixture_epg_timer_return",start)
-            assert svdrp("LSTT ID")==550,"cancelled native EPG editor created a timer"
-            start=cursor()
-            key("Back");stage("fixture_schedule_tomorrow",start)
-            start=cursor()
-            key("Red");stage("fixture_epg_timer_confirm",start)
-            start=cursor()
-            key("Green");stage("fixture_native_timer_editor",start)
-            start=cursor()
-            assert svdrp("HITK Ok")==250
-            stage("fixture_epg_timer_return",start)
-            editor_code,editor_rows=svdrp_reply("LSTT ID")
-            assert editor_code==250 and len(editor_rows)==1 and channel in editor_rows[0] and "Suite tomorrow fixture" in editor_rows[0],editor_rows
-            start=cursor()
-            key("Back");stage("fixture_schedule_timer_present",start)
-            stage("fixture_schedule_tomorrow",start)
-            start=cursor()
-            assert svdrp("DELT "+editor_rows[0].split(" ",1)[0])==250
-            stage("fixture_schedule_timer_absent",start)
-            print("NATIVE_EPG_EDITOR PASS actual VDR editor, cancel, save, LSTT, selected event return and external delete",flush=True)
-            start=cursor()
-            key("Green")
-            # Day change selects the first event of today; the current event
-            # is the first fixture on this channel.
-            stage("fixture_schedule_today",start)
-            start=cursor()
-            key("Back");stage("fixture_home_live_hint",start)
-            assert svdrp_reply("CHAN")==channel_before
-            print("NATIVE_CHANNEL_SCHEDULE PASS Yellow shortcut, tomorrow, today, Back and unchanged tuned channel",flush=True)
+            check_epg_schedule(channel,start_time)
             start=cursor()
             key("Down");key("Down")
             stage("fixture_home_next_hint",start)
@@ -787,30 +829,7 @@ def measure(mode):
             assert svdrp("DELT "+home_rows[0].split(" ",1)[0])==250
             assert svdrp("LSTT ID")==550
         if search_owner_fixture:
-            # No epgsearchonly wrapper is loaded. A real VDR menu from the
-            # named owner must open, not its general MainMenuAction.
-            core.hold=False
-            open_home()
-            key("Up")
-            for _ in range(5): key("Down")
-            start=cursor()
-            key("Ok");stage("fixture_epgsearch_direct",start)
-            start=cursor()
-            assert svdrp("HITK Ok")==250
-            stage("fixture_epgsearch_child",start)
-            start=cursor()
-            assert svdrp("HITK Back")==250
-            stage("fixture_epgsearch_direct",start)
-            assert svdrp("HITK Back")==250
-            open_home()
-            key("Up")
-            for _ in range(4): key("Down")
-            start=cursor()
-            key("Yellow");stage("fixture_epgsearch_conflicts",start)
-            stage("fixture_epgsearch_conflict_preview",start)
-            assert svdrp("HITK Back")==250
-            open_home() # consumed handoff must not reopen the owner menu
-            print("NATIVE_EPGSEARCH_HANDOFF PASS direct service, child menu, conflict menu, one-shot return",flush=True)
+            check_conflict_owner()
     except Exception:
         # Preserve evidence in CI even if a non-gating scenario fails.
         with core.lock:
@@ -825,5 +844,5 @@ def measure(mode):
             except subprocess.TimeoutExpired: process.kill();process.wait()
         reader.join(timeout=5)
         core.shutdown();core.server_close()
-for mode in (("baseline","fast") if args.mode=="both" else (args.mode,)):
+for mode in (("fast",) if args.epg_only else ("baseline","fast") if args.mode=="both" else (args.mode,)):
     measure(mode)

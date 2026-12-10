@@ -87,3 +87,13 @@ Zeilen bleiben generisch; keine erfundene Konfliktursache. Alle Aktionen und
 die Berechnung bleiben bei epgsearch. Headless-Vertragstest und nativer
 Handoff mit ausdrücklich simulierter Owner-Fixture ergänzt; reales epgsearch
 und TV-Abnahme getrennt nachweisen.
+
+## Getrennter EPG-Nachweis
+
+Der bestehende nicht blockierende Replay-Mark-Pixeltest brach bereits auf
+main `833bf703` ab (CI #373, VDR-2.8.4-Job 148994850372). Derselbe Abbruch
+ist auf #380, Job 149003366556, vor den neuen EPG-Tests belegt. Ein grüner
+Workflow ist deshalb kein Nachweis der nativen EPG-Aktionen. Der bestehende
+Test bleibt unverändert aktiv; zusätzlich wird die EPG-/Timer-/Konflikt-
+Teststrecke im selben diagnostischen Job unabhängig ausgeführt. Kein neuer
+Gate, keine Änderung an Replay/History, kein Verschweigen des alten Fehlers.
