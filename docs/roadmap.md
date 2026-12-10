@@ -582,3 +582,9 @@ wird außerhalb des Control-Callbacks abgewartet, ohne neuen Read oder Blind-Ret
 Bei einem Profilwechsel wird verworfen; Core-CAS und Evidence-Vertrag bleiben bestehen.
 Keine zusätzliche Datenbank, kein neuer Player, kein VAAPIVideo-Patch.
 Regression für die Write-Entscheidung ergänzt; Build und reale VDR-Abnahme offen.
+
+Der Statuscallback kann auch vom SVDRP-Thread ausgeführt werden. Er kopiert
+nur native Ereignisdaten und den gemessenen Terminalframe in eine synchronisierte
+Queue; Session-Map, Baseline, Timerprüfung und Schreib-Worker gehören dem
+MainThreadHook. Die Profilrevision wird bereits beim Startsignal festgehalten.
+Doppelte Stop-Meldungen verbrauchen dieselbe Session nur einmal.

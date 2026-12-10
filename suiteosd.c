@@ -64,6 +64,7 @@
 #include <thread>
 #include <ctime>
 #include <cstring>
+#include <cstdint>
 #include <map>
 #include <sstream>
 #include <utility>
@@ -920,27 +921,19 @@ class NativeReplayHistory {
         return true;
     }
 public:
-    NativeReplayHistory(NativeHomeCache &cache,Recording rec)
-        :owner(&cache),nativePath(rec.fileName),historyProfileRevision(gProfileRevision.load()),recording(std::move(rec)){}
+    NativeReplayHistory(NativeHomeCache &cache,Recording rec,unsigned long revision)
+        :owner(&cache),nativePath(rec.fileName),historyProfileRevision(revision),recording(std::move(rec)){}
     void configure(const Recording &rec,const suiteosd::CoreSearchRecording &row){
         if(!started&&rec.fileName==nativePath){recording=rec;known=row;}
     }
     void begin(){
         if(started)return;
         started=true;
-        startHistory(recording,known);
+        if(gProfileRevision.load()==historyProfileRevision)startHistory(recording,known);
     }
-    void finish(const cReplayControl &control){
-        // VDR calls Replaying(false) before destroying the native player.
-        // Never consult LastReplayed(): it may already name the next replay.
-        const cControl &player=control;
-        int current=-1,total=-1;
-        const bool measured=player.GetFrameNumber(current,total);
-        auto position=suiteosd::ObserveNativeReplayPosition(measured,current,total,player.FramesPerSecond());
-        bool play=false,forward=false;int speed=0;
-        const bool inactive=!const_cast<cReplayControl &>(control).Active();
-        const bool normalForward=inactive&&position&&position->lastFrame&&
-            player.GetReplayMode(play,forward,speed)&&play&&forward&&speed==-1;
+    void finish(std::optional<suiteosd::NativeReplayPosition> position,bool inactive,bool normalForward){
+        // Recording/timer inspection is deliberately performed on the main
+        // thread, not from an arbitrary VDR status callback thread.
         bool finished=false;
         if(normalForward&&!cRecordControls::GetRecordControl(nativePath.c_str())){
             const auto timer=GetRecordingTimerId(nativePath.c_str());
@@ -1080,27 +1073,65 @@ class NativeHomeCache {
     unsigned long graphicsRevision_=0;
     bool nativePrimeRequested=true;
     unsigned long snapshotRevision_=0;
-    // Native controls are identified only within their VDR lifecycle callbacks.
-    // Workers receive copied recording metadata, never a control pointer.
-    std::map<const cControl *,std::unique_ptr<NativeReplayHistory>> replayHistories;
+    // VDR 2.8.4 can construct cReplayControl on the SVDRP thread. The
+    // callback may copy player data while the control exists, but must never
+    // mutate the main-thread session containers or dispatch HTTP workers.
+    struct ReplayEvent {
+        std::uintptr_t control=0;
+        bool on=false;
+        Recording recording;
+        suiteosd::CoreSearchRecording known;
+        unsigned long revision=0;
+        std::optional<suiteosd::NativeReplayPosition> position;
+        bool inactive=false,normalForward=false;
+    };
+    std::mutex replayEventMutex;
+    std::deque<ReplayEvent> replayEvents;
+    std::map<std::uintptr_t,std::unique_ptr<NativeReplayHistory>> replayHistories;
     std::vector<std::unique_ptr<NativeReplayHistory>> finishedReplayHistories;
     void observeReplay(const cControl *control,const char *name,const char *fileName,bool on){
-        if(stopped||!control)return;
         const auto *replay=dynamic_cast<const cReplayControl *>(control);
         if(!replay)return;
+        ReplayEvent event;
+        event.control=reinterpret_cast<std::uintptr_t>(control);
+        event.on=on;event.revision=gProfileRevision.load();
         if(on){
-            if(!name||!fileName||!*fileName||replayHistories.count(control))return;
-            Recording rec;
-            rec.title=name;rec.fileName=fileName;
-            const auto sep=rec.title.find_last_of(FOLDERDELIMCHAR);
-            rec.baseName=sep==std::string::npos?rec.title:rec.title.substr(sep+1);
-            replayHistories.emplace(control,std::make_unique<NativeReplayHistory>(*this,std::move(rec)));
+            if(!name||!fileName||!*fileName)return;
+            event.recording.title=name;event.recording.fileName=fileName;
+            const auto sep=event.recording.title.find_last_of(FOLDERDELIMCHAR);
+            event.recording.baseName=sep==std::string::npos?event.recording.title:event.recording.title.substr(sep+1);
         }else{
-            const auto found=replayHistories.find(control);
-            if(found==replayHistories.end())return;
-            found->second->finish(*replay);
-            finishedReplayHistories.push_back(std::move(found->second));
-            replayHistories.erase(found);
+            // VDR calls Replaying(false) before deleting the native player.
+            // Copy the actual frame now; never dereference the control later.
+            int current=-1,total=-1;
+            const bool measured=control->GetFrameNumber(current,total);
+            event.position=suiteosd::ObserveNativeReplayPosition(measured,current,total,control->FramesPerSecond());
+            bool play=false,forward=false;int speed=0;
+            event.inactive=!const_cast<cReplayControl *>(replay)->Active();
+            event.normalForward=event.inactive&&event.position&&event.position->lastFrame&&
+                control->GetReplayMode(play,forward,speed)&&play&&forward&&speed==-1;
+        }
+        std::lock_guard<std::mutex> lock(replayEventMutex);
+        if(!stopped)replayEvents.push_back(std::move(event));
+    }
+    void processReplayEvents(){
+        std::deque<ReplayEvent> events;
+        {std::lock_guard<std::mutex> lock(replayEventMutex);events.swap(replayEvents);}
+        for(auto &event:events){
+            const auto found=replayHistories.find(event.control);
+            if(event.on){
+                if(found!=replayHistories.end())continue;
+                auto history=std::make_unique<NativeReplayHistory>(*this,event.recording,event.revision);
+                history->configure(event.recording,event.known);
+                replayHistories.emplace(event.control,std::move(history));
+            }else{
+                // Explicit Stop and the destructor can both notify. Consume
+                // the active entry exactly once, by control identity.
+                if(found==replayHistories.end())continue;
+                found->second->finish(event.position,event.inactive,event.normalForward);
+                finishedReplayHistories.push_back(std::move(found->second));
+                replayHistories.erase(found);
+            }
         }
     }
     class StatusMonitor final : public cStatus {
@@ -1374,8 +1405,13 @@ public:
     unsigned long progressRevision()const{return progressRevision_;}
     unsigned long progressScopeRevision()const{return progressScopeRevision_;}
     void configureReplay(const cControl *control,const Recording &rec,const suiteosd::CoreSearchRecording &row){
-        const auto found=replayHistories.find(control);
-        if(found!=replayHistories.end())found->second->configure(rec,row);
+        const auto key=reinterpret_cast<std::uintptr_t>(control);
+        std::lock_guard<std::mutex> lock(replayEventMutex);
+        for(auto it=replayEvents.rbegin();it!=replayEvents.rend();++it){
+            if(it->control!=key)continue;
+            if(it->on&&it->recording.fileName==rec.fileName){it->recording=rec;it->known=row;}
+            break;
+        }
     }
     template<class T> void retireDetail(suiteosd::DispatchFuture<T> job){
         if(!job.valid())return;
@@ -1490,6 +1526,7 @@ public:
     }
     void tick(){
         if(stopped)return;
+        processReplayEvents();
         for(auto &entry:replayHistories)entry.second->begin();
         finishedReplayHistories.erase(std::remove_if(finishedReplayHistories.begin(),finishedReplayHistories.end(),
             [](auto &history){return history->flush();}),finishedReplayHistories.end());
@@ -1534,7 +1571,8 @@ public:
         }
     }
     void stop(){
-        stopped=true;stopStreams();publicPrimeCancel.store(true);pending.clear();
+        {std::lock_guard<std::mutex> lock(replayEventMutex);stopped=true;replayEvents.clear();}
+        stopStreams();publicPrimeCancel.store(true);pending.clear();
         for(auto &entry:replayHistories)entry.second->cancel();
         replayHistories.clear();
         for(auto &history:finishedReplayHistories)if(!history->flush())history->cancel();
