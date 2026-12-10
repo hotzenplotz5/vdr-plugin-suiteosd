@@ -569,3 +569,16 @@ die native Frame-Position. Native Wiedergabe-Ende invalidiert die Home-Rails
 lokal fortsetzbare Aufnahme als Recent belegbar; keine vollständige
 Recent-Historie und keine erfundene Abschlussbeobachtung. Keine neue
 Datenbank und keine Übertragung lokaler Resume-Dateien in ein Benutzerkonto.
+
+### HISTORY – native VDR-Replay-Lifecycle
+
+Der bestehende VDR-Statusmonitor erfasst jetzt auch Standard-VDR-Aufnahmewiedergaben.
+VDR 2.8.4 menu.c: Replaying(true) im cReplayControl-Konstruktor und Replaying(false)
+vor dem Löschen des Players in Stop(). Die Zuordnung erfolgt nach Control-Identität,
+nicht über LastReplayed (das beim Wechsel bereits die nächste Aufnahme bezeichnen kann).
+SuiteOSD liefert, falls vorhanden, die schon bekannte kanonische Aufnahme an denselben
+Owner. Beim Stoppen wird die echte Frameposition kopiert; ein noch laufender Baseline-Read
+wird außerhalb des Control-Callbacks abgewartet, ohne neuen Read oder Blind-Retry.
+Bei einem Profilwechsel wird verworfen; Core-CAS und Evidence-Vertrag bleiben bestehen.
+Keine zusätzliche Datenbank, kein neuer Player, kein VAAPIVideo-Patch.
+Regression für die Write-Entscheidung ergänzt; Build und reale VDR-Abnahme offen.

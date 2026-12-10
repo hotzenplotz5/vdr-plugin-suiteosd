@@ -47,6 +47,18 @@ inline std::optional<NativeReplayPosition> NativeTerminalProgress(
     return sample;
 }
 
+// A stop must not discard an already-started baseline read merely because
+// its worker is still running. Never start a replacement baseline at stop.
+enum class NativeReplayWriteDecision {Discard,Wait,Ready};
+inline NativeReplayWriteDecision NativeReplayWriteState(
+    const std::optional<NativeReplayPosition> &position,bool currentProfile,bool validBaseline,bool ready)
+{
+    if(!position||position->positionSeconds<=0||position->positionSeconds>position->durationSeconds||
+       (position->positionSeconds==position->durationSeconds&&!position->lastFrame)||
+       !currentProfile||!validBaseline)return NativeReplayWriteDecision::Discard;
+    return ready?NativeReplayWriteDecision::Ready:NativeReplayWriteDecision::Wait;
+}
+
 struct PersonCredit {
     std::string name, role, character, portraitPath;
     std::string portraitArtworkId{};

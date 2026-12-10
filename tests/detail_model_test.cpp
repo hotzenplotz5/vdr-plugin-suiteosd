@@ -35,6 +35,17 @@ int main()
     const auto nearEnd=ObserveNativeReplayPosition(true,2996,2997,29.97);
     assert(nearEnd&&!nearEnd->lastFrame&&NativeTerminalProgress(nearEnd,true,true,true)->positionSeconds==99);
     assert(!NativeTerminalProgress(std::nullopt,true,true,true));
+    // Stop while the baseline worker is still reading: preserve the captured
+    // native sample, then use the original baseline once it becomes ready.
+    const auto stopped=NativeTerminalProgress(nearEnd,false,false,true);
+    assert(NativeReplayWriteState(stopped,true,true,false)==NativeReplayWriteDecision::Wait);
+    assert(NativeReplayWriteState(stopped,true,true,true)==NativeReplayWriteDecision::Ready);
+    assert(NativeReplayWriteState(stopped,false,true,true)==NativeReplayWriteDecision::Discard);
+    assert(NativeReplayWriteState(stopped,true,false,false)==NativeReplayWriteDecision::Discard);
+    assert(NativeReplayWriteState(std::nullopt,true,true,true)==NativeReplayWriteDecision::Discard);
+    assert(NativeReplayWriteState(NativeReplayPosition{0,100,false},true,true,true)==NativeReplayWriteDecision::Discard);
+    assert(NativeReplayWriteState(NativeReplayPosition{100,100,false},true,true,true)==NativeReplayWriteDecision::Discard);
+    assert(NativeReplayWriteState(NativeTerminalProgress(pos,true,true,true),true,true,true)==NativeReplayWriteDecision::Ready);
     assert(!ObserveNativeReplayPosition(false,0,89999,25.0));
     assert(!ObserveNativeReplayPosition(true,-1,89999,25.0));
     assert(!ObserveNativeReplayPosition(true,90000,89999,25.0));
