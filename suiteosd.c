@@ -73,7 +73,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.38-dev";
+static const char *VERSION = "0.9.39-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -2231,48 +2231,43 @@ private:
         else if(!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&
                 !recordingDetails&&!homeProgrammeDetails&&homeCollections.empty()&&homeHeroVisible())draw();
     }
-    // EPG-only palette: the approved 10 December TV mockups supersede
-    // the older muted EPG colors, not the other Suite screens.
+    // Same palette and native-resolution antialiasing as Home.
     static constexpr tColor epgBackground=suiteosd::tvBackground, epgSurface=suiteosd::tvSurface,
         epgCard=suiteosd::tvCard, epgFocus=suiteosd::tvFocus, epgMeta=suiteosd::tvMeta,
         epgNow=suiteosd::tvRed;
 
-    void epgRoundRect(int x,int y,int w,int h,int radius,tColor color)
+    void epgRoundRect(int x,int y,int w,int h,int radius,tColor color,tColor under=epgBackground)
     {
-        if(w<=0||h<=0)return;
-        const int r=std::min({radius,w/2,h/2});
-        if(r<3){fill(x,y,x+w,y+h,color);return;}
-        fill(x,y+r,x+w,y+h-r,color);
-        // Three small stepped strips per corner, scaled by the native OSD.
-        for(int i=0;i<3;++i){
-            const int a=i*r/3,b=(i+1)*r/3;
-            if(b<=a)continue;
-            const int inset=int(std::ceil(r-std::sqrt(double(r*r-(r-(a+b)/2)*(r-(a+b)/2)))));
-            fill(x+inset,y+a,x+w-inset,y+b,color);
-            fill(x+inset,y+h-b,x+w-inset,y+h-a,color);
+        if(!osd||w<=0||h<=0)return;
+        const int px=X(x),py=Y(y),pw=X(x+w)-px,ph=Y(y+h)-py;
+        const int r=std::min({std::max(0,X(radius)),pw/2,ph/2});
+        if(pw<=0||ph<=0)return;
+        auto rect=[&](int a,int b,int c,int d){if(a<=c&&b<=d)osd->DrawRectangle(a,b,c,d,color);};
+        if(r<2){rect(px,py,px+pw-1,py+ph-1);return;}
+        rect(px+r,py,px+pw-r-1,py+ph-1);
+        rect(px,py+r,px+r-1,py+ph-r-1);
+        rect(px+pw-r,py+r,px+pw-1,py+ph-r-1);
+        for(int i=0;i<4;++i){
+            const auto corner=suiteosd::SmoothCorner(r,color,under,i);
+            drawCinemaImage(corner,px+((i&1)?pw-r:0),py+((i&2)?ph-r:0));
         }
     }
 
-    void epgPanel(int x,int y,int w,int h,bool focused=false)
+    void epgPanel(int x,int y,int w,int h,bool focused=false,tColor under=epgBackground)
     {
         if(w<=2||h<=2)return;
-        if(focused){
-            epgRoundRect(x-4,y-4,w+8,h+8,12,0xFF12659D);
-            epgRoundRect(x-2,y-2,w+4,h+4,10,epgFocus);
-        }else epgRoundRect(x,y,w,h,8,0xFF1E5793);
-        epgRoundRect(x+1,y+1,w-2,h-2,7,focused?0xFF075BB8:epgCard);
+        const int border=focused?2:1;
+        const auto rim=focused?epgFocus:suiteosd::webLine;
+        epgRoundRect(x,y,w,h,8,rim,under);
+        epgRoundRect(x+border,y+border,w-2*border,h-2*border,8-border,
+            focused?suiteosd::tvSelection:epgCard,rim);
     }
 
     void epgHeader(const std::string &title)
     {
-        // Bounded stripe gradient; no extra pixmaps, renderer or assets.
-        for(int y=0;y<77;y+=7){
-            const unsigned b=0x82u-unsigned(y)*0x42u/77u;
-            const unsigned g=0x3Eu-unsigned(y)*0x25u/77u;
-            fill(0,y,1599,std::min(77,y+7),0xFF030000u|(g<<8)|b);
-        }
+        fill(0,0,1599,77,suiteosd::webHeader);
         print(33,24,"VDR Suite",fontLarge,kText,226);
-        fill(257,20,258,58,epgMeta);
+        fill(257,20,258,58,kLine);
         print(276,24,title,fontLarge,kText,780);
         print(1320,25,"Jetzt "+formatTime(time(nullptr)),fontBody,epgMeta,250);
     }
@@ -2401,7 +2396,7 @@ private:
             const int x = timelineX(current, trackX, trackWidth);
             fill(x,top+34,x+2,824,epgNow);
             const int badgeX=std::clamp(x-32,trackX,trackX+trackWidth-68);
-            epgRoundRect(badgeX,top+22,68,25,7,epgNow);
+            epgRoundRect(badgeX,top+22,68,25,7,epgNow,epgCard);
             printFit(badgeX+8,top+22,"Jetzt",fontSmall,kText,56);
         }
     }
@@ -2481,7 +2476,7 @@ private:
             printFit(268,y+23,std::to_string(ch.number)+"  "+ch.name,fontBody,kText,245);
             const int eventIndex=suiteosd::Timeline::ListEventIndex(ch,timeline.now,!combined);
             if(selected&&combined)
-                epgPanel(timeline.listNext?1127:517,y+4,timeline.listNext?426:598,68,true);
+                epgPanel(timeline.listNext?1127:517,y+4,timeline.listNext?426:598,68,true,suiteosd::tvSelection);
             if (eventIndex >= 0) {
                 const auto &e=ch.events[eventIndex];
                 printFit(527,y+7,e.title,fontBody,kText,(combined?580:990)-(e.timerScheduled?68:0));
@@ -2490,13 +2485,13 @@ private:
                     fontSmall,epgMeta,260);
                 if(combined){
                     const int progress=suiteosd::Timeline::Progress(e,timeline.now);
-                    fill(805,y+48,1035,y+55,0xFF245A96);
-                    if(progress>0)fill(805,y+48,805+230*progress/100,y+55,0xFF39E5F5);
+                    fill(805,y+48,1035,y+55,suiteosd::webSelection);
+                    if(progress>0)fill(805,y+48,805+230*progress/100,y+55,suiteosd::webProgress);
                     print(1044,y+41,std::to_string(progress)+" %",fontSmall,epgMeta,65);
                 }
             }else printFit(527,y+23,"Keine Programminformation",fontBody,epgMeta,580);
             if(combined){
-                fill(1120,y+12,1121,y+65,0xFF3271A9);
+                fill(1120,y+12,1121,y+65,suiteosd::webLine);
                 print(1135,y+4,"Danach:",fontSmall,epgMeta,400);
                 const int next=suiteosd::Timeline::ListEventIndex(ch,timeline.now,true);
                 if(next>=0){
@@ -2789,13 +2784,13 @@ private:
         const auto p=timelineDetailProgramme();
         drawEpgDetailBody(p,NativeHomeCache::focusProgrammeKey(p),e->description,176,298,1358,10,epgDetailScroll);
         if(timelineTimerConfirm){
-            epgPanel(174,680,1360,80,true);
+            epgPanel(174,680,1360,80,true,epgCard);
             printFit(197,696,"Aufnahme programmieren?  OK: Bestätigen  ·  Zurück: Abbrechen",fontBody,kText,1300);
             printFit(197,728,"OK: VDR-Voreinstellungen  ·  Grün: vollständiger nativer Timereditor",fontSmall,epgMeta,1300);
         }else if(e->start<=timeline.now&&timeline.now<e->end){
             const int progress=suiteosd::Timeline::Progress(*e,timeline.now);
-            fill(175,701,700,709,0xFF245A96);
-            if(progress)fill(175,701,175+525*progress/100,709,0xFF39E5F5);
+            fill(175,701,700,709,suiteosd::webSelection);
+            if(progress)fill(175,701,175+525*progress/100,709,suiteosd::webProgress);
             print(715,693,std::to_string(progress)+" %  ·  Läuft jetzt",fontBody,epgMeta,450);
         }
         if(!timelineTimerNotice.empty())printFit(176,771,timelineTimerNotice,fontBody,epgMeta,1350);
@@ -7511,10 +7506,9 @@ private:
             try {
             suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
             if(!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved))return result;
-            // Compact rail cards already contain the canonical artwork and
-            // title. Resolve rich detail/native identity only when needed;
-            // focus and selection have their own existing exact readers.
-            if(row.preferredArtworkId.empty()){
+            // An artwork ID does not prove a canonical title. Resolve
+            // missing title metadata through the existing bounded worker.
+            if(row.preferredArtworkId.empty()||(!row.canonicalTitle&&!row.title.empty())){
                 result.detailStatus=client.publicRecordingDetail(row,result.detail,!names.empty());
                 if(result.detailStatus.ok)
                     result.nativeId=suiteosd::matchNativeRecording(row,result.detail.nativeMatchProof,names);
@@ -7654,7 +7648,10 @@ private:
                 portraitCard(x,top,focus&&index==selected,poster?poster:&emptyPoster,loading);
                 const std::string subtitle=!card.seriesKey.empty()?card.subtitle:card.completed?"Angesehen":card.position>=0?playbackClock(card.position):std::string{};
                 const bool compact=!card.recording.preferredArtworkId.empty()||!card.seriesKey.empty();
-                const std::string title=!compact&&loaded&&!loaded->detail.title.empty()?loaded->detail.title:
+                const bool canonicalDetail=loaded&&(!loaded->detail.metadataSeriesTitle.empty()||
+                    !loaded->detail.metadataProviderTitle.empty());
+                const std::string title=card.seriesKey.empty()&&loaded&&
+                    ((!compact&&!loaded->detail.title.empty())||canonicalDetail)?loaded->detail.title:
                     native&&card.recording.id.empty()?homeRecordingTitle(*local,card.title):card.title;
                 portraitTitle(x,top,title,subtitle,!compact&&loaded&&!loaded->detail.subtitle.empty()?loaded->detail.subtitle:
                               native&&card.recording.id.empty()?homeRecordingEpisode(*local):card.seriesKey.empty()?card.subtitle:std::string{});
@@ -7860,18 +7857,30 @@ private:
         // consumes additional space. All descriptions appear together.
         const int right = nav.sideFocused ? 270 : 99;
         const bool tv=timelineActive||searchActive||recordingsActive;
-        if(tv)epgPanel(18,90,right-18,726);
-        else panel(18,90,right-18,726,false,kSurface);
+        if(tv){
+            fill(18,90,right,816,epgSurface);
+            for(int i=0;i<int(kSidebar.size());++i){
+                const int y=98+i*suiteosd::Navigation::kSidebarStep;
+                const bool active=nav.sideFocused?nav.sideIndex==i:
+                    i==(searchActive?suiteosd::Navigation::kSearchItem:timelineActive?2:3);
+                if(active)epgPanel(31,y,right-51,48,true,epgSurface);
+                auto icon=suiteosd::CinematicSidebarGlyph(i,std::max(1,X(28)));
+                const auto under=active?suiteosd::tvSelection:epgSurface;
+                for(auto &pixel:icon.argb)pixel=suiteosd::CinemaMix(under,pixel,(pixel>>24)/255.0);
+                drawCinemaImage(icon,X(43),Y(y+10));
+                if(nav.sideFocused)print(102,y+11,kSidebar[i],fontBody,kText,145);
+            }
+            return;
+        }
+        panel(18,90,right-18,726,false,kSurface);
         for (int i = 0; i < int(kSidebar.size()); ++i) {
             const int y = 98 + i * suiteosd::Navigation::kSidebarStep;
             const bool selected = nav.sideFocused && nav.sideIndex == i;
             if(selected){
-                if(tv)epgPanel(31,y,right-51,48,true);
-                else panel(31,y,right-51,48,true,kHighlight);
+                panel(31,y,right-51,48,true,kHighlight);
             }else if(!nav.sideFocused&&i==
                      (searchActive?suiteosd::Navigation::kSearchItem:photosActive?suiteosd::Navigation::kPicturesItem:settingsActive?suiteosd::Navigation::kSettingsItem:timelineActive?2:recordingsActive?3:0)){
-                if(tv)epgPanel(31,y,52,48,true);
-                else panel(31,y,52,48,false,kHighlight);
+                panel(31,y,52,48,false,kHighlight);
             }
             suiteosd::DrawSidebarIcon(i,[&](int px,int py){
                 fill(42+px,y+12+py,43+px,y+13+py,kText);

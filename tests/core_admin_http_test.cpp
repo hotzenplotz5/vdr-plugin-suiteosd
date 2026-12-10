@@ -484,7 +484,7 @@ int main() {
                     answer(fd,"preferred epg preview","",200,"no-store");
                 }else if(i==64){
                     assert(req.path=="/api/v1/recordings?backendId=default&view=movies&movieReleaseYearFrom=2022&movieReleaseYearTo=2026&limit=5&offset=0");
-                    answer(fd,R"({"items":[{"kind":"recording","recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"Teil eins","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"Teil zwei","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_33333333333333333333333333333333","backendId":"default","title":"Andere Reihe","movieCollection":{"groupKey":"mc1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_44444444444444444444444444444444","backendId":"default","title":"Einzelfilm"},{"kind":"recording","recordingId":"rec_55555555555555555555555555555555","backendId":"default","title":"Ungültige optionale Gruppe","movieCollection":{"groupKey":"invalid","title":"Nicht gruppieren"}}],"page":{"offset":0,"limit":5,"totalCount":6,"hasMore":true}})");
+                    answer(fd,R"({"items":[{"kind":"recording","recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"Teil eins","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"Teil zwei","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_33333333333333333333333333333333","backendId":"default","title":"Andere Reihe","movieCollection":{"groupKey":"mc1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_44444444444444444444444444444444","backendId":"default","title":"DE - Einzelfilm (2024)","cardMetadata":{"mediaType":"movie","title":"Einzelfilm"}},{"kind":"recording","recordingId":"rec_55555555555555555555555555555555","backendId":"default","title":"Ungültige optionale Gruppe","movieCollection":{"groupKey":"invalid","title":"Nicht gruppieren"}}],"page":{"offset":0,"limit":5,"totalCount":6,"hasMore":true}})");
                 }else if(i>=65&&i<=67){
                     const std::string groupRoute="/api/v1/recordings?backendId=default&view=movie-collection&movieCollectionOf=rec_22222222222222222222222222222222&movieCollectionKey=mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&limit=1&offset=";
                     assert(req.path==groupRoute+(i==66?"1":"0"));
@@ -728,6 +728,8 @@ int main() {
     // Raw members remain available to other owners; only the Home projection groups.
     assert(moviePage.cards.size()==5&&moviePage.cards[0].kind==suiteosd::CoreHomeCard::Kind::Recording);
     assert(moviePage.cards[0].movieCollectionKey=="mc1_"+std::string(32,'a'));
+    assert(moviePage.cards[3].title=="Einzelfilm"&&moviePage.cards[3].recording.canonicalTitle);
+    assert(!moviePage.cards[4].recording.canonicalTitle);
     suiteosd::GroupMovieCollectionCards(moviePage);
     assert(moviePage.cards.size()==4&&moviePage.total==6&&moviePage.nextOffset==5&&moviePage.hasMore);
     const auto &filmGroup=moviePage.cards.front();

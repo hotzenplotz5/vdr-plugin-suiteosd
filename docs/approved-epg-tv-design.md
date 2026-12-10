@@ -143,3 +143,17 @@ EPG-Timereditor-Rückkehrpfad. Paketversion 0.9.38~dev unterscheidet den
 kombinierten Kandidaten vom vorherigen EPG-only-Paket. Keine Änderung an main,
 kein Eingriff in die produktive History. Build/CI und reale kombinierte
 TV-Abnahme separat nachweisen.
+
+## TV-Feedback nach Installation 0.9.38-dev
+
+Die bisherige helle EPG-Palette wird durch Home (webBackground/webSurface/
+webCard/webFocus) ersetzt; kein blaues Headerband, Farbtasten bleiben.
+Native Pixel-Coverage statt dreier grober Rundungsstreifen, dieselben
+auflösungsabhängigen Sidebar-Vektorglyphen wie Home. Logische 1600x900
+Geometrie bleibt auf tatsächliche OSD-Pixel skaliert. Kein Output-Patch.
+Kompakte Aufnahme-Rails unterscheiden kanonische von Roh-Titeln und nutzen
+bei fehlendem Metadatentitel den bestehenden begrenzten Detailworker.
+Serien-Episodengruppen und Identität bleiben; kein pauschales Entfernen von DE.
+EPG-Testfixtures vollständig initialisiert statt Warnungsunterdrückung.
+History-Lifecycle, Resume und Scope-Regeln unverändert. Reale PNGs und
+OSD-Ausgabegröße noch durch Betreiber bereitzustellen; TV-Abnahme offen.

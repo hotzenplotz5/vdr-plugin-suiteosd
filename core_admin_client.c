@@ -248,7 +248,7 @@ CoreSearchRecording readSearchRecording(json_object *entry) {
     auto *presentation = field(metadata, "presentation");
     const auto title = stringOf(presentation, "title");
     const auto subtitle = stringOf(presentation, "subtitle");
-    if (!title.empty()) row.title = title;
+    if (!title.empty()) {row.title=title;row.canonicalTitle=true;}
     if (!subtitle.empty()) row.subtitle = subtitle;
     if (row.artworkUrl.empty())
         row.artworkUrl = stringOf(field(metadata, "artwork"), "preferredUrl");
@@ -256,7 +256,7 @@ CoreSearchRecording readSearchRecording(json_object *entry) {
     auto *card=field(entry,"cardMetadata");
     const auto cardTitle=stringOf(card,"title");
     const auto episode=stringOf(card,"episodeName");
-    if(!cardTitle.empty())row.title=cardTitle;
+    if(!cardTitle.empty()){row.title=cardTitle;row.canonicalTitle=true;}
     if(!episode.empty())row.subtitle=episode;
     return row;
 }

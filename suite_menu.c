@@ -292,13 +292,7 @@ class SuiteMenu final : public cSkinDisplayMenu {
     {
         const bool tv=tvTimerMenu();
         rect(0,0,1600,900,tv?suiteosd::tvBackground:kBase);
-        if(tv){
-            for(int y=0;y<80;y+=7){
-                const unsigned b=0x82u-unsigned(y)*0x42u/80u;
-                const unsigned g=0x3Eu-unsigned(y)*0x25u/80u;
-                rect(0,y,1600,std::min(7,80-y),0xFF030000u|(g<<8)|b);
-            }
-        }else rect(0,0,1600,80,kSurface);
+        rect(0,0,1600,80,tv?suiteosd::webHeader:kSurface);
         rect(25, 18, 5, 44, kCyan);
         text(47, 24, "VDR Suite", bodyFont, kWhite, 268);
         text(356, 24, title, bodyFont, kWhite, 960);

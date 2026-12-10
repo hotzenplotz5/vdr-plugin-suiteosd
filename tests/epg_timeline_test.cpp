@@ -79,8 +79,8 @@ int main()
     // Current and next change at the exact end boundary, even when the
     // OSD was opened before the transition.
     TimelineChannel clockRow;
-    clockRow.events = {{1,now-60,now+60,"First"},{2,now+60,now+120,"Second"},
-                       {3,now+180,now+240,"After gap"}};
+    clockRow.events = {{1,now-60,now+60,"First","","",false},{2,now+60,now+120,"Second","","",false},
+                       {3,now+180,now+240,"After gap","","",false}};
     assert(Timeline::ListEventIndex(clockRow,now,false)==0);
     assert(Timeline::ListEventIndex(clockRow,now,true)==1);
     assert(Timeline::Progress(clockRow.events[0],now)==50);
@@ -93,18 +93,18 @@ int main()
     assert(Timeline::Progress(clockRow.events[2],now)==0);
 
     TimelineChannel overlap;
-    overlap.events={{1,now-120,now+120,"Old overlap"},
-                    {2,now-60,now+60,"Current"},
-                    {3,now+60,now+120,"Following"}};
+    overlap.events={{1,now-120,now+120,"Old overlap","","",false},
+                    {2,now-60,now+60,"Current","","",false},
+                    {3,now+60,now+120,"Following","","",false}};
     assert(Timeline::ListEventIndex(overlap,now,false)==1);
     assert(Timeline::ListEventIndex(overlap,now,true)==2);
 
     // VDR group separators become the same named EPG filter as Webfrontend.
     Timeline grouped;
-    grouped.channels.push_back({1, "Das Erste", "Das Erste", "Öffentlich-Rechtlich", {}});
-    grouped.channels.push_back({2, "ZDF", "ZDF", "Öffentlich-Rechtlich", {}});
-    grouped.channels.push_back({3, "RTL", "RTL", "Private", {}});
-    grouped.channels.push_back({4, "Unsorted", "Unsorted", "", {}});
+    grouped.channels.push_back({1, "Das Erste", "Das Erste", "Öffentlich-Rechtlich", {}, ""});
+    grouped.channels.push_back({2, "ZDF", "ZDF", "Öffentlich-Rechtlich", {}, ""});
+    grouped.channels.push_back({3, "RTL", "RTL", "Private", {}, ""});
+    grouped.channels.push_back({4, "Unsorted", "Unsorted", "", {}, ""});
     grouped.InitializeGroups();
     grouped.Reset(now, 2);
     assert(grouped.GroupLabel() == "Alle Sender");
@@ -132,9 +132,9 @@ int main()
     const auto today=ChannelSchedule::Midnight(now);
     const auto tomorrow=ChannelSchedule::Midnight(today,1);
     const auto later=ChannelSchedule::Midnight(today,10);
-    schedule.Reset({{1,today-1800,today+1800,"Cross midnight"},
-                    {2,tomorrow+3600,tomorrow+7200,"Tomorrow"},
-                    {3,later+3600,later+7200,"Beyond 7 days"}},now);
+    schedule.Reset({{1,today-1800,today+1800,"Cross midnight","","",false},
+                    {2,tomorrow+3600,tomorrow+7200,"Tomorrow","","",false},
+                    {3,later+3600,later+7200,"Beyond 7 days","","",false}},now);
     assert(schedule.days.size()==11 && schedule.day==0 && schedule.Selected()->id==1);
     schedule.MoveDay(1);
     assert(schedule.Selected()->id==2);
@@ -150,13 +150,13 @@ int main()
     // Refresh retains the selected channel, group, view, time window and event
     // even when new entries were inserted ahead of it or the channel renumbered.
     Timeline refresh;
-    refresh.channels={{4,"One","","Group",{{11,now,now+3600,"Selected"}},"native:one"},
+    refresh.channels={{4,"One","","Group",{{11,now,now+3600,"Selected","","",false}},"native:one"},
                       {5,"Two","","Other",{},"native:two"}};
     refresh.InitializeGroups();refresh.Reset(now,4);refresh.CycleGroup();
     refresh.view=Timeline::View::Vertical;
     const auto window=refresh.visibleStart;
     Timeline incoming;
-    incoming.channels={{8,"One","","Group",{{10,now-3600,now,"New previous"},
+    incoming.channels={{8,"One","","Group",{{10,now-3600,now,"New previous","","",false},
                         {11,now,now+3600,"Updated", "", "",true}},"native:one"}};
     incoming.InitializeGroups();
     refresh.AdoptSnapshot(std::move(incoming));
@@ -165,10 +165,10 @@ int main()
     assert(refresh.Selected()->id==11&&refresh.Selected()->title=="Updated"&&refresh.Selected()->timerScheduled);
     refresh.MarkTimer(10,now-3600);
     assert(refresh.channels[0].events[0].timerScheduled&&refresh.allChannels[0].events[0].timerScheduled);
-    schedule.Reset({{1,now-3600,now-60,"Ended"},{2,now+60,now+3600,"Upcoming"}},now);
+    schedule.Reset({{1,now-3600,now-60,"Ended","","",false},{2,now+60,now+3600,"Upcoming","","",false}},now);
     assert(schedule.Selected()->id==2);
-    schedule.AdoptSnapshot({{1,now-3600,now-60,"Ended"},{3,now,now+60,"Inserted"},
-                            {2,now+60,now+3600,"Updated upcoming"}},now);
+    schedule.AdoptSnapshot({{1,now-3600,now-60,"Ended","","",false},{3,now,now+60,"Inserted","","",false},
+                            {2,now+60,now+3600,"Updated upcoming","","",false}},now);
     assert(schedule.Selected()->id==2&&schedule.Selected()->title=="Updated upcoming");
 
     // Real local calendar arithmetic across spring and autumn DST changes.

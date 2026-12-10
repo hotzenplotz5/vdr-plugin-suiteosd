@@ -28,6 +28,18 @@ inline double CinemaRoundDistance(double x,double y,double w,double h,double r) 
     if(dx<=0.0||dy<=0.0)return std::max(dx,dy)-r;
     return std::hypot(dx,dy)-r;
 }
+// Native pixel-coverage corners, not scaled logical pixel steps.
+inline Artwork SmoothCorner(int radius,uint32_t foreground,uint32_t background,int corner) {
+    if(radius<=0)return {};
+    Artwork art{radius,radius,std::vector<uint32_t>(size_t(radius)*radius)};
+    for(int y=0;y<radius;++y)for(int x=0;x<radius;++x){
+        const double dx=(corner&1)?x+.5:radius-x-.5;
+        const double dy=(corner&2)?y+.5:radius-y-.5;
+        art.argb[size_t(y)*radius+x]=CinemaMix(background,foreground,
+            std::clamp(radius+.5-std::hypot(dx,dy),0.0,1.0));
+    }
+    return art;
+}
 inline Artwork CinematicBackground(int w,int h,int sideRight,
                                    const Artwork *common=nullptr,int commonSideRight=0) {
     if(w<=0||h<=0)return {};

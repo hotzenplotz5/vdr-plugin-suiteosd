@@ -95,6 +95,19 @@ inline CinemaPatch CinematicFrame(const Artwork &bg,int x,int y,int w,int h,
 }
 int main()
 {
+    for(int r:{6,10,19}){
+        auto a=suiteosd::SmoothCorner(r,suiteosd::webFocus,suiteosd::webBackground,0);
+        auto b=suiteosd::SmoothCorner(r,suiteosd::webFocus,suiteosd::webBackground,3);
+        bool intermediate=false;
+        for(int y=0;y<r;++y)for(int x=0;x<r;++x){
+            const auto pixel=a.argb[size_t(y)*r+x];
+            assert(pixel==b.argb[size_t(r-1-y)*r+r-1-x]);
+            if(pixel!=suiteosd::webFocus&&pixel!=suiteosd::webBackground)intermediate=true;
+        }
+        assert(intermediate);
+    }
+    static_assert(suiteosd::tvBackground==suiteosd::webBackground&&suiteosd::tvCard==suiteosd::webCard);
+
     using suiteosd::HomeLayout;
     static_assert(suiteosd::HomeFallbackNeedsRefresh(true,false));
     static_assert(!suiteosd::HomeFallbackNeedsRefresh(true,true));

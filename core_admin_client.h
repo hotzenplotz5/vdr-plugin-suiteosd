@@ -60,6 +60,7 @@ struct CoreSearchRecording {
     std::string preferredArtworkId, description;
     bool artworkAvailable=false;
     std::string portraitRecordingId,portraitArtworkId;
+    bool canonicalTitle=false;
 };
 struct CoreMetadataCandidate {
     std::string kind,providerId,externalNamespace,externalId,parentExternalId;
@@ -181,7 +182,7 @@ inline bool SameHomeCards(const std::vector<CoreHomeCard> &a,const std::vector<C
         auto projection=[](const CoreHomeCard &c){
             return std::tie(c.kind,c.key,c.title,c.subtitle,c.posterUrl,c.count,c.position,c.duration,c.completed,
                 c.recording.id,c.recording.backendId,c.recording.nativeId,c.recording.title,c.recording.subtitle,
-                c.recording.startTime,c.recording.artworkUrl,c.recording.preferredArtworkId,c.recording.description,
+                c.recording.startTime,c.recording.artworkUrl,c.recording.preferredArtworkId,c.recording.description,c.recording.canonicalTitle,
                 c.movieCollectionKey,c.movieCollectionTitle);
         };
         if(projection(x)!=projection(y)||!SameHomeCards(x.children,y.children))return false;
