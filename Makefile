@@ -102,6 +102,12 @@ check-detail-model:
 	./detail-model-test
 	rm -f detail-model-test
 
+.PHONY: check-music-home
+check-music-home:
+	$(CXX) -std=c++17 -Wall -Wextra -pedantic -o music-home-test tests/music_home_test.cpp
+	./music-home-test
+	rm -f music-home-test
+
 check-navigation:
 	$(CXX) -std=c++17 -Wall -Wextra -pedantic -o navigation-test tests/navigation_test.cpp
 	./navigation-test
@@ -111,4 +117,4 @@ show-vdr-api:
 	@printf 'VDR_API_VERSION=%s\n' '$(VDR_API_VERSION)'
 
 clean:
-	rm -f $(OBJECTS) $(DEPS) $(SOFILE) artwork-test navigation-test epg-timeline-test logo-locator-test recording-browser-test photo-gallery-test photo-carousel-test
+	rm -f $(OBJECTS) $(DEPS) $(SOFILE) artwork-test navigation-test epg-timeline-test logo-locator-test recording-browser-test photo-gallery-test photo-carousel-test music-home-test

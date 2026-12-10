@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Test remote navigation without display device
-        run: make check-navigation
+        run: make check-navigation check-music-home
 
   detail-model:
     runs-on: ubuntu-24.04

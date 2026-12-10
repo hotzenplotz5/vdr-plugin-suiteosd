@@ -1,0 +1,1 @@
+Unmodified MP3/MPlayer native service ABI header from hotzenplotz5/vdr-plugin-mp3 at 4059a2666ed3fb987862bd28a109b779ab4c2185, service.h. GPL-2.0-or-later; original copyright and license notice retained. No plugin code or catalog copied.
