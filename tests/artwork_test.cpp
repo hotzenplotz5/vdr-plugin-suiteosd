@@ -169,8 +169,16 @@ int main()
     suiteosd::CinematicArtwork(focused,fixture,cx+1,cy+1,cx,cy,66,99,8,2);
     assert(focused.image.argb[size_t(cy+30-focused.y)*focused.image.width+cx+30-focused.x]==0xFFFF0000u);
     for(auto px:focused.image.argb)assert((px>>24)==255);
-    const auto musicGlyph=suiteosd::CinematicSidebarGlyph(11,30);
-    const auto searchGlyph=suiteosd::CinematicSidebarGlyph(12,30);
+    const auto musicGlyph=suiteosd::CinematicSidebarGlyph(10,30);
+    const auto searchGlyph=suiteosd::CinematicSidebarGlyph(11,30);
+    const auto settingsGlyph=suiteosd::CinematicSidebarGlyph(9,30);
+    const auto recordingsGlyph=suiteosd::CinematicSidebarGlyph(3,30);
+    const auto menuGlyph=suiteosd::CinematicSidebarGlyph(12,30);
+    assert(settingsGlyph.argb!=recordingsGlyph.argb&&menuGlyph.argb!=searchGlyph.argb);
+    // Search lens at upper left, diagonal handle near bottom right.
+    const auto search24=suiteosd::CinematicSidebarGlyph(11,24);
+    assert((search24.argb[2*24+9]>>24)>0);
+    assert((search24.argb[20*24+20]>>24)>0);
     assert(musicGlyph.valid()&&searchGlyph.valid()&&musicGlyph.argb!=searchGlyph.argb);
     const auto glyph=suiteosd::CinematicSidebarGlyph(0,30);
     assert(glyph.valid()&&std::any_of(glyph.argb.begin(),glyph.argb.end(),[](uint32_t p){return (p>>24)>0&&(p>>24)<255;}));

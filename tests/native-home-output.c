@@ -218,7 +218,7 @@ public:
         }
         if(s&&x==170*Width()/1600&&y==117*Height()/900&&std::strcmp(s,"VDR-Sendergruppen")==0)
             fixtureGroups=true;
-        if(s&&x==984*Width()/1600&&y==480*Height()/900){
+        if(s&&x==984*Width()/1600&&(y==480*Height()/900||y==249*Height()/900)){
             if(std::strcmp(s,"Suite current fixture")==0)fixtureSchedule="fixture_schedule_today";
             else if(std::strcmp(s,"Suite tomorrow fixture")==0)fixtureSchedule="fixture_schedule_tomorrow";
         }

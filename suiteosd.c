@@ -73,7 +73,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.39-dev";
+static const char *VERSION = "0.9.40-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -2350,7 +2350,7 @@ private:
         const time_t firstTick = ((timeline.visibleStart + 1799) / 1800) * 1800;
         for (time_t tick = firstTick; tick < end; tick += 1800) {
             const int x = timelineX(tick, trackX, trackWidth);
-            fill(x, top + 34, x + 1, 825, kLine);
+            fill(x, top + 34, x + 1, top+47, kLine);
             print(x + 5, top + 10, formatTime(tick), fontSmall, kText, 86);
         }
 
@@ -2380,11 +2380,16 @@ private:
                 epgPanel(x+2,y+5,w-3,rowHeight-10,selected);
                 if(w>=65){
                     const bool badge=e.timerScheduled&&w>=135;
-                    printFit(x+12,y+12,formatTime(e.start),fontSmall,epgMeta,w-25-(badge?62:0));
-                    if(badge)epgTimerBadge(x+w-63,y+12);
-                    else if(e.timerScheduled)fill(x+6,y+8,x+9,y+rowHeight-9,epgNow);
+                    printFit(x+8,y+7,formatTime(e.start),fontSmall,epgMeta,w-17-(badge?62:0));
+                    if(badge)epgTimerBadge(x+w-63,y+7);
+                    else if(e.timerScheduled)fill(x+4,y+8,x+6,y+rowHeight-9,epgNow);
                 }else if(e.timerScheduled&&w>=12)fill(x+4,y+8,x+6,y+rowHeight-9,epgNow);
-                if(w>=85)printFit(x+12,y+36,e.title,fontBody,kText,w-25);
+                if(w>=65){
+                    const int textW=w-17;
+                    const auto lines=suiteosd::HeroLines(e.title,fontSmall,X(textW));
+                    for(int i=0;i<std::min(2,int(lines.size()));++i)
+                        printFit(x+8,y+29+i*20,lines[i]+(i==1&&lines.size()>2?"…":""),fontSmall,kText,textW);
+                }
                 ++shown;
             }
             if (!shown)
@@ -2394,7 +2399,14 @@ private:
         const time_t current = time(nullptr);
         if (current >= timeline.visibleStart && current < end) {
             const int x = timelineX(current, trackX, trackWidth);
-            fill(x,top+34,x+2,824,epgNow);
+            // Keep the marker at its exact time, but outside event text.
+            // Each row has an uninterrupted red tick in its upper/lower gutter.
+            fill(x,top+34,x+2,top+54,epgNow);
+            for(int n=0;n<suiteosd::Timeline::kRows&&timeline.firstChannel+n<int(timeline.channels.size());++n){
+                const int y=top+55+n*(rowHeight+rowGap);
+                fill(x,y,x+2,y+4,epgNow);
+                fill(x,y+rowHeight-5,x+2,y+rowHeight+rowGap-1,epgNow);
+            }
             const int badgeX=std::clamp(x-32,trackX,trackX+trackWidth-68);
             epgRoundRect(badgeX,top+22,68,25,7,epgNow,epgCard);
             printFit(badgeX+8,top+22,"Jetzt",fontSmall,kText,56);
@@ -2448,7 +2460,13 @@ private:
             current < timeline.visibleStart + suiteosd::Timeline::kWindowSeconds) {
             const int y = top + int(double(current - timeline.visibleStart) * trackH /
                                    suiteosd::Timeline::kWindowSeconds);
-            fill(282,y,1555,y+2,epgNow);
+            fill(282,y,startX+2,y+2,epgNow);
+            // Show the exact time in the gaps between programme columns,
+            // never on top of a title or a time label.
+            for(int i=0;i<6&&first+i<int(timeline.channels.size());++i){
+                const int edge=startX+(i+1)*trackW;
+                fill(edge-8,y,std::min(edge+2,1559),y+2,epgNow);
+            }
             // Keep the live badge clear of half-hour labels in the time gutter.
             const int badgeY=std::clamp(y-12,top,top+trackH-25);
             epgRoundRect(221,badgeY,61,25,7,epgNow);
@@ -2635,10 +2653,13 @@ private:
            std::none_of(meta.people.begin(),meta.people.end(),[&](const auto &credit){return credit.name==search->person;}))
             suiteosd::AddCredit(meta,{search->person,suiteosd::CreditRoleLabel(search->role),"",""});
         epgDetailCredits=meta.people;epgDetailCast.Reconcile(int(epgDetailCredits.size()));
-        const int textWidth=w-450;
-        fill(x+w-435,y,x+w-5,y+210,kCardAlt);
-        if(art)homePicture(*art,x+w-435,y,430,210);
-        else print(x+w-405,y+85,"Kein Bild verfügbar",fontSmall,kMuted,380);
+        // No empty artwork box: the synopsis or cast uses the whole
+        // available width unless actual artwork has been resolved.
+        const int textWidth=art?w-450:w-12;
+        if(art){
+            fill(x+w-435,y,x+w-5,y+210,kCardAlt);
+            homePicture(*art,x+w-435,y,430,210);
+        }
         if(epgDetailCast.active){
             const int count=std::min(int(epgDetailCredits.size()),epgDetailCast.first+suiteosd::CreditNavigation::visible);
             for(int i=epgDetailCast.first;i<count;++i){
@@ -2873,14 +2894,23 @@ private:
             nativeHome.requestFocus(p);
             const auto found=focusPreviews.find(NativeHomeCache::focusProgrammeKey(p));
             epgPanel(961,225,607,585);
-            if(found!=focusPreviews.end()&&found->second.fanart.valid())homePicture(found->second.fanart,978,240,572,230);
-            else drawChannelLogo(ch,1170,310,180,90);
-            printFit(984,480,p.title,fontLarge,kText,560);
-            printFit(984,522,p.subtitle,fontBody,kText,560);
-            printFit(984,553,formatTime(p.start)+" – "+formatTime(p.end)+"  ·  "+std::to_string((p.end-p.start)/60)+" Min.",fontBody,epgMeta,560);
+            const bool hasArt=found!=focusPreviews.end()&&found->second.fanart.valid()&&!found->second.metadata.fanartPath.empty();
+            if(hasArt)homePicture(found->second.fanart,978,240,572,230);
+            const int titleTop=hasArt?480:249;
+            const auto titleLines=suiteosd::HeroLines(p.title,fontLarge,X(560));
+            const int titleCount=std::min(hasArt?1:2,int(titleLines.size()));
+            for(int i=0;i<titleCount;++i)
+                printFit(984,titleTop+i*37,titleLines[i]+(i==titleCount-1&&int(titleLines.size())>titleCount?"…":""),fontLarge,kText,560);
+            const int subTop=titleTop+std::max(1,titleCount)*42;
+            if(!p.subtitle.empty())printFit(984,subTop,p.subtitle,fontBody,kText,560);
+            const int timeTop=subTop+(p.subtitle.empty()?0:31);
+            printFit(984,timeTop,formatTime(p.start)+" – "+formatTime(p.end)+"  ·  "+std::to_string((p.end-p.start)/60)+" Min.",fontBody,epgMeta,560);
             const auto description=found!=focusPreviews.end()?suiteosd::EpgDetailText(found->second.metadata,p.description):p.description;
-            const auto lines=suiteosd::HeroLines(description,fontSmall,X(555));
-            for(int i=0;i<std::min(5,int(lines.size()));++i)print(984,590+i*30,lines[i],fontSmall,kText,555);
+            const int descriptionTop=timeTop+37;
+            const auto lines=suiteosd::HeroLines(description,fontBody,X(555));
+            const int count=std::max(0,(749-descriptionTop)/30);
+            for(int i=0;i<std::min(count,int(lines.size()));++i)
+                printFit(984,descriptionTop+i*30,lines[i]+(i==count-1&&int(lines.size())>count?"…":""),fontBody,kText,555);
             print(984,760,p.timerScheduled?"Timer vorhanden":p.end<=time(nullptr)?"Sendung beendet":"Rot: Aufnahme programmieren",fontSmall,kFocus,550);
         }
         epgFooter(true);
@@ -3690,7 +3720,9 @@ private:
             suiteosd::CoreSearchRecording row;
             if(auto it=detailRows.find(item.fileName);it!=detailRows.end())row=it->second;
             const std::string origin=gCoreUrl,profile=deviceProfilePath();
-            const int pw=std::min(1024,X(204)),ph=std::min(1024,Y(194));
+            // Shared native recording poster cache: preserve a 2:3 portrait
+            // instead of using the former nearly square browser request.
+            const int pw=std::min(1024,X(132)),ph=std::min(1536,Y(198));
             const auto generation=detailGeneration;auto cancel=detailCancel;
             cardJob=suiteosd::dispatchAsync("card_submit",[item,row,origin,profile,pw,ph,generation,cancel]{
                 return readCanonicalRecording(item,row,origin,profile,pw,ph,0,0,true,generation,cancel);
@@ -4986,13 +5018,17 @@ private:
             const Recording *rec = findRecording(entry.fileName);
             if (!rec) continue;
             const RecordingMeta &meta = metaFor(*rec);
-            if(meta.artwork.valid())homePicture(meta.artwork,x+10,y+8,204,194);
-            else missingArtwork(x+10,y+8,204,y+82,recordingMeta.find(rec->fileName)==recordingMeta.end());
+            // Like Home: portrait artwork and a separate opaque caption.
+            epgRoundRect(x+46,y+6,132,198,5,kCardAlt,focus?suiteosd::tvSelection:epgCard);
+            if(meta.artwork.valid())homePicture(meta.artwork,x+46,y+6,132,198);
+            else missingArtwork(x+46,y+6,132,y+86,recordingMeta.find(rec->fileName)==recordingMeta.end());
+            fill(x+3,y+207,x+221,y+272,focus?suiteosd::tvSelection:epgCard);
             const auto lines=suiteosd::HeroLines(meta.title.empty()?entry.title:meta.title,fontBody,X(192));
-            for(int row=0;row<2 && row<int(lines.size());++row)
-                print(x+15,y+201+row*24,lines[row],fontBody,kText,192);
-            print(x+15,y+251,meta.episode.empty()?recordingDate(rec->start):meta.episode,
-                  fontSmall,kMuted,192);
+            const bool episode=!meta.episode.empty();
+            const int maxLines=episode?1:2;
+            for(int row=0;row<maxLines&&row<int(lines.size());++row)
+                printFit(x+15,y+209+row*25,lines[row]+(row==maxLines-1&&int(lines.size())>maxLines?"…":""),fontBody,kText,192);
+            if(episode)printFit(x+15,y+240,meta.episode,fontSmall,kMuted,192);
         }
         if (recordingBrowser.entries.empty())
             print(178, 345, genreNotice.empty()?"Keine Aufnahmen in dieser Ansicht":genreNotice, fontBody, kMuted, 922);

@@ -180,17 +180,17 @@ inline Artwork CinematicSidebarGlyph(int id,int size) {
     case 0: line(2,11,12,2);line(12,2,22,11);line(5,9,5,21);line(19,9,19,21);line(5,21,19,21);rect(10,14,14,21);break;
     case 1: rect(2,3,22,17);line(12,17,12,22);line(7,22,17,22);break;
     case 2: list();break;
-    case 3: circle(12,12,10);circle(12,12,3);break;
+    case 3: rect(2,3,22,21);line(7,3,7,21);line(17,3,17,21);for(int y:{7,12,17}){line(2,y,7,y);line(17,y,22,y);}break;
     case 4: circle(12,12,9);line(12,6,12,12);line(12,12,17,15);break;
     case 5: circle(9,9,6);line(13,13,21,21);line(6,9,12,9);line(9,6,9,12);break;
     case 6: rect(2,5,22,19);line(8,8,8,16);line(16,8,16,16);line(8,12,16,12);break;
     case 7: rect(3,3,21,21);line(6,7,18,7);line(6,12,18,12);line(6,17,15,17);break;
     case 8: rect(2,3,22,21);circle(7,8,2);line(3,18,10,11);line(10,11,14,16);line(14,16,18,12);line(18,12,22,17);break;
-    case 9: rect(2,3,22,21);line(7,3,7,21);line(17,3,17,21);for(int y:{7,12,17}){line(2,y,7,y);line(17,y,22,y);}break;
-    case 10: circle(12,12,7.5);circle(12,12,3);
+    case 9: circle(12,12,7.5);circle(12,12,3);
         for(int i=0;i<8;++i){double a=i*3.141592653589793/4;line(12+8*std::cos(a),12+8*std::sin(a),12+10.5*std::cos(a),12+10.5*std::sin(a));}break;
-    case 11: circle(7,18,3);circle(18,15,3);line(10,18,10,5);line(21,15,21,2);line(10,5,21,2);line(10,9,21,6);break;
-    case 12: circle(9,9,7);line(14,14,22,22);break;
+    case 10: circle(7,18,3);circle(18,15,3);line(10,18,10,5);line(21,15,21,2);line(10,5,21,2);line(10,9,21,6);break;
+    case 11: circle(9,9,7);line(14,14,22,22);break;
+    case 12: rect(3,3,21,21);for(int y:{8,12,16})line(7,y,17,y);break;
     default: list();break;
     }
     if(size<=0)return {};

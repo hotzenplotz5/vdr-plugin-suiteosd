@@ -157,3 +157,16 @@ Serien-Episodengruppen und Identität bleiben; kein pauschales Entfernen von DE.
 EPG-Testfixtures vollständig initialisiert statt Warnungsunterdrückung.
 History-Lifecycle, Resume und Scope-Regeln unverändert. Reale PNGs und
 OSD-Ausgabegröße noch durch Betreiber bereitzustellen; TV-Abnahme offen.
+
+## Native Bildvergleich 0.9.39-dev → 0.9.40-dev
+
+Die bereitgestellten 63 PNGs bestätigen die gemeinsame Home-Palette.
+Sidebar-Glyphen entsprechen der tatsächlichen 13er-Navigation (Aufnahmen,
+Einstellungen, Musik, Suche, VDR-Menü); Home und EPG teilen die Vektoren.
+Horizontale Titel erhalten zwei gemessene Zeilen, die Jetzt-Markierung
+wird an den exakten Zeitpositionen ausschließlich in Karten-Zwischenräumen
+gezeichnet. Senderprogramm ohne echte Fanart nutzt die freie Fläche für
+Titel und Beschreibung; Sendungsdetails ohne Bild nutzen die ganze Breite.
+Aufnahmen behalten vorhandene Navigation/Videovorschau, aber 2:3-Poster
+und separaten Titel-/Episodenbereich statt Datumszeile. Kein Eingriff in
+History, Wiedergabe, Timer-Owner oder Core-API. PNG-/TV-Abnahme getrennt.
