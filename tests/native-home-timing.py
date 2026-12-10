@@ -357,7 +357,7 @@ def measure(mode):
             # The normal Home timing runs below retain their full barrier.
             refreshed=cursor()
             key("0")
-            stage("fixture_home_live_hint",refreshed)
+            stage("fixture_home_current_programme",refreshed)
             return
         stage("initial_home_resolved",start)
         with cv:
@@ -637,7 +637,15 @@ def measure(mode):
             print("NATIVE_EPG_ONLY PASS independent native EPG, timer and conflict owner diagnostic",flush=True)
             return
         if skin:
-            code, rows = svdrp_reply("PLUG suiteosdtestoutput REPL")
+            # The startup channel display owns the default OSD until VDR
+            # closes it. A dummy OSD cannot prove native replay pixels.
+            deadline = time.monotonic() + 15
+            while True:
+                code, rows = svdrp_reply("PLUG suiteosdtestoutput REPL")
+                if code != 450:
+                    break
+                assert time.monotonic() < deadline, rows
+                time.sleep(.15)
             assert code == 250, rows
             print("NATIVE_REPLAY_MARKS PASS rendered native marks and removal", flush=True)
         open_home()
