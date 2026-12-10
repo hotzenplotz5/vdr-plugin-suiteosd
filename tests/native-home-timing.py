@@ -229,6 +229,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             ids=range(101,113) if q.get("view")==["movies"] else range(1,13)
             items=[{"kind":"recording","recordingId":f"rec_{i:032x}","backendId":"default",
                     "title":f"Fixture {i}","durationSeconds":600,"preferredArtworkId":"a"*32} for i in ids]
+            if q.get("view")==["movies"]:
+                # Papillon requires canonical detail despite existing artwork.
+                # Rom already carries canonical compact metadata.
+                items[0]["title"]="DE - Papillon (1973)"
+                items[1]["title"]="DE - Rom (2005) (US)"
+                items[1]["cardMetadata"]={"mediaType":"movie","title":"Rom"}
         if "recording-playback-sessions" in path:
             return reply({"backendId":"default","items":items})
         return reply({"items":items,"page":{"totalCount":100002,"offset":int(q.get("offset",["0"])[0]),
@@ -495,6 +501,26 @@ def measure(mode):
             # Return path is deliberately the actual native editor handoff.
             snap("06b-sendungsdetails-nach-editor","details")
             assert svdrp("LSTT ID")==550,"visual fixture unexpectedly created a timer"
+            # Inspect the canonical titles on real Home focus and poster
+            # surfaces. No recording paths or identities are renamed.
+            key("Back");key("Back")
+            start=cursor()
+            key("Back");stage("close_end",start)
+            visual_home()
+            visual_start=cursor()
+            key("0");stage("fixture_visual_home_program",visual_start)
+            start=cursor()
+            for _ in range(6):key("Down")
+            stage("fixture_home_papillon",start)
+            stage("fixture_movie_posters_flushed",start)
+            snap("01c-home-filme-papillon","home")
+            start=cursor()
+            key("Right");stage("fixture_home_rom",start)
+            snap("01d-home-filme-rom","home")
+            with core.lock:
+                assert core.requests.get(f"/api/v1/recordings/rec_{101:032x}",0)>0,"missing canonical detail fallback"
+                assert not core.requests.get(f"/api/v1/recordings/rec_{102:032x}",0),"compact canonical title fetched unnecessary detail"
+            print("NATIVE_VISUAL_CANONICAL_TITLES PASS raw recording titles, canonical focus and no redundant compact-title read",flush=True)
         except Exception as error:
             manifest["error"]=str(error)
             raise
