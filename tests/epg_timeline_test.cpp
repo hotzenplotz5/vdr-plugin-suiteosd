@@ -54,10 +54,15 @@ int main()
     assert(t.view == Timeline::View::Vertical);
     t.NextView();
     assert(t.view == Timeline::View::Live);
+    assert(t.CombinedList()&&!t.ListSelectionIsNext());
+    t.SelectListColumn(true);
+    assert(t.ListSelectionIsNext());
+    t.SelectListColumn(false);
+    assert(!t.ListSelectionIsNext());
     t.NextView();
-    assert(t.view == Timeline::View::Now);
+    assert(t.view == Timeline::View::Now && !t.ListSelectionIsNext());
     t.NextView();
-    assert(t.view == Timeline::View::Next);
+    assert(t.view == Timeline::View::Next && t.ListSelectionIsNext());
     t.NextView();
     assert(t.view == Timeline::View::Channel);
     t.NextView();
@@ -69,6 +74,7 @@ int main()
     assert(t.channel == 0);
     t.MoveChannel(1000);
     assert(t.channel == 14);
+    assert(t.VerticalFirstChannel()==9);
 
     // Current and next change at the exact end boundary, even when the
     // OSD was opened before the transition.

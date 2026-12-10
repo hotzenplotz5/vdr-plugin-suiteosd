@@ -52,6 +52,7 @@ struct Timeline {
     int firstChannel = 0;
     int event = -1;
     View view = View::Horizontal;
+    bool listNext = false;
 
     void Reset(time_t currentTime, int tunedChannel)
     {
@@ -63,6 +64,7 @@ struct Timeline {
         channel = 0;
         firstChannel = 0;
         view = View::Horizontal;
+        listNext = false;
         for (size_t i = 0; i < channels.size(); ++i)
             if (channels[i].number == tunedChannel) {
                 channel = int(i);
@@ -245,10 +247,18 @@ struct Timeline {
         PickAt(focusTime);
     }
 
+    bool CombinedList() const { return view==View::Live || view==View::Now; }
+    void SelectListColumn(bool next) { if(CombinedList())listNext=next; }
+    bool ListSelectionIsNext() const { return view==View::Next || (CombinedList()&&listNext); }
+    int VerticalFirstChannel() const {
+        return std::max(0,std::min(channel-5,int(channels.size())-6));
+    }
+
     void NextView()
     {
         const int next = (int(view) + 1) % 6;
         view = static_cast<View>(next);
+        listNext = false;
     }
 
     // Geometry equivalent to epgEventPositionForBounds in web frontend:
