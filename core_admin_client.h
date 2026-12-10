@@ -17,6 +17,20 @@ struct CoreStatus {
     bool ok = false;
     long http = 0;
     std::string message;
+
+    // Only fixed, known API codes may cross into the native replay log.
+    const char *nativeReplayDiagnosticCode() const {
+        if(message=="recording_playback_account_revision_conflict") return "recording_playback_account_revision_conflict";
+        if(message=="recording_native_evidence_unmatched") return "recording_native_evidence_unmatched";
+        if(message=="recording_native_identity_changed") return "recording_native_identity_changed";
+        if(message=="recording_progress_revision_conflict") return "recording_progress_revision_conflict";
+        if(message=="recording_progress_session_not_owned") return "recording_progress_session_not_owned";
+        if(message=="recording_native_evidence_unavailable") return "recording_native_evidence_unavailable";
+        if(message=="recording_native_history_write_failed") return "recording_native_history_write_failed";
+        if(message=="recording_progress_context_forbidden") return "recording_progress_context_forbidden";
+        if(message=="recording_progress_context_unavailable") return "recording_progress_context_unavailable";
+        return "unclassified";
+    }
 };
 struct CoreItem {
     std::string id;

@@ -913,7 +913,8 @@ class cSuiteReplayControl final : public cReplayControl {
                 // A failed/uncertain write is never blindly retried. No title,
                 // native path, token or account identity is written to the log.
                 if(status.ok){suiteosd::homeTrace("native_replay_history_confirmed");isyslog("suiteosd: native replay history confirmed");}
-                else esyslog("suiteosd: native replay history not confirmed (HTTP %ld)",status.http);
+                else esyslog("suiteosd: native replay history not confirmed (HTTP %ld) code=%s",
+                    status.http,status.nativeReplayDiagnosticCode());
             });
             retireRecordingDetail(owner,std::move(write));
         }catch(const std::exception &){esyslog("suiteosd: native replay history dispatch failed");}

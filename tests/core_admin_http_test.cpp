@@ -761,7 +761,16 @@ int main() {
     assert(!reopened.commitNativeRecordingProgress(imageRow,oldBaseline,{240,3600},"native-op").ok);
     assert(!reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{0,3600},"native-op").ok);
     assert(reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{240,3600},"native-op-1").ok);
-    assert(reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{240,3600},"native-op-2").http==409);
+    const auto conflict=reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{240,3600},"native-op-2");
+    assert(!conflict.ok&&conflict.http==409);
+    assert(std::string(conflict.nativeReplayDiagnosticCode())=="recording_progress_revision_conflict");
+    const suiteosd::CoreStatus unknown{false,409,"private diagnostic\nsecret"};
+    assert(std::string(unknown.nativeReplayDiagnosticCode())=="unclassified");
+    for(const char *code:{"recording_native_evidence_unmatched","recording_native_identity_changed",
+                          "recording_playback_account_revision_conflict"}){
+        const suiteosd::CoreStatus known{false,409,code};
+        assert(std::string(known.nativeReplayDiagnosticCode())==code);
+    }
     assert(!reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{240,3600},"native-op-3").ok);
     assert(!reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{3600,3600},"native-not-attested").ok);
     assert(reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{3600,3600,true},"native-completed").ok);
