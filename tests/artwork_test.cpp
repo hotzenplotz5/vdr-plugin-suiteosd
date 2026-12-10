@@ -3,6 +3,7 @@
 #include "../artwork_decode.h"
 #include "../cinematic_home.h"
 #include "../home_layout.h"
+#include "../screenshot.h"
 
 #include <cassert>
 #include <cstdio>
@@ -298,6 +299,34 @@ int main()
     fputs("not an SVG", f);
     fclose(f);
     assert(!suiteosd::LoadArtwork(svgPath, 20, 20).valid());
+    // The production device screenshot uses exact P6 pixels, including
+    // whitespace-valued first pixels and a configured directory with spaces.
+    const std::string header="P6\n# fixture\n2 1\n255\n";
+    std::vector<unsigned char> ppm(header.begin(),header.end());
+    ppm.insert(ppm.end(),{10,32,255,255,0,0});
+    const auto rgb=suiteosd::ParseScreenshotPnm(ppm.data(),ppm.size());
+    assert(rgb.width==2&&rgb.height==1&&rgb.pixels[0]==10&&rgb.pixels[1]==32);
+    assert(!suiteosd::ParseScreenshotPnm(ppm.data(),ppm.size()-1).pixels);
+    assert(!suiteosd::ParseScreenshotPnm(nullptr,0).pixels);
+    char temp[]="/tmp/suiteosd-screenshot-test.XXXXXX";
+    assert(mkdtemp(temp));
+    const auto dir=std::string(temp)+"/pictures with spaces";
+    std::string error;
+    const auto capture1=suiteosd::SaveScreenshotPng(dir,rgb,error);
+    const auto capture2=suiteosd::SaveScreenshotPng(dir,rgb,error);
+    assert(!capture1.empty()&&!capture2.empty()&&capture1!=capture2);
+    png_image saved{};
+    saved.version=PNG_IMAGE_VERSION;
+    assert(png_image_begin_read_from_file(&saved,capture1.c_str()));
+    assert(saved.width==2&&saved.height==1);
+    saved.format=PNG_FORMAT_RGB;
+    std::vector<unsigned char> out(PNG_IMAGE_SIZE(saved));
+    assert(png_image_finish_read(&saved,nullptr,out.data(),0,nullptr));
+    png_image_free(&saved);
+    assert(out==std::vector<unsigned char>({10,32,255,255,0,0}));
+    assert(suiteosd::SaveScreenshotPng(capture1,rgb,error).empty());
+    std::filesystem::remove(capture1);std::filesystem::remove(capture2);
+    std::filesystem::remove(dir);std::filesystem::remove(temp);
     remove(svgPath.c_str());
     remove(pngPath.c_str());
     remove(jpegPath.c_str());

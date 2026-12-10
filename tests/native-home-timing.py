@@ -445,7 +445,9 @@ def measure(mode):
             key("Back");key("Back");key("Back")
             # Home's native recording and search entries.
             snap("01b-home-nach-epg","home")
-            key("Red");snap("11-aufnahmen","recordings")
+            key("Up")
+            for _ in range(3):key("Down")
+            key("Ok");snap("11-aufnahmen","recordings")
             key("Back")
             key("Up")
             for _ in range(11):key("Down")
@@ -458,7 +460,9 @@ def measure(mode):
             assert svdrp("HITK Back")==250
             visual_home()
             key("Green");snap("03b-epg-vor-editor","horizontal")
-            key("Record");snap("07b-timer-vor-editor","confirm")
+            for _ in range(5):key("Blue")
+            snap("05c-senderprogramm-vor-editor","schedule")
+            key("Red");snap("07b-timer-vor-editor","confirm")
             key("Green");snap("08-timer-editor","editor")
             assert svdrp("HITK Back")==250
             # Return path is deliberately the actual native editor handoff.
