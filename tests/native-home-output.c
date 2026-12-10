@@ -40,6 +40,7 @@ class TestOsd final : public cOsd {
     const char *fixtureSchedule=nullptr;
     const char *fixtureScheduleTimer=nullptr;
     bool fixtureGroups=false;
+    bool fixtureConflictPreview=false;
     bool fixtureZapReady=false;
     bool fixtureConflictUnavailable=false;
     // Sample actual composited dirty rectangles from RenderPixmaps(), not
@@ -53,6 +54,7 @@ public:
                   int w=0,int h=0,int alignment=taDefault) override {
         cOsd::DrawText(x,y,s,fg,bg,font,w,h,alignment);
         if(s&&std::strcmp(s,"Puffer bereit")==0)fixtureZapReady=true;
+        if(s&&std::strcmp(s,"Aufnahmeanteil: 75 %")==0)fixtureConflictPreview=true;
         // Search timer markers are emitted only after the actual OSD flush.
         if(s){
             if(std::strcmp(s,"Suite timer fixture")==0){
@@ -203,6 +205,7 @@ public:
         for(const auto *marker:{fixtureTitle,fixtureSearch,fixtureTimerMenu,fixtureHomeAction,fixtureSchedule,
             fixtureScheduleTimer,epgKeysMatch?"fixture_epg_key_pixels":nullptr,
             fixtureGroups?"fixture_epg_groups":nullptr,
+            fixtureConflictPreview?"fixture_epgsearch_conflict_preview":nullptr,
             fixtureConflictUnavailable?"fixture_native_timer_conflict_unavailable":nullptr,
             fixtureZapReady?"fixture_zap_ready":nullptr})if(marker){
             if(const char *mode=std::getenv("VDR_SUITEOSD_TIMING")){
@@ -213,7 +216,7 @@ public:
             }
         }
         fixtureTitle=nullptr;fixtureSearch=nullptr;fixtureTimerMenu=nullptr;fixtureHomeAction=nullptr;
-        fixtureConflictUnavailable=false;fixtureSchedule=nullptr;fixtureScheduleTimer=nullptr;fixtureGroups=false;fixtureZapReady=false;
+        fixtureConflictUnavailable=false;fixtureSchedule=nullptr;fixtureScheduleTimer=nullptr;fixtureGroups=false;fixtureConflictPreview=false;fixtureZapReady=false;
     }
 };
 class TestProvider final : public cOsdProvider {

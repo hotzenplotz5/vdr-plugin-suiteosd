@@ -75,3 +75,15 @@ falls sie verschwunden ist, wird keine andere Sendung als Detail geöffnet.
 Der native Integrationstest prüft zusätzlich Grün aus der EPG-Bestätigung,
 VDR-Editor-Öffnung, Abbruch ohne Timer, Speichern mit LSTT-Readback und
 Rückkehr zur ursprünglichen Sendung. Nur der isolierte Test-VDR wird mutiert.
+
+## Native Konfliktmenüs
+
+Upstream epgsearch `0118b4129c3601c04c7483f2fd04b604d4a2a980`,
+`menu_conflictcheck.c`: Beide Konfliktmenüs melden `mcTimerEdit` und
+verwenden feste native Tab-/Zeilenformate. Suite-Skin erkennt ausschließlich
+diese Formate und zeichnet tatsächliche Sender-, Prioritäts-, Zeit-, Geräte-
+und Aufnahmeanteilwerte in der Liste und im Detailbereich. Nicht erkannte
+Zeilen bleiben generisch; keine erfundene Konfliktursache. Alle Aktionen und
+die Berechnung bleiben bei epgsearch. Headless-Vertragstest und nativer
+Handoff mit ausdrücklich simulierter Owner-Fixture ergänzt; reales epgsearch
+und TV-Abnahme getrennt nachweisen.

@@ -179,6 +179,7 @@ class SuiteMenu final : public cSkinDisplayMenu {
     std::string message;
     eMessageType messageType = mtStatus;
     eMenuCategory category = mcUnknown;
+    std::array<int,5> nativeTabs{};
     eMenuSortMode sorting = msmUnknown;
     int totalItems = 0, firstItem = 0, currentIndex = -1;
     Body mode = Body::Items;
@@ -408,6 +409,50 @@ class SuiteMenu final : public cSkinDisplayMenu {
         text(x,y+87,"Letzter epgsearch-Stand",small,kMuted,w);
     }
 
+    NativeConflictKind conflictKind() const {
+        return category==mcTimerEdit?NativeConflictMenu(nativeTabs):NativeConflictKind::None;
+    }
+    void drawConflictColumns(NativeConflictKind kind,const TimerMenuCells &cells,int y){
+        const bool list=kind==NativeConflictKind::List;
+        const int count=list?5:6;
+        for(int i=0;i<count;++i){
+            const int a=list?conflictListColumns[i]:conflictDetailColumns[i];
+            const int b=list?conflictListColumns[i+1]:conflictDetailColumns[i+1];
+            const auto color=list&&i==3?suiteosd::tvYellow:!list&&i==4?suiteosd::tvMeta:kWhite;
+            text(73+a,y,cells[i],small,color,b-a-8);
+        }
+    }
+    void drawConflictPreview(NativeConflictKind kind){
+        text(1100,126,"TIMERKONFLIKTE",small,suiteosd::tvMeta,443);
+        rect(1100,165,443,2,suiteosd::tvFocus);
+        TimerMenuCells cells;
+        if(currentIndex<0||currentIndex>=int(rows.size())||
+            !NativeConflictCells(kind,rows[currentIndex].text,cells)){
+            drawParagraph(title,1100,185,443,330,bodyFont,kWhite,37);
+            text(1100,380,"Details über das native Menü",small,suiteosd::tvMeta,443);
+            return;
+        }
+        const bool list=kind==NativeConflictKind::List;
+        drawParagraph(cells[list?4:5],1100,192,443,325,bodyFont,kWhite,37);
+        if(list){
+            text(1100,337,"Kanal "+cells[0]+" · "+cells[1],bodyFont,suiteosd::tvMeta,443);
+            text(1100,385,"Priorität: "+cells[2],bodyFont,kWhite,443);
+            rect(1100,439,443,92,suiteosd::tvCard);
+            std::string share=cells[3];
+            const auto percent=share.find('%');
+            if(percent!=std::string::npos&&percent>0&&share[percent-1]!=' ')share.insert(percent," ");
+            text(1112,454,"Aufnahmeanteil: "+share,bodyFont,suiteosd::tvYellow,420);
+            text(1112,492,"Wert der epgsearch-Konfliktprüfung",small,kWhite,420);
+        }else{
+            text(1100,337,"Kanal "+cells[1],bodyFont,suiteosd::tvMeta,443);
+            text(1100,385,cells[2],bodyFont,kWhite,443);
+            text(1100,433,"Priorität: "+cells[3],bodyFont,kWhite,443);
+            text(1100,481,"Gerät / Status: "+cells[4],bodyFont,suiteosd::tvYellow,443);
+            text(1100,529,cells[0]==">"?"Aktiv":"Nicht aktiv",bodyFont,kWhite,443);
+        }
+        text(1100,735,"Konfliktberechnung: epgsearch",small,suiteosd::tvMeta,443);
+    }
+
     void drawItems()
     {
         const bool tv=tvTimerMenu();
@@ -419,11 +464,21 @@ class SuiteMenu final : public cSkinDisplayMenu {
         rect(49, 177, 985, 2, kLine);
 
         const bool timerList=category==mcTimer;
-        const int rowTop=timerList?222:190,rowHeight=timerList?52:55;
+        const auto conflict=conflictKind();
+        const bool conflictMenu=conflict!=NativeConflictKind::None;
+        const int rowTop=timerList||conflictMenu?222:190,rowHeight=timerList||conflictMenu?52:55;
         if(timerList)
             for(size_t i=0;i<timerMenuHeadings.size();++i)
                 text(73+timerMenuColumns[i],185,timerMenuHeadings[i],small,kMuted,
                      timerMenuColumns[i+1]-timerMenuColumns[i]-8);
+        if(conflictMenu){
+            const bool list=conflict==NativeConflictKind::List;
+            for(int i=0;i<(list?5:6);++i){
+                const int a=list?conflictListColumns[i]:conflictDetailColumns[i];
+                const int b=list?conflictListColumns[i+1]:conflictDetailColumns[i+1];
+                text(73+a,185,list?conflictListHeadings[i]:conflictDetailHeadings[i],small,suiteosd::tvMeta,b-a-8);
+            }
+        }
         for (int i = 0; i < maxRows; ++i) {
             const Row &row = rows[i];
             if (row.text.empty()) continue;
@@ -437,7 +492,13 @@ class SuiteMenu final : public cSkinDisplayMenu {
             TimerMenuCells cells;
             if(timerList&&NativeTimerMenuCells(row.text,cells))
                 drawTimerColumns(cells,y+10,row.selectable);
-            else drawTabbedRow(row.text,73,y+10,935,!row.selectable?kMuted:kWhite);
+            else if(conflictMenu&&row.selectable&&NativeConflictCells(conflict,row.text,cells))
+                drawConflictColumns(conflict,cells,y+10);
+            else if(conflictMenu&&!row.selectable){
+                rect(49,y+4,4,rowHeight-14,suiteosd::tvYellow);
+                auto value=row.text;std::replace(value.begin(),value.end(),'\t',' ');
+                text(73,y+10,value,bodyFont,suiteosd::tvMeta,935);
+            }else drawTabbedRow(row.text,73,y+10,935,!row.selectable?kMuted:kWhite);
         }
         const int shown = std::min(maxRows, std::max(0, totalItems - firstItem));
         if (totalItems > maxRows) {
@@ -445,7 +506,8 @@ class SuiteMenu final : public cSkinDisplayMenu {
                  std::to_string(firstItem + shown) + " / " +
                  std::to_string(totalItems), small, kMuted, 365);
         }
-        drawPreview(1100,126,443,timerList?485:645);
+        if(conflictMenu)drawConflictPreview(conflict);
+        else drawPreview(1100,126,443,timerList?485:645);
         if(timerList)drawTimerConflictSummary(1100,650,443);
     }
 
@@ -593,6 +655,7 @@ public:
     void SetTabs(int a, int b = 0, int c = 0, int d = 0, int e = 0) override
     {
         cSkinDisplayMenu::SetTabs(a, b, c, d, e);
+        nativeTabs={{a,b,c,d,e}};
         SetEditableWidth(std::max(X(160), X(930) - Tab(1)));
     }
     void Clear() override

@@ -46,6 +46,16 @@ int main() {
     assert(!suiteosd::NativeTimerMenuCells("?\t1\tMo\t00:00\t00:30\tFilm",cells));
     for(size_t i=1;i<suiteosd::timerMenuColumns.size();++i)
         assert(suiteosd::timerMenuColumns[i]>suiteosd::timerMenuColumns[i-1]);
+    using suiteosd::NativeConflictKind;
+    assert(suiteosd::NativeConflictMenu({{4,12,4,5,30}})==NativeConflictKind::List);
+    assert(suiteosd::NativeConflictMenu({{2,4,13,3,2}})==NativeConflictKind::Details);
+    assert(suiteosd::NativeConflictMenu({{12,0,0,0,0}})==NativeConflictKind::None);
+    assert(suiteosd::NativeConflictCells(NativeConflictKind::List,"1\tRTL\t50\t75%\tFilm",cells));
+    assert(cells[3]=="75%"&&cells[4]=="Film");
+    assert(suiteosd::NativeConflictCells(NativeConflictKind::Details,">\t1\t20:15 - 21:00\t50\tC\tFilm",cells));
+    assert(cells[0]==">"&&cells[4]=="C"&&cells[5]=="Film");
+    assert(!suiteosd::NativeConflictCells(NativeConflictKind::List,"Mo\t7.12. 20:15",cells));
+    assert(!suiteosd::NativeConflictCells(NativeConflictKind::List,"1\tRTL\t50\tunknown\tFilm",cells));
     new FakeSkin("lcars");
     suiteosd::RegisterSkinOnce<TestSkin>(skins, "suiteosd");
     assert(skins.items.size() == 2);

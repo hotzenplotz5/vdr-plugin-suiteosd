@@ -807,6 +807,7 @@ def measure(mode):
             for _ in range(4): key("Down")
             start=cursor()
             key("Yellow");stage("fixture_epgsearch_conflicts",start)
+            stage("fixture_epgsearch_conflict_preview",start)
             assert svdrp("HITK Back")==250
             open_home() # consumed handoff must not reopen the owner menu
             print("NATIVE_EPGSEARCH_HANDOFF PASS direct service, child menu, conflict menu, one-shot return",flush=True)
