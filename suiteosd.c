@@ -5195,7 +5195,7 @@ private:
             title=card->title;facts=card->subtitle;
             if(card->kind==suiteosd::CoreHomeCard::Kind::Recording&&card->seriesKey.empty()){
                 const auto *loaded=publicHomePoster(card->recording);
-                if(loaded&&loaded->detailStatus.ok&&!loaded->detail.title.empty()&&
+                if(!card->recording.canonicalTitle&&loaded&&loaded->detailStatus.ok&&!loaded->detail.title.empty()&&
                    (card->recording.preferredArtworkId.empty()||!loaded->detail.metadataSeriesTitle.empty()||
                     !loaded->detail.metadataProviderTitle.empty()))title=loaded->detail.title;
             }
@@ -7637,9 +7637,10 @@ private:
             return key;
         }
         if(result.detailStatus.ok){
-            changed=cached.nativeId!=result.nativeId||cached.detail.title!=result.detail.title||
+            changed=!cached.detailStatus.ok||cached.nativeId!=result.nativeId||cached.detail.title!=result.detail.title||
                 cached.detail.subtitle!=result.detail.subtitle||cached.detail.description!=result.detail.description||
                 cached.detail.startTime!=result.detail.startTime;
+            cached.detailStatus=result.detailStatus;
             cached.nativeId=std::move(result.nativeId);cached.detail=std::move(result.detail);
         }
         // Keep successful pixels until a valid replacement is decoded.
@@ -7691,7 +7692,7 @@ private:
                 const bool compact=!card.recording.preferredArtworkId.empty()||!card.seriesKey.empty();
                 const bool canonicalDetail=loaded&&(!loaded->detail.metadataSeriesTitle.empty()||
                     !loaded->detail.metadataProviderTitle.empty());
-                const std::string title=card.seriesKey.empty()&&loaded&&
+                const std::string title=card.seriesKey.empty()&&!card.recording.canonicalTitle&&loaded&&loaded->detailStatus.ok&&
                     ((!compact&&!loaded->detail.title.empty())||canonicalDetail)?loaded->detail.title:
                     native&&card.recording.id.empty()?homeRecordingTitle(*local,card.title):card.title;
                 portraitTitle(x,top,title,subtitle,!compact&&loaded&&!loaded->detail.subtitle.empty()?loaded->detail.subtitle:
