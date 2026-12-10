@@ -129,6 +129,7 @@ class TestOsd final : public cOsd {
     bool fixtureConflictPreview=false;
     bool fixtureZapReady=false;
     bool fixtureHomeCurrent=false;
+    const char *fixtureHomeRecordingTitle=nullptr;
     bool fixtureConflictUnavailable=false;
     // Sample actual composited dirty rectangles from RenderPixmaps(), not
     // draw calls or HTTP/worker counters. Keep the last displayed pixels.
@@ -222,8 +223,11 @@ public:
         if(s){
             // Focus context is drawn independently of transient footer notices.
             if(x==(suiteosd::HomeLayout::cardX(0)+4)*Width()/1600&&
-               y==(suiteosd::HomeLayout::viewportBottom+4)*Height()/900&&
-               std::strcmp(s,"Suite current fixture")==0)fixtureHomeCurrent=true;
+               y==(suiteosd::HomeLayout::viewportBottom+4)*Height()/900){
+                if(std::strcmp(s,"Suite current fixture")==0)fixtureHomeCurrent=true;
+                else if(std::strcmp(s,"Papillon")==0)fixtureHomeRecordingTitle="fixture_home_papillon";
+                else if(std::strcmp(s,"Rom")==0)fixtureHomeRecordingTitle="fixture_home_rom";
+            }
             if(x==154*Width()/1600&&y==858*Height()/900){
                 if(std::strcmp(s,"OK: Details")==0)fixtureHomeAction="fixture_home_next_hint";
                 else if(std::strcmp(s,"OK: Live-TV")==0)fixtureHomeAction="fixture_home_live_hint";
@@ -364,7 +368,8 @@ public:
             fixtureConflictPreview?"fixture_epgsearch_conflict_preview":nullptr,
             fixtureConflictUnavailable?"fixture_native_timer_conflict_unavailable":nullptr,
             fixtureZapReady?"fixture_zap_ready":nullptr,
-            fixtureHomeCurrent?"fixture_home_current_programme":nullptr})if(marker){
+            fixtureHomeCurrent?"fixture_home_current_programme":nullptr,
+            fixtureHomeRecordingTitle})if(marker){
             if(const char *mode=std::getenv("VDR_SUITEOSD_TIMING")){
                 const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
                     std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -373,7 +378,7 @@ public:
             }
         }
         fixtureTitle=nullptr;fixtureSearch=nullptr;fixtureTimerMenu=nullptr;fixtureHomeAction=nullptr;
-        fixtureConflictUnavailable=false;fixtureSchedule=nullptr;fixtureScheduleTimer=nullptr;fixtureGroups=false;fixtureConflictPreview=false;fixtureZapReady=false;fixtureHomeCurrent=false;
+        fixtureConflictUnavailable=false;fixtureSchedule=nullptr;fixtureScheduleTimer=nullptr;fixtureGroups=false;fixtureConflictPreview=false;fixtureZapReady=false;fixtureHomeCurrent=false;fixtureHomeRecordingTitle=nullptr;
     }
 };
 class TestProvider final : public cOsdProvider {
