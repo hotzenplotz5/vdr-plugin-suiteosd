@@ -82,12 +82,16 @@ class TestOsd final : public cOsd {
             else if(eq("Suche"))pendingScreen="search";
         }
         if(at(168,96)){
-            if(starts("Zeit horizontal"))pendingScreen="horizontal";
+            if(starts("Zeit horizontal")){
+                pendingScreen=std::strstr(s,"Kanäle 1–2 / 2")&&std::strstr(s,"Gruppe: ARD und ZDF")?
+                    "horizontal-ard-zdf":"horizontal";
+            }
             else if(starts("Zeit vertikal"))pendingScreen="vertical";
             else if(starts("Live-Liste"))pendingScreen="live";
             else if(starts("Läuft jetzt"))pendingScreen="now";
             else if(starts("Als nächstes"))pendingScreen="next";
         }
+        if(at(724,117)&&eq("ARD und ZDF"))pendingScreen="groups-ard-zdf";
         if(at(154,110)&&eq("Aufnahmen, EPG und Personen"))pendingScreen="search";
         if(at(157,108)&&eq("a"))pendingScreen="search-pending";
         if(at(1080,192)&&std::strstr(s," Treffer"))pendingScreen="results";
