@@ -47,3 +47,14 @@ Gruppentrenner und Trefferanzahlen, rechts die zugehörigen Sender/Logos.
 Pfeile, OK und Zurück bedienen Auswahl und Vorschau; 0 blättert innerhalb
 des Auswahlmenüs weiter. Die Filterung bleibt bei der vorhandenen EPG-
 Gruppenlogik. Keine erfundenen Favoriten und keine Änderung der Kanalliste.
+
+## Angrenzende TV-Oberflächen
+
+Die freigegebene EPG-Palette wird opt-in auf die vorhandenen Suchseiten,
+den Aufnahmebrowser sowie den nativen Timerlisten-/Timereditor-Skin
+übertragen. Funktionslogik, tatsächliche Tastenbelegung, bestehende
+Aufnahmevorschau, native Timer-/Konflikt-Owner und Public-v1-Suche bleiben.
+Die separate Bildschirmtastatur und Ergebnisliste bleiben eigene Seiten;
+der bestehende Vier-Spalten-Aufnahmebrowser behält seine Live-TV-Vorschau.
+Die epgsearch-Konfliktliste selbst und der vollständige Timer-Entwurf
+benötigen noch weitere Gestaltungs-/Integrationsarbeit.

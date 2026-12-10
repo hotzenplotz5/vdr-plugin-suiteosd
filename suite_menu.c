@@ -285,23 +285,34 @@ class SuiteMenu final : public cSkinDisplayMenu {
                               Y(y) + (Y(h) - cachedPicture.height) / 2), image);
     }
 
+    bool tvTimerMenu() const { return category==mcTimer||category==mcTimerEdit; }
+
     void drawChrome()
     {
-        rect(0, 0, 1600, 900, kBase);
-        rect(0, 0, 1600, 80, kSurface);
+        const bool tv=tvTimerMenu();
+        rect(0,0,1600,900,tv?suiteosd::tvBackground:kBase);
+        if(tv){
+            for(int y=0;y<80;y+=7){
+                const unsigned b=0x82u-unsigned(y)*0x42u/80u;
+                const unsigned g=0x3Eu-unsigned(y)*0x25u/80u;
+                rect(0,y,1600,std::min(7,80-y),0xFF030000u|(g<<8)|b);
+            }
+        }else rect(0,0,1600,80,kSurface);
         rect(25, 18, 5, 44, kCyan);
         text(47, 24, "VDR Suite", bodyFont, kWhite, 268);
         text(356, 24, title, bodyFont, kWhite, 960);
         text(1390, 26, shortTime(time(nullptr)), bodyFont, kMuted, 175);
         rect(24, 81, 1551, 2, kLine);
 
-        rect(18, 828, 1564, 62, kSurface);
-        constexpr tColor colors[] = {kRed, kGreen, kYellow, kBlue};
+        rect(18,828,1564,62,tv?suiteosd::tvSurface:kSurface);
+        constexpr tColor colors[] = {kRed,kGreen,kYellow,kBlue};
+        constexpr tColor tvColors[]={suiteosd::tvRed,suiteosd::tvGreen,suiteosd::tvYellow,suiteosd::tvBlue};
         constexpr int x[] = {45, 427, 811, 1195};
         for (int i = 0; i < 4; ++i) {
             if (buttons[i].empty()) continue;
-            rect(x[i], 848, 13, 13, colors[i]);
-            text(x[i] + 24, 838, buttons[i], small, kWhite, 326);
+            if(tv&&osd)osd->DrawEllipse(X(x[i]),Y(844),X(x[i]+22)-1,Y(866)-1,tvColors[i]);
+            else rect(x[i],848,13,13,colors[i]);
+            text(x[i]+(tv?34:24),838,buttons[i],small,kWhite,326);
         }
     }
 
@@ -399,8 +410,9 @@ class SuiteMenu final : public cSkinDisplayMenu {
 
     void drawItems()
     {
-        rect(25, 106, 1035, 697, kSurface);
-        rect(1077, 106, 501, 697, kSurface);
+        const bool tv=tvTimerMenu();
+        rect(25,106,1035,697,tv?suiteosd::tvSurface:kSurface);
+        rect(1077,106,501,697,tv?suiteosd::tvSurface:kSurface);
         text(48, 126, title.empty() ? "MENÜ" : title, bodyFont, kCyan, 955);
         if (sorting != msmUnknown)
             text(792, 135, sortLabel(), small, kMuted, 239);
@@ -416,12 +428,12 @@ class SuiteMenu final : public cSkinDisplayMenu {
             const Row &row = rows[i];
             if (row.text.empty()) continue;
             const int y = rowTop + i * rowHeight;
-            if (row.current) {
-                rect(45, y, 989, rowHeight - 6, kCyan);
-                rect(49, y + 4, 981, rowHeight - 14, kFocusBg);
-            } else {
-                rect(49, y + rowHeight - 4, 979, 1, kLine);
-            }
+            if(row.current){
+                rect(45,y,989,rowHeight-6,tv?suiteosd::tvFocus:kCyan);
+                rect(49,y+4,981,rowHeight-14,tv?suiteosd::tvSelection:kFocusBg);
+            }else if(tv){
+                rect(45,y,989,rowHeight-6,suiteosd::tvCard);
+            }else rect(49,y+rowHeight-4,979,1,kLine);
             TimerMenuCells cells;
             if(timerList&&NativeTimerMenuCells(row.text,cells))
                 drawTimerColumns(cells,y+10,row.selectable);

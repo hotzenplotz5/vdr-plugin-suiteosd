@@ -2053,9 +2053,9 @@ private:
     }
     // EPG-only palette: the approved 10 December TV mockups supersede
     // the older muted EPG colors, not the other Suite screens.
-    static constexpr tColor epgBackground=0xFF03132F, epgSurface=0xFF082652,
-        epgCard=0xFF063B81, epgFocus=0xFF00D9FF, epgMeta=0xFF9ADAF2,
-        epgNow=0xFFFF414D;
+    static constexpr tColor epgBackground=suiteosd::tvBackground, epgSurface=suiteosd::tvSurface,
+        epgCard=suiteosd::tvCard, epgFocus=suiteosd::tvFocus, epgMeta=suiteosd::tvMeta,
+        epgNow=suiteosd::tvRed;
 
     void epgRoundRect(int x,int y,int w,int h,int radius,tColor color)
     {
@@ -4686,7 +4686,7 @@ private:
         if (!browserDeleteConfirm) return;
         const Recording *rec = browserSelectedRecording();
         if (!rec) return;
-        panel(370, 325, 859, 240, true, kSurface);
+        epgPanel(370,325,859,240,true);
         print(409, 366, "Aufnahme löschen?", fontTitle, kText);
         print(409, 435, rec->baseName, fontBody, kMuted, 776);
         print(409, 512, "OK: Löschen   ·   Zurück: Abbrechen", fontBody, kFocus);
@@ -4696,8 +4696,8 @@ private:
     {
         // Live-TV preview is VDR's existing primary video plane, not a
         // streamed thumbnail or another player.
-        panel(1184, 105, 372, 667, false, kSurface);
-        print(1207, 115, "LIVE-TV", fontBody, kFocus);
+        epgPanel(1184,105,372,667);
+        print(1207,115,"LIVE-TV",fontBody,epgMeta);
         if (scaledDevice && !scaledRect.IsEmpty()) {
             // Carve an actual transparent OSD hole above the scaled video.
             // This must happen AFTER the background was painted.
@@ -4719,20 +4719,17 @@ private:
 
     void drawRecordingBrowser()
     {
-        fill(0, 0, 1599, 899, kBackground);
-        fill(0, 0, 1599, 76, kSurface);
-        print(33, 23, "VDR Suite", fontLarge, kText, 226);
-        print(276, 23, "Aufnahmen", fontLarge);
-        print(1059, 23, std::to_string(data.recordings.size()) + " Aufnahmen", fontBody, kMuted);
+        fill(0,0,1599,899,epgBackground);
+        epgHeader("Aufnahmen");
+        printFit(1010,23,std::to_string(data.recordings.size())+" Aufnahmen",fontBody,epgMeta,290);
 
         const std::array<const char *, 3> views = {{"Ordner", "Genre", "Alle"}};
         for (int i = 0; i < 3; ++i) {
             const int x = 157 + i * 173;
             const bool selected = int(recordingBrowser.view) == i;
-            panel(x, 107, 157, 51,
-                  recordingBrowser.tabsFocused && selected && !nav.sideFocused,
-                  selected ? kHighlight : kSurface);
-            print(x + 28, 120, views[i], fontBody, selected ? kText : kMuted);
+            epgPanel(x,107,157,51,recordingBrowser.tabsFocused&&selected&&!nav.sideFocused);
+            if(selected)fill(x+8,151,x+149,154,epgFocus);
+            print(x+28,120,views[i],fontBody,selected?kText:epgMeta);
         }
         const std::string sortText =
             recordingBrowser.sort == suiteosd::RecordingBrowser::Sort::Newest ?
@@ -4761,7 +4758,7 @@ private:
             const int y = 236 + (i / columns) * 291;
             const bool focus = !nav.sideFocused && !recordingBrowser.tabsFocused &&
                                index == recordingBrowser.selected;
-            homeCard(x,y,224,276,focus);
+            epgPanel(x,y,224,276,focus);
             if (entry.kind != suiteosd::BrowserEntry::Kind::Recording) {
                 print(x+16,y+76,entry.title,fontBody,kText,192);
                 print(x+16,y+125,std::to_string(entry.count)+" Aufnahmen",fontSmall,kMuted,192);
@@ -4796,12 +4793,12 @@ private:
                 print(1202, 589, joined, fontSmall, kMuted, 323);
             }
         }
-        fill(16, 835, 1581, 895, kSurface);
-        print(155, 848, "Rot: Abspielen", fontSmall);
-        print(397, 848, "Grün: Sortieren", fontSmall);
-        print(650, 848, "Gelb: Löschen", fontSmall);
-        print(885, 848, "OK / Blau: Info", fontSmall);
-        print(1105, 848, "0: Sortierung  ·  Zurück: Ordner/Home", fontSmall);
+        epgPanel(16,839,1568,55);
+        epgKey(36,"Abspielen",suiteosd::tvRed);
+        epgKey(335,"Sortieren",suiteosd::tvGreen);
+        epgKey(635,"Löschen",suiteosd::tvYellow);
+        epgKey(910,"Info",suiteosd::tvBlue);
+        printFit(1185,851,"OK: Öffnen  ·  Zurück",fontBody,kText,385);
         if (!browserNotice.empty()||(!genreNotice.empty()&&recordingBrowser.view==suiteosd::RecordingBrowser::View::Genres)) {
             fill(159, 782, 1563, 823, kSurface);
             print(180, 791, browserNotice.empty()?genreNotice:browserNotice, fontSmall, kFocus, 1340);
@@ -6522,23 +6519,26 @@ private:
             if (!searchNotice.empty()) print(58, 784, searchNotice, fontSmall, kFocus, 1480);
             return;
         }
-        fill(0, 0, 1599, 899, kBackground);
-        fill(0, 0, 1599, 76, kSurface);
-        print(34, 23, "VDR Suite", fontLarge, kText, 226);
-        print(284, 22, searchNav.person ? "Aufnahmen & EPG zur Person" : "Suche", fontLarge);
+        fill(0,0,1599,899,epgBackground);
+        epgHeader(searchNav.page==SearchPage::Event?"Sendungsdetails":
+            searchNav.person?"Aufnahmen & EPG zur Person":"Suche");
         if (searchNav.page == SearchPage::Query) {
             print(154,110,"Aufnahmen, EPG und Personen",fontTitle,kText,1400);
-            panel(158,189,1377,63,true,kCard);
+            epgPanel(158,189,1377,63,true);
             print(180,205,searchNav.query.empty()?"Suchbegriff eingeben":searchNav.query,fontBody,kText,1300);
             for(int i=0;i<int(suiteosd::SearchNavigation::Keys().size());++i){
                 int x=158+(i%10)*138,y=286+(i/10)*84;
-                panel(x,y,118,70,i==searchNav.key,kCardAlt);
+                epgPanel(x,y,118,70,i==searchNav.key);
                 const auto value=searchNav.KeyLabel(i);
                 print(x+40,y+18,value==" "?"␣":value,fontLarge,kText,76);
             }
-            print(158,744,"Rot: Suchen · Grün: Leeren",fontBody,kFocus,1360);
-            print(158,787,"OK: Zeichen · Gelb: Löschen · Blau: Groß/Klein · Zurück: Abbrechen",
-                  fontSmall,kText,1360);
+            print(158,744,"Pfeile: Zeichen wählen  ·  OK: Zeichen  ·  Zurück: Abbrechen",fontBody,epgMeta,1360);
+            epgPanel(16,839,1568,55);
+            epgKey(36,"Suchen",suiteosd::tvRed);
+            epgKey(335,"Leeren",suiteosd::tvGreen);
+            epgKey(635,"Löschen",suiteosd::tvYellow);
+            epgKey(935,"Groß/Klein",suiteosd::tvBlue);
+            printFit(1265,851,"OK: Zeichen",fontBody,kText,285);
         } else if(searchNav.page==SearchPage::PublicRecording){
             requestSearchPublicArtwork();
             requestSearchPublicPortrait();
@@ -6574,12 +6574,12 @@ private:
             for (int i = 0; i < (searchNav.person ? 2 : 3); ++i) {
                 const int w=searchNav.person?390:210;
                 const int x=157+i*(w+20);
-                panel(x,181,w,51,i==int(searchNav.tab),kCardAlt);
+                epgPanel(x,181,w,51,i==int(searchNav.tab));
                 std::string label=labels[i];
-                if(searchNav.person){
+                if(i<2){
                     const bool ready=i==0?globalSearch.recordingsReady:globalSearch.epgReady;
                     const auto total=i==0?globalSearch.recordingTotal:globalSearch.epgTotal;
-                    label+=" ("+(ready?std::to_string(total):"—")+")";
+                    if(ready||searchNav.person)label+=" ("+(ready?std::to_string(total):"—")+")";
                 }
                 print(x+16,193,label,fontBody,kText,w-32);
             }
@@ -6594,7 +6594,7 @@ private:
             const int first = searchNav.First();
             for (int n = 0; n < suiteosd::SearchNavigation::visibleRows && first+n < count; ++n) {
                 const int i = first+n, y = 253+n*83;
-                panel(157, y, 1380, 73, i == searchNav.selected, kCardAlt);
+                epgPanel(157,y,1380,73,i==searchNav.selected);
                 std::string title, info;
                 if (searchNav.tab == SearchTab::Recordings) {
                     const auto &row = searchRecordings()[i];
@@ -6621,8 +6621,8 @@ private:
                 const auto image=searchThumbs.find(target.key);
                 if(image!=searchThumbs.end()&&image->second.valid())homePicture(image->second,168,y+4,98,65);
                 else print(192,y+22,"—",fontSmall,kMuted,48);
-                print(282,y+7,title,fontBody,kText,1215);
-                print(282,y+38,info,fontSmall,kMuted,1215);
+                printFit(282,y+7,title,fontBody,kText,1215);
+                printFit(282,y+38,info,fontSmall,epgMeta,1215);
             }
             if(!count){
                 const bool ready=searchNav.tab==SearchTab::Recordings?globalSearch.recordingsReady:
@@ -6630,17 +6630,19 @@ private:
                 if(ready)print(180,335,"Keine Treffer in dieser Ansicht",fontBody,kMuted);
                 else if(searchNotice.empty())print(180,335,"Ergebnisdaten nicht verfügbar",fontBody,kMuted);
             }
-            print(157,768,searchNav.person?
-                  (searchNav.tab==SearchTab::Recordings?"OK: Öffnen · Grün / Rechts: EPG · Rot: Neue Suche":
-                   "OK: Öffnen · Grün / Links: Aufnahmen · Rot: Neue Suche"):
-                  "OK: Öffnen · Grün: Treffergruppe · Rot: Neue Suche",fontSmall,kFocus,1370);
-            print(157,796,searchNav.person?
-                  "Gelb/Blau: Vorherige/Nächste Seite · Hoch/Runter: Auswahl · Zurück":
-                  "Gelb/Blau: Vorherige/Nächste Seite · Pfeile: Auswahl · Zurück",fontSmall,kText,1370);
+            printFit(157,768,"Pfeile: Auswahl  ·  Zurück",fontSmall,epgMeta,1370);
+            epgPanel(16,839,1568,55);
+            epgKey(36,"Neue Suche",suiteosd::tvRed);
+            epgKey(335,searchNav.person?(searchNav.tab==SearchTab::Recordings?"EPG":"Aufnahmen"):"Treffergruppe",suiteosd::tvGreen);
+            epgKey(635,"Vorherige Seite",suiteosd::tvYellow);
+            epgKey(935,"Nächste Seite",suiteosd::tvBlue);
+            printFit(1265,851,"OK: Öffnen",fontBody,kText,285);
         }
-        if (!searchNotice.empty()) {
-            fill(155, 837, 1538, 891, kSurface);
-            print(175, 850, searchNotice, fontSmall, kFocus, 1340);
+        if(!searchNotice.empty()){
+            const bool footer=searchNav.page==SearchPage::Query||searchNav.page==SearchPage::Results;
+            const int y=footer?797:837;
+            epgPanel(155,y,1383,footer?36:54);
+            printFit(175,y+6,searchNotice,fontSmall,epgMeta,1340);
         }
         if (searchNav.page != SearchPage::Event&&searchNav.page!=SearchPage::PublicRecording) drawSidebar();
     }
@@ -7602,17 +7604,20 @@ private:
         // Expanded sidebar overlays the content; it never permanently
         // consumes additional space. All descriptions appear together.
         const int right = nav.sideFocused ? 270 : 99;
-        if(timelineActive)epgPanel(18,90,right-18,726);
+        const bool tv=timelineActive||searchActive||recordingsActive;
+        if(tv)epgPanel(18,90,right-18,726);
         else panel(18,90,right-18,726,false,kSurface);
         for (int i = 0; i < int(kSidebar.size()); ++i) {
             const int y = 98 + i * suiteosd::Navigation::kSidebarStep;
             const bool selected = nav.sideFocused && nav.sideIndex == i;
-            if (selected)
-                panel(31, y, right - 51, 48, true, kHighlight);
-            else if (!nav.sideFocused && i ==
-                     (searchActive ? suiteosd::Navigation::kSearchItem : photosActive ? suiteosd::Navigation::kPicturesItem : settingsActive ? suiteosd::Navigation::kSettingsItem : timelineActive ? 2 : recordingsActive ? 3 : 0))
-                if(timelineActive)epgPanel(31,y,52,48,true);
+            if(selected){
+                if(tv)epgPanel(31,y,right-51,48,true);
+                else panel(31,y,right-51,48,true,kHighlight);
+            }else if(!nav.sideFocused&&i==
+                     (searchActive?suiteosd::Navigation::kSearchItem:photosActive?suiteosd::Navigation::kPicturesItem:settingsActive?suiteosd::Navigation::kSettingsItem:timelineActive?2:recordingsActive?3:0)){
+                if(tv)epgPanel(31,y,52,48,true);
                 else panel(31,y,52,48,false,kHighlight);
+            }
             suiteosd::DrawSidebarIcon(i,[&](int px,int py){
                 fill(42+px,y+12+py,43+px,y+13+py,kText);
             });
