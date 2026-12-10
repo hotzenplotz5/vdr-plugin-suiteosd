@@ -2341,17 +2341,19 @@ private:
         const int trackX = 393;
         const int trackWidth = 1171;
         const int top = 190;
+        const int axisHeight = 58;
+        const int rowTop = top + axisHeight + 7;
         const int rowHeight = 76;
         const int rowGap = 5;
-        epgPanel(channelX,top,222,48);
-        print(channelX+14,top+10,"Kanal",fontBody,kText);
-        epgPanel(trackX,top,trackWidth,48);
+        epgPanel(channelX,top,222,axisHeight);
+        print(channelX+14,top+15,"Kanal",fontBody,kText);
+        epgPanel(trackX,top,trackWidth,axisHeight);
         const time_t end = timeline.visibleStart + suiteosd::Timeline::kWindowSeconds;
         const time_t firstTick = ((timeline.visibleStart + 1799) / 1800) * 1800;
         for (time_t tick = firstTick; tick < end; tick += 1800) {
             const int x = timelineX(tick, trackX, trackWidth);
-            fill(x, top + 34, x + 1, top+47, kLine);
-            print(x + 5, top + 10, formatTime(tick), fontSmall, kText, 86);
+            fill(x, top + 42, x + 1, top+axisHeight-1, kLine);
+            print(x + 5, top + 3, formatTime(tick), fontSmall, kText, 86);
         }
 
         for (int n = 0; n < suiteosd::Timeline::kRows; ++n) {
@@ -2359,7 +2361,7 @@ private:
             if (index >= int(timeline.channels.size()))
                 break;
             const auto &channel = timeline.channels[index];
-            const int y = top + 55 + n * (rowHeight + rowGap);
+            const int y = rowTop + n * (rowHeight + rowGap);
             const bool focusedChannel = index == timeline.channel;
             epgPanel(channelX,y,222,rowHeight,focusedChannel);
             drawChannelLogo(channel,channelX+8,y+13,68,45);
@@ -2401,15 +2403,16 @@ private:
             const int x = timelineX(current, trackX, trackWidth);
             // Keep the marker at its exact time, but outside event text.
             // Each row has an uninterrupted red tick in its upper/lower gutter.
-            fill(x,top+34,x+2,top+54,epgNow);
+            fill(x,top+42,x+2,rowTop-1,epgNow);
             for(int n=0;n<suiteosd::Timeline::kRows&&timeline.firstChannel+n<int(timeline.channels.size());++n){
-                const int y=top+55+n*(rowHeight+rowGap);
+                const int y=rowTop+n*(rowHeight+rowGap);
                 fill(x,y,x+2,y+4,epgNow);
                 fill(x,y+rowHeight-5,x+2,y+rowHeight+rowGap-1,epgNow);
             }
             const int badgeX=std::clamp(x-32,trackX,trackX+trackWidth-68);
-            epgRoundRect(badgeX,top+22,68,25,7,epgNow,epgCard);
-            printFit(badgeX+8,top+22,"Jetzt",fontSmall,kText,56);
+            // Reserve a separate badge lane below the clock labels.
+            epgRoundRect(badgeX,top+30,68,25,7,epgNow,epgCard);
+            printFit(badgeX+8,top+30,"Jetzt",fontSmall,kText,56);
         }
     }
 
