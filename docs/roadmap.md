@@ -536,3 +536,55 @@ Abschluss erfunden. Unit-/HTTP-Fixture ergänzt; reale TV-Abnahme offen.
 Vorheriger Produktstand: SuiteOSD 105bb25d496a13f5ccf1eb6f1b41ee7616ae59f5, [CI #354](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/48133776233) 14/14; realer Paketbau und Plugin-Load im isolierten Resolute-VDR 2.8.4 mit API 14 laut Joblog erfolgreich. Das Paket wurde bisher nicht aufbewahrt. Der bestehende Workflow bewahrt nun das bereits erfolgreich gebaute und geladene unsigned .deb mit Commit-Identität und SHA256SUMS auf (kein zusätzlicher Pflichtjob, kein PPA-Upload).
 
 Passender Core-Kandidat cc6b854f08ed97b777c2f055933fc3da2e0a2859 (enthält 2c9e855; bestehender Paketworkflow mit Herkunfts-/Prüfsummennachweis). Für Resolute/2.8.4: Daemon und optional vorhandener Backend-Agent aus dem vollständigen Resolute-Artefakt (gebaut mit 2.8.3-dev, ohne VDR-ABI-Paketabhängigkeit); **ausschließlich** SuiteBridge aus dem separaten 2.8.4-Plugin-Artefakt desselben Core-Commits; niemals die 2.8.3-SuiteBridge aus dem Vollartefakt auswählen. SuiteOSD aus dem 2.8.4-Artefakt dieser Workflow-Ausführung. Paketversionen unverändert, daher exakte SHA/Checksumme statt Versionsnummer zur Unterscheidung. Erst Artifacts/Build-Log prüfen. Keine PPA-Freigabe, keine automatische Installation und keine Änderung bestehender Host-Schutzmechanismen. Tatsächlicher Installationsweg hängt von vorhandener Paket-/manueller Herkunft und Host-Inventar ab. OSD.16/17 REAL-VDR/TV bleibt offen.
+
+
+### HISTORY.3 – persönliche Home-Projektion und SSE-Resync
+
+Die vorhandene Device-SSE-Verbindung wird vom Core bei erfolgreicher
+Geräte-Kontobindung geschlossen. SuiteOSD invalidiert auf Profilwechsel
+oder Verbindungsverlust beide History-Rails samt ausstehenden Reads und
+bereits geöffneten History-Details. Die bestehende hello-/Readback-Logik
+liest den aktuellen Actor erneut, ohne neuen Poller. Routine-Ablauf oder
+Transportausfall kann eine kurze History-Neuladung auslösen; Katalog,
+Artwork und native Wiedergabe bleiben davon unabhängig. Eine fehlende
+Geräteanmeldung verwendet nicht mehr die globale VDR-Resume-Datei als
+persönliche Historie. Fehler beim History-Read erhalten keine alte
+persönliche Projektion. Continue übernimmt die bestätigte Position auch
+in der paginierten History-Ansicht; Recent startet ohne globale fremde
+Resume-Position. Regression der Fehler-/History-Klassifikation ergänzt;
+reale Konto-Umschaltung, TV-Redraw und Replay-Abnahme offen.
+
+
+### HISTORY – native Wiedergabe ohne Benutzerbindung
+
+Die bisher entfernte native Resume-Projektion ist wieder verfügbar und
+explizit als lokal markiert. Kein Core-/Benutzerkonto für die lokale
+VDR-Wiedergabe nötig. Bei bestätigter Gerätehistorie verwendet Continue
+die vorhandene VDR-Resume-Datei; eine bestätigte gemeinsame Account-Historie
+bleibt dagegen maßgeblich, auch wenn sie leer ist. Bei älteren Core-Versionen
+oder nicht erreichbarem Core ist die vorhandene native Resume-Projektion
+separat erkennbar. Lokale Cards verändern beim normalen Fortsetzen nicht
+die native Frame-Position. Native Wiedergabe-Ende invalidiert die Home-Rails
+über den bestehenden VDR-Statuscallback. Ohne Core ist nur die letzte
+lokal fortsetzbare Aufnahme als Recent belegbar; keine vollständige
+Recent-Historie und keine erfundene Abschlussbeobachtung. Keine neue
+Datenbank und keine Übertragung lokaler Resume-Dateien in ein Benutzerkonto.
+
+### HISTORY – native VDR-Replay-Lifecycle
+
+Der bestehende VDR-Statusmonitor erfasst jetzt auch Standard-VDR-Aufnahmewiedergaben.
+VDR 2.8.4 menu.c: Replaying(true) im cReplayControl-Konstruktor und Replaying(false)
+vor dem Löschen des Players in Stop(). Die Zuordnung erfolgt nach Control-Identität,
+nicht über LastReplayed (das beim Wechsel bereits die nächste Aufnahme bezeichnen kann).
+SuiteOSD liefert, falls vorhanden, die schon bekannte kanonische Aufnahme an denselben
+Owner. Beim Stoppen wird die echte Frameposition kopiert; ein noch laufender Baseline-Read
+wird außerhalb des Control-Callbacks abgewartet, ohne neuen Read oder Blind-Retry.
+Bei einem Profilwechsel wird verworfen; Core-CAS und Evidence-Vertrag bleiben bestehen.
+Keine zusätzliche Datenbank, kein neuer Player, kein VAAPIVideo-Patch.
+Regression für die Write-Entscheidung ergänzt; Build und reale VDR-Abnahme offen.
+
+Der Statuscallback kann auch vom SVDRP-Thread ausgeführt werden. Er kopiert
+nur native Ereignisdaten und den gemessenen Terminalframe in eine synchronisierte
+Queue; Session-Map, Baseline, Timerprüfung und Schreib-Worker gehören dem
+MainThreadHook. Die Profilrevision wird bereits beim Startsignal festgehalten.
+Doppelte Stop-Meldungen verbrauchen dieselbe Session nur einmal.

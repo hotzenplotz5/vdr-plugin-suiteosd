@@ -130,3 +130,16 @@ OSD-Komposition bei verfügbarem Videobild. Keine Änderung des Ausgabeplugins.
 Testprovider liefert bewusst ein 2x2-PNM für den produktiven Exporttest,
 kein Nachweis echter VAAPI-Pixel. CI #389 erzeugte vor dem späteren
 Navigationsabbruch 33 echte OSD-PNGs (11 je Auflösung), Artefakt 16387882540.
+
+## Integration mit History (10.12.2026)
+
+Der von Maintainer als funktionsfähig bestätigte History-Stand aus main
+`0a8407c18a68698bf3708634c768b3d66ebb72de` (PR #1) wird vollständig in den
+EPG-Branch übernommen. History-API, Statuscallbacks, native Resume-Semantik,
+SSE-Scope-Invalidierung, Lifecycle und zugehörige Regressionstests bleiben
+unverändert. Zwei Kontextüberschneidungen in suiteosd.c werden kombiniert:
+cstdint/strings.h und Initialisierung von seenProgressScopeRevision vor dem
+EPG-Timereditor-Rückkehrpfad. Paketversion 0.9.38~dev unterscheidet den
+kombinierten Kandidaten vom vorherigen EPG-only-Paket. Keine Änderung an main,
+kein Eingriff in die produktive History. Build/CI und reale kombinierte
+TV-Abnahme separat nachweisen.
