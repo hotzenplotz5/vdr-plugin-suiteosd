@@ -121,6 +121,13 @@ std::string matchNativeRecording(const CoreSearchRecording &recording, const std
                                  const std::vector<std::string> &nativeNames);
 
 enum class HomeKind { Continue, Recent, New, Genres, Genre, Folders, Root, Movies, Series, MovieCollection };
+// A device's playback history is never the global VDR resume projection.
+inline bool IsPersonalHistory(HomeKind kind) {
+    return kind==HomeKind::Continue||kind==HomeKind::Recent;
+}
+inline bool MayRetainHomeProjectionOnError(HomeKind kind,long http) {
+    return !IsPersonalHistory(kind)&&http!=401&&http!=403;
+}
 struct CoreSeriesHierarchy {
     bool available=false;
     std::string groupType,groupLabel;

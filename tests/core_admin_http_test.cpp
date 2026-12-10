@@ -745,6 +745,14 @@ int main() {
     assert(reopened.publicHomePage("default",suiteosd::HomeKind::MovieCollection,movieKey,1,1,2026,movieMembers).ok);
     assert(!movieMembers.hasMore&&movieMembers.cards.front().recording.id=="rec_"+std::string(32,'2'));
     assert(reopened.publicHomePage("default",suiteosd::HomeKind::MovieCollection,movieKey,1,0,2026,movieMembers).http==403);
+    using suiteosd::HomeKind;
+    assert(suiteosd::IsPersonalHistory(HomeKind::Continue));
+    assert(suiteosd::IsPersonalHistory(HomeKind::Recent));
+    assert(!suiteosd::IsPersonalHistory(HomeKind::New));
+    assert(!suiteosd::MayRetainHomeProjectionOnError(HomeKind::Continue,503));
+    assert(!suiteosd::MayRetainHomeProjectionOnError(HomeKind::Recent,0));
+    assert(suiteosd::MayRetainHomeProjectionOnError(HomeKind::New,503));
+    assert(!suiteosd::MayRetainHomeProjectionOnError(HomeKind::New,403));
     suiteosd::CoreRecordingProgress progress;
     assert(reopened.publicRecordingProgress(imageRow,progress).ok&&progress.revision==7&&
         progress.hasProgress&&progress.positionSeconds==120&&progress.durationSeconds==3600&&progress.playbackAccountRevision==3);

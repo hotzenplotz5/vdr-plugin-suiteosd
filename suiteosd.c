@@ -1021,21 +1021,26 @@ class NativeHomeCache {
     // Remember the profile whose successful preview cannot be retained.
     std::atomic<unsigned long> publicPrimeUncacheableProfile{0};
     bool publicPrimeRequested=true;
-    std::atomic<bool> eventStop{false},recordingEvent{false},progressEvent{false};
+    std::atomic<bool> eventStop{false},recordingEvent{false},progressEvent{false},progressScopeEvent{false};
     std::future<void> recordingStream,progressStream;
     std::mutex reconnectMutex;
     std::condition_variable reconnectWake;
     unsigned long profileRevision=0,recordingRevision_=0,progressRevision_=0;
+    unsigned long scopeProfileRevision=0,progressScopeRevision_=0;
     void stopStreams(){eventStop.store(true);reconnectWake.notify_all();}
     void observeSuiteEvents(){
         const auto requested=gProfileRevision.load();
+        // Invalidate actor-scoped views immediately, even while old streams stop.
+        if(scopeProfileRevision!=requested){
+            scopeProfileRevision=requested;++progressScopeRevision_;++progressRevision_;
+        }
         if(profileRevision!=requested){
             stopStreams();
             auto done=[](auto &f){return !f.valid()||f.wait_for(std::chrono::seconds(0))==std::future_status::ready;};
             if(!done(recordingStream)||!done(progressStream))return;
             if(recordingStream.valid())recordingStream.get();
             if(progressStream.valid())progressStream.get();
-            profileRevision=requested;recordingEvent.store(false);progressEvent.store(false);
+            profileRevision=requested;recordingEvent.store(false);progressEvent.store(false);progressScopeEvent.store(false);
             ++recordingRevision_;++progressRevision_;
             publicPrimeCancel.store(true);publicPrimeRequested=true;privateArtwork.clear();
             suiteosd::DeviceCredential credential;
@@ -1046,8 +1051,17 @@ class NativeHomeCache {
                     suiteosd::CoreAdminClient client(origin);
                     if(!client.setDeviceCredential(credential))return;
                     long lastDenied=0;
+                    bool disconnected=false;
                     while(!eventStop.load()){
                         const auto http=client.recordingEvents("default",eventStop,changed,domain);
+                        // Core disconnects Device SSE on a successful account binding
+                        // mutation. A disconnect can also be routine expiration or
+                        // transport failure: discard personal projections once per
+                        // outage and allow the existing hello/readback to resync.
+                        if(domain=="continueWatching"&&!eventStop.load()&&(!disconnected||http==200)){
+                            progressScopeEvent.store(true);
+                        }
+                        disconnected=true;
                         if(http==401||http==403){if(lastDenied!=http)changed.store(true);lastDenied=http;}
                         else if(http==200)lastDenied=0;
                         std::unique_lock<std::mutex> lock(reconnectMutex);
@@ -1059,6 +1073,7 @@ class NativeHomeCache {
             }
         }
         if(recordingEvent.exchange(false)){++recordingRevision_;publicPrimeRequested=true;}
+        if(progressScopeEvent.exchange(false)){++progressScopeRevision_;++progressRevision_;}
         if(progressEvent.exchange(false))++progressRevision_;
     }
     std::atomic<bool> nativeChanged{true};
@@ -1343,6 +1358,7 @@ public:
     const Snapshot *snapshot()const{return hasPreparedSnapshot?&preparedSnapshot:nullptr;}
     unsigned long recordingRevision()const{return recordingRevision_;}
     unsigned long progressRevision()const{return progressRevision_;}
+    unsigned long progressScopeRevision()const{return progressScopeRevision_;}
     template<class T> void retireDetail(suiteosd::DispatchFuture<T> job){
         if(!job.valid())return;
         auto owned=std::make_shared<suiteosd::DispatchFuture<T>>(std::move(job));
@@ -1536,7 +1552,7 @@ private:
         std::string origin, profile, query;
         suiteosd::CoreSearchRecording recording;
         int offset=0, selected=0;
-        bool epg=false, detail=false, people=false, namedPerson=false, home=false, resume=false;
+        bool epg=false, detail=false, people=false, namedPerson=false, home=false, resume=false, history=false;
         std::int64_t position=-1;
         std::vector<std::string> nativeNames;
         unsigned long generation=0;
@@ -1565,7 +1581,7 @@ private:
         unsigned long requestId=0;
     };
     std::map<int,HomeRail> homeRails;
-    unsigned long seenRecordingRevision=0,seenProgressRevision=0;
+    unsigned long seenRecordingRevision=0,seenProgressRevision=0,seenProgressScopeRevision=0;
     struct HomeRead {
         unsigned long id=0;
         int section=-1, offset=0, year=0;
@@ -1610,7 +1626,7 @@ private:
     std::vector<HomeCollection> homeCollections;
     Recording homeDetailRecording;
     std::int64_t homeResumeSeconds=-1;
-    bool homeResumeDetail=false;
+    bool homeResumeDetail=false,homeHistoryDetail=false;
     bool searchFromReplay = false;
     int detailScroll = 0, searchOriginScroll = 0;
     std::string searchNotice;
@@ -6035,7 +6051,7 @@ private:
                     suiteosd::CoreHomeCard card;
                     card.recording=result.request.recording;card.recording.nativeId=result.nativeId;
                     card.position=result.request.position;
-                    openHomeRecording(card,result.request.resume);
+                    openHomeRecording(card,result.request.resume,result.request.history);
                 }else notice=result.status.ok?"Aufnahme konnte nicht exakt dem lokalen VDR zugeordnet werden":
                     "HTTP "+std::to_string(result.status.http)+" · "+result.status.message;
                 redraw=true;
@@ -6573,21 +6589,9 @@ private:
             card.recording.backendId="default";card.recording.nativeId=rec.fileName;
             card.subtitle=recordingDate(rec.start);return card;
         };
-        if(kind==HomeKind::Continue){
-            LOCK_RECORDINGS_READ;
-            if(Recordings)for(const auto &rec:data.recordings){
-                const auto *r=Recordings->GetByName(rec.fileName.c_str());
-                if(!r)continue;
-                const int resume=r->GetResume();const double fps=r->FramesPerSecond();
-                if(resume<=0||fps<=0)continue;
-                const int duration=r->LengthInSeconds();
-                const auto position=static_cast<std::int64_t>(resume/fps);
-                if(position<=0||(duration>0&&position>=duration))continue;
-                auto card=recordingCard(rec);
-                card.position=position;card.duration=duration>0?duration:-1;
-                cards.push_back(std::move(card));
-            }
-        }else if(kind==HomeKind::New){
+        // History belongs exclusively to the current Core playback actor.
+        if(suiteosd::IsPersonalHistory(kind))return false;
+        if(kind==HomeKind::New){
             for(const auto &rec:data.recordings)cards.push_back(recordingCard(rec));
         }else if(kind==HomeKind::Folders||kind==HomeKind::Root){
             suiteosd::RecordingBrowser browser;
@@ -6798,7 +6802,7 @@ private:
                 *selected=locate(selection,*selected);*first=locate(scroll,*first);
                 if(*selected<*first)*first=*selected;
                 if(*selected>=*first+HL::columns)*first=*selected-HL::columns+1;
-            }else if(rail->status.ok&&result.status.http!=401&&result.status.http!=403){
+            }else if(rail->status.ok&&suiteosd::MayRetainHomeProjectionOnError(result.request.kind,result.status.http)){
                 changed=!rail->stale;rail->stale=true;
             }else{
                 changed=true;rail->page={};rail->status=result.status;rail->stale=false;*selected=*first=0;
@@ -7201,9 +7205,10 @@ private:
         drawCoreCards(it==homeRails.end()?empty:it->second,nav.firstCard[section],nav.card[section],y,
             !nav.sideFocused&&nav.section==section,true);
     }
-    bool openHomeRecording(const suiteosd::CoreHomeCard &card,bool resume) {
+    bool openHomeRecording(const suiteosd::CoreHomeCard &card,bool resume,bool history=false) {
+        homeHistoryDetail=history;
         if(card.recording.nativeId.empty()&&card.recording.id.rfind("rec_",0)==0){
-            SearchRead request;request.detail=true;request.home=true;request.resume=resume;
+            SearchRead request;request.detail=true;request.home=true;request.resume=resume;request.history=history;
             request.position=card.position;request.recording=card.recording;
             homeDetailPending=true;notice="Aufnahmedetails werden geladen …";
             queueSearchRead(std::move(request));return false;
@@ -7213,7 +7218,11 @@ private:
         }
         if(!card.recording.id.empty())detailRows[homeDetailRecording.fileName]=card.recording;
         detailCastNav.Close();detailScroll=0;recordingDetails=true;
-        homeResumeDetail=resume;homeResumeSeconds=resume?card.position:-1;
+        homeResumeDetail=resume;
+        // Recent playback starts at the beginning unless an explicit Continue
+        // card supplied the current actor's position. Never inherit another
+        // account's global VDR resume file from a history card.
+        homeResumeSeconds=history?(resume?std::max<std::int64_t>(0,card.position):0):(resume?card.position:-1);
         notice.clear();return true;
     }
     eOSState playHomeRecording(bool fromStart=false) {
@@ -7228,7 +7237,7 @@ private:
         if(fromStart||homeResumeSeconds>=0){
             cResumeFile resume(path.c_str(),pes);
             // VDR's own resume file, written only on an explicit playback action.
-            if(fromStart)resume.Delete();
+            if(fromStart||homeResumeSeconds==0)resume.Delete();
             else if(fps>0){
                 const double position=std::max(0.0,double(homeResumeSeconds)*fps);
                 const int target=int(std::min(position,frames>0?double(frames-1):double(2147483647)));
@@ -7272,9 +7281,9 @@ private:
             collection.first=std::clamp(collection.first,std::max(0,index-HL::columns+1),index);
         }
     }
-    void openHomeCard(const suiteosd::CoreHomeCard &card,bool resume=false){
+    void openHomeCard(const suiteosd::CoreHomeCard &card,bool resume=false,bool history=false){
         using Kind=suiteosd::CoreHomeCard::Kind;using suiteosd::HomeKind;
-        if(card.kind==Kind::Recording){openHomeRecording(card,resume);return;}
+        if(card.kind==Kind::Recording){openHomeRecording(card,resume,history);return;}
 
         HomeCollection collection;
         if(card.kind==Kind::MovieCollection){
@@ -7306,8 +7315,8 @@ private:
             return osContinue;
         }else if(nav.card[s]<int(rail.page.cards.size())){
             const auto card=rail.page.cards[nav.card[s]];
-            openHomeCard(card,s==suiteosd::Navigation::kContinue);
-            if(rail.status.http==0&&s==suiteosd::Navigation::kContinue)homeResumeSeconds=-1;
+            openHomeCard(card,s==suiteosd::Navigation::kContinue,
+                suiteosd::IsPersonalHistory(homeRailKind(s)));
         }else if(rail.page.hasMore){
             HomeCollection c;
             c.kind=homeRailKind(s);c.title=homeRailTitle(s);
@@ -7332,7 +7341,8 @@ private:
         else if(key==kOk||key==kInfo){
             if(!c.rail.status.ok){return osContinue;}
             else if(c.selected<int(c.rail.page.cards.size())){
-                const auto card=c.rail.page.cards[c.selected];openHomeCard(card);
+                const auto card=c.rail.page.cards[c.selected];
+                openHomeCard(card,c.kind==suiteosd::HomeKind::Continue,suiteosd::IsPersonalHistory(c.kind));
             }
         }else if(key==kBlue&&c.rail.page.hasMore){
             c.previous.push_back(c.offset);c.offset=c.rail.page.nextOffset;loadHomeCollection(c);
@@ -7649,7 +7659,7 @@ private:
             if(it!=homeRails.end()&&it->second.status.ok)return activateHomeRail();
             const int index=nav.card[nav.section];
             if(index>=0&&index<int(data.recordings.size())){
-                homeDetailRecording=data.recordings[index];homeResumeDetail=false;homeResumeSeconds=-1;
+                homeDetailRecording=data.recordings[index];homeResumeDetail=false;homeHistoryDetail=false;homeResumeSeconds=-1;
                 detailCastNav.Close();detailScroll=0;recordingDetails=true;
             }
             break;
@@ -7827,6 +7837,7 @@ public:
         nav.section=0;
         seenRecordingRevision=nativeHome.recordingRevision();
         seenProgressRevision=nativeHome.progressRevision();
+        seenProgressScopeRevision=nativeHome.progressScopeRevision();
         if (!gReplayPersonSearch.empty()) {
             searchFromReplay=true;
             const std::string name=std::exchange(gReplayPersonSearch,"");
@@ -7887,6 +7898,26 @@ public:
                 else queueHomeRead(collection.rail,-1,collection.kind,collection.key,collection.offset);
             }
         }
+        const bool progressScopeChanged=seenProgressScopeRevision!=nativeHome.progressScopeRevision();
+        if(progressScopeChanged){
+            seenProgressScopeRevision=nativeHome.progressScopeRevision();
+            // The previous scope is no longer trustworthy. Reject obsolete
+            // worker results and remove old history immediately; catalog
+            // rails, artwork caches and the native player remain independent.
+            for(int section:{suiteosd::Navigation::kContinue,suiteosd::Navigation::kRecent}){
+                homeRails.erase(section);
+                nav.card[section]=nav.firstCard[section]=0;
+            }
+            homeReadQueue.erase(std::remove_if(homeReadQueue.begin(),homeReadQueue.end(),
+                [](const auto &req){return suiteosd::IsPersonalHistory(req.kind);}),homeReadQueue.end());
+            homeCollections.erase(std::remove_if(homeCollections.begin(),homeCollections.end(),
+                [](const auto &collection){return suiteosd::IsPersonalHistory(collection.kind);}),homeCollections.end());
+            if(homeHistoryDetail){
+                if(homeDetailPending){homeDetailPending=false;invalidateSearchRead();notice.clear();}
+                if(recordingDetails){recordingDetails=false;notice.clear();}
+                homeHistoryDetail=false;homeResumeDetail=false;homeResumeSeconds=-1;
+            }
+        }
         if(seenProgressRevision!=nativeHome.progressRevision()){
             seenProgressRevision=nativeHome.progressRevision();
             for(int section:{suiteosd::Navigation::kContinue,suiteosd::Navigation::kRecent}){
@@ -7898,7 +7929,7 @@ public:
         const bool seriesHomeChanged=finishHomeRead(homeSeriesJob);
         const bool seriesRepairChanged=finishSeriesRepair();
         scheduleSeriesRepair();
-        const bool homeChanged=normalHomeChanged||seriesHomeChanged||seriesRepairChanged;
+        const bool homeChanged=normalHomeChanged||seriesHomeChanged||seriesRepairChanged||progressScopeChanged;
         const auto posterJobsBefore=homePosterJobs.size();
         const auto posterChanged=finishHomePosters();
         // Completion and visible pixel change are different facts. A stale,
