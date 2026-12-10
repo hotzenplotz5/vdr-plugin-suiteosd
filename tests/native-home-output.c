@@ -25,6 +25,7 @@
 static std::atomic<bool> heroTuneFixture{false};
 static std::atomic<bool> heroFrameFixture{false};
 static std::atomic<uint64_t> heroFrameState{3};
+static bool heroStaleRead=false; // main-thread-only injected readback
 static cRect heroFixtureRect; // native OSD and ScaleVideo run on the VDR main thread
 static std::atomic<bool> heroScaled{false};
 static std::atomic<unsigned> heroScaleRestores{0};
@@ -37,8 +38,10 @@ public:
     int NumProvidedSystems() const override {return 1;}
     bool SetChannelDevice(const cChannel *,bool live) override {
         if(!heroTuneFixture.load())return false;
-        if(live&&heroFrameFixture.load())
+        if(live&&heroFrameFixture.load()){
+            heroStaleRead=false;
             heroFrameState.store((heroFrameState.load()&~uint64_t{1})+2);
+        }
         return true;
     }
     bool HasProgramme() const override {return heroTuneFixture.load()||cDevice::HasProgramme();}
@@ -480,7 +483,19 @@ public:
     bool Service(const char *id,void *data) override {
         if(!id)return false;
         if(std::strcmp(id,"VaapiVideo-FrameState-v1.0")==0&&heroFrameFixture.load()){
-            if(data)*static_cast<uint64_t *>(data)=heroFrameState.load();
+            if(data){
+                auto state=heroFrameState.load();
+                if(heroStaleRead&&state>=4){
+                    state=((state&~uint64_t{1})-2)|uint64_t{1};
+                    if(const char *mode=std::getenv("VDR_SUITEOSD_TIMING")){
+                        const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()).count();
+                        std::fprintf(stderr,"HOME_TRACE mode=%s id=0 stage=fixture_hero_stale_read ns=%lld\n",
+                                     mode,static_cast<long long>(ns));
+                    }
+                }
+                *static_cast<uint64_t *>(data)=state;
+            }
             return true;
         }
         if(!zapFixture.load())return false;
@@ -509,8 +524,9 @@ public:
         }
         if(std::strcmp(command,"ZFRM")==0){
             if(option&&std::strcmp(option,"on")==0){heroFrameState.store(3);heroFrameFixture.store(true);}
-            if(option&&std::strcmp(option,"ready")==0)heroFrameState.fetch_or(uint64_t{1});
-            if(option&&std::strcmp(option,"off")==0)heroFrameFixture.store(false);
+            if(option&&std::strcmp(option,"stale")==0)heroStaleRead=true;
+            if(option&&std::strcmp(option,"ready")==0){heroStaleRead=false;heroFrameState.fetch_or(uint64_t{1});}
+            if(option&&std::strcmp(option,"off")==0){heroStaleRead=false;heroFrameFixture.store(false);}
             code=250;return cString::sprintf("%llu",static_cast<unsigned long long>(heroFrameState.load()));
         }
         if(std::strcmp(command,"ZTUN")==0){

@@ -829,6 +829,38 @@ def measure(mode):
             stage("hero_frame_ready",opened)
             stage("fixture_hero_frame_open",opened)
             print("NATIVE_HERO_FRAME_GATE PASS actual native placeholder/transparent rectangle flush with withheld mock commit",flush=True)
+            # Keep two consecutive real switches in flight at the preview
+            # level. A ready bit from the superseded generation cannot open
+            # the newest selection. The fixture publishes no transport data.
+            start=cursor()
+            key("Left")
+            stage("hero_zap_switched",start)
+            until("reverse switch covered",lambda t:"fixture_hero_frame_covered" in after_switch(t))
+            assert tuned_channel()==channel_before and video_state()==(1,restores)
+            code,rows=svdrp_reply("PLUG suiteosdtestoutput ZFRM")
+            assert code==250 and not (int(rows[0])&1),rows
+            superseded=int(rows[0])
+            start=cursor()
+            key("Right")
+            stage("hero_zap_switched",start)
+            until("second switch covered",lambda t:"fixture_hero_frame_covered" in after_switch(t))
+            assert tuned_channel()==selected and video_state()==(1,restores)
+            code,rows=svdrp_reply("PLUG suiteosdtestoutput ZFRM")
+            assert code==250 and int(rows[0])==superseded+2,rows
+            # Simulate the readback from the immediately preceding generation,
+            # without changing the generation owned by SetChannelDevice.
+            stale=cursor()
+            assert svdrp("PLUG suiteosdtestoutput ZFRM stale")==250
+            until("stale frame state queried",lambda t:any(s=="fixture_hero_stale_read" for _,s,_ in t[stale:]))
+            with cv:
+                assert "fixture_hero_frame_open" not in after_switch(traces)
+                assert "fixture_hero_frame_invalid" not in after_switch(traces)
+            opened=cursor()
+            assert svdrp("PLUG suiteosdtestoutput ZFRM ready")==250
+            stage("hero_frame_ready",opened)
+            stage("fixture_hero_frame_open",opened)
+            assert tuned_channel()==selected and video_state()==(1,restores)
+            print("NATIVE_HERO_SUPERSEDED_FRAME PASS reverse/forward switch, stale generation rejected, newest frame opened",flush=True)
             assert svdrp("PLUG suiteosdtestoutput ZFRM off")==250
             # EPG keeps its old, non-mutating selection/ready contract.
             start=cursor()
