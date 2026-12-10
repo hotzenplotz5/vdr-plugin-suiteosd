@@ -720,6 +720,34 @@ def measure(mode):
             stage("fixture_schedule_timer_absent",start)
             stage("fixture_schedule_tomorrow",start)
             print("NATIVE_EPG_TIMER PASS colored footer pixels, cancel, create, native LSTT, external delete and stable selected event",flush=True)
+            # Green in the confirmation must open VDR's real cMenuEditTimer.
+            # The editor owns its keys; do not wait for Suite key_enter here.
+            start=cursor()
+            key("Red");stage("fixture_epg_timer_confirm",start)
+            start=cursor()
+            key("Green");stage("fixture_native_timer_editor",start)
+            start=cursor()
+            assert svdrp("HITK Back")==250
+            stage("fixture_epg_timer_return",start)
+            assert svdrp("LSTT ID")==550,"cancelled native EPG editor created a timer"
+            start=cursor()
+            key("Back");stage("fixture_schedule_tomorrow",start)
+            start=cursor()
+            key("Red");stage("fixture_epg_timer_confirm",start)
+            start=cursor()
+            key("Green");stage("fixture_native_timer_editor",start)
+            start=cursor()
+            assert svdrp("HITK Ok")==250
+            stage("fixture_epg_timer_return",start)
+            editor_code,editor_rows=svdrp_reply("LSTT ID")
+            assert editor_code==250 and len(editor_rows)==1 and channel in editor_rows[0] and "Suite tomorrow fixture" in editor_rows[0],editor_rows
+            start=cursor()
+            key("Back");stage("fixture_schedule_timer_present",start)
+            stage("fixture_schedule_tomorrow",start)
+            start=cursor()
+            assert svdrp("DELT "+editor_rows[0].split(" ",1)[0])==250
+            stage("fixture_schedule_timer_absent",start)
+            print("NATIVE_EPG_EDITOR PASS actual VDR editor, cancel, save, LSTT, selected event return and external delete",flush=True)
             start=cursor()
             key("Green")
             # Day change selects the first event of today; the current event

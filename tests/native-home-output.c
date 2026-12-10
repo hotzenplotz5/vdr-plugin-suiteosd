@@ -109,6 +109,9 @@ public:
         }
         if(s&&std::strcmp(s,"Aufnahme programmieren?  OK: Bestätigen  ·  Zurück: Abbrechen")==0)
             fixtureScheduleTimer="fixture_epg_timer_confirm";
+        if(s&&x==306*Width()/1600&&y==120*Height()/900&&std::strcmp(s,"Suite tomorrow fixture")==0&&
+           fixtureScheduleTimer==nullptr)
+            fixtureScheduleTimer="fixture_epg_timer_return";
         // Fixed fixture-only title markers, never log arbitrary strings.
         // Match the detail hero title row, not Home/genre labels.
         if(s&&y==149*Height()/900&&x==350*Width()/1600){
