@@ -21,8 +21,19 @@
 #include <string>
 #include <png.h>
 #include <utility>
+// Optional synthetic tuner, explicitly enabled by the native hero test.
+static std::atomic<bool> heroTuneFixture{false};
+static std::atomic<bool> heroScaled{false};
+static std::atomic<unsigned> heroScaleRestores{0};
 class TestDevice final : public cDevice {
 public:
+    bool ProvidesChannel(const cChannel *,int,bool *detach) const override {
+        if(detach)*detach=false;
+        return heroTuneFixture.load();
+    }
+    int NumProvidedSystems() const override {return 1;}
+    bool SetChannelDevice(const cChannel *,bool) override {return heroTuneFixture.load();}
+    bool HasProgramme() const override {return heroTuneFixture.load()||cDevice::HasProgramme();}
     bool HasDecoder() const override {return true;}
     // Explicit synthetic device result; production SNAP uses the same API.
     uchar *GrabImage(int &size,bool jpeg,int,int,int) override {
@@ -43,7 +54,10 @@ public:
         }
     }
     cRect CanScaleVideo(const cRect &r,int) override {return r;}
-    void ScaleVideo(const cRect &) override {}
+    void ScaleVideo(const cRect &rect) override {
+        heroScaled.store(!rect.IsEmpty());
+        if(rect.IsEmpty())++heroScaleRestores;
+    }
 };
 // Explicit synthetic replay display probe, never edits a recording.
 static int replayFixturePhase=0;
@@ -468,6 +482,11 @@ public:
         if(std::strcmp(command,"SCRP")==0){
             const bool ok=CheckScraperEpisodeOutputs();
             code=ok?250:550;return ok?"Scraper episode output storage PASS":"Scraper episode output storage FAILED";
+        }
+        if(std::strcmp(command,"ZTUN")==0){
+            if(option&&std::strcmp(option,"on")==0)heroTuneFixture.store(true);
+            if(option&&std::strcmp(option,"off")==0)heroTuneFixture.store(false);
+            code=250;return cString::sprintf("%d %u",int(heroScaled.load()),heroScaleRestores.load());
         }
         if(std::strcmp(command,"ZSEL")==0){
             if(option&&std::strcmp(option,"on")==0){selectedZap.store(0);zapFixture.store(true);}

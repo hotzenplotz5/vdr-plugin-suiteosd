@@ -786,42 +786,63 @@ def measure(mode):
         stage("home_hero_end",start)
         until("both hero transitions finish",lambda t:sum(s=="home_hero_end" for _,s,_ in t[start:])>=2)
         if mode=="baseline":
-            # Optional mock service, real SuiteOSD key path and native OSD flush.
-            # Run outside the initial timing measurement and independently of
-            # the fast-mode replay skin probe.
+            # Real VDR channel readback and native OSD lifetime; synthetic
+            # tuner/output and ZapCache service, no transport stream or HDMI.
             assert svdrp("PLUG suiteosdtestoutput ZSEL on")==250
+            assert svdrp("PLUG suiteosdtestoutput ZTUN on")==250
             def zap_selected():
                 code,rows=svdrp_reply("PLUG suiteosdtestoutput ZSEL")
                 assert code==250,rows
                 return int(rows[0])
-            channel_before=svdrp_reply("CHAN")
+            def video_state():
+                code,rows=svdrp_reply("PLUG suiteosdtestoutput ZTUN")
+                assert code==250,rows
+                return tuple(map(int,rows[0].split()))
+            def tuned_channel():
+                code,rows=svdrp_reply("CHAN")
+                assert code==250,rows
+                return int(rows[0].split()[0])
+            channel_before=tuned_channel()
+            scaled,restores=video_state()
+            assert scaled==1
             start=cursor()
-            key("Right");stage("home_hero_end",start)
-            stage("fixture_zap_ready",start)
-            selected=zap_selected()
-            assert selected>0
-            start=cursor()
-            key("Yellow");stage("fixture_zap_ready",start)
-            assert zap_selected()==selected
-            start=cursor()
-            key("Right");stage("flush_end",start)
-            assert zap_selected()!=selected
-            start=cursor()
-            key("Back");stage("fixture_zap_ready",start)
-            assert zap_selected()==selected
-            assert svdrp_reply("CHAN")==channel_before
-            start=cursor()
-            key("Down");stage("flush_end",start)
+            key("Right")
+            stage("hero_zap_switched",start)
+            stage("flush_end",start)
+            selected=tuned_channel()
+            assert selected!=channel_before
             assert zap_selected()==0
+            assert video_state()==(1,restores)
+            # EPG keeps its old, non-mutating selection/ready contract.
             start=cursor()
-            key("Up");stage("fixture_zap_ready",start)
-            assert zap_selected()==selected
+            key("Yellow");stage("fixture_schedule_today",start)
             start=cursor()
-            key("Back");stage("close_end",start)
-            assert zap_selected()==0
+            key("Right");stage("fixture_zap_ready",start)
+            assert zap_selected()>0 and zap_selected()!=selected
+            assert tuned_channel()==selected
+            start=cursor()
+            key("Back");stage("fixture_home_live_hint",start)
+            assert zap_selected()==0 and tuned_channel()==selected
+            # The normal native switch is not dependent on the optional service.
             assert svdrp("PLUG suiteosdtestoutput ZSEL off")==250
+            start=cursor()
+            key("Left");stage("hero_zap_switched",start)
+            assert tuned_channel()==channel_before
+            assert video_state()[0]==1
+            # No available tuner: preserve the channel and menu.
+            assert svdrp("PLUG suiteosdtestoutput ZTUN off")==250
+            start=cursor()
+            key("Right");stage("hero_zap_unavailable",start)
+            assert tuned_channel()==channel_before and video_state()[0]==1
+            start=cursor()
+            key("Left");stage("home_hero_end",start)
+            assert tuned_channel()==channel_before
+            start=cursor()
+            key("Ok");stage("close_end",start)
+            assert video_state()[0]==0
+            assert zap_selected()==0
             open_home()
-            print("NATIVE_ZAPCACHE PASS selected-channel service, status flush, EPG return and release; simulated provider",flush=True)
+            print("NATIVE_ZAPCACHE PASS real native channel readback, OSD/scale lifetime, EPG selection, absent service and unavailable tuner; simulated provider",flush=True)
         for _ in range(3): key("Down")
         stage("home_rows_begin",start)
         stage("home_rows_end",start)
