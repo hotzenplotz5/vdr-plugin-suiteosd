@@ -1,0 +1,34 @@
+# HOME.MEDIA – native Home-Erweiterung
+
+Stand 10.12.2026, beauftragt. Keine Produkt- oder Hardwareabnahme.
+
+## Geprüfte Referenzen
+
+- SuiteOSD `8f5892dcf389b56ca710d96332073488d68b310f`: Root AGENTS.md, bestehende Home-Owner, `image-next-service-v1.h`, `photo_gallery.h`, `suiteosd.c` (Galeriepfad). Repository-Baum enthält keine weiteren AGENTS.md.
+- Core `6ea58a8a60735864de0333297893e6947079eb40`: [Music mountHome](https://github.com/hotzenplotz5/vdr-suite/blob/6ea58a8a60735864de0333297893e6947079eb40/web/frontend/modules/music.js#L1640-L1874), [Image mountHome](https://github.com/hotzenplotz5/vdr-suite/blob/6ea58a8a60735864de0333297893e6947079eb40/web/frontend/modules/image-gallery.js#L466-L555), [Music orchestration](https://github.com/hotzenplotz5/vdr-suite/blob/6ea58a8a60735864de0333297893e6947079eb40/web/frontend/app.js#L47-L108), [Home order](https://github.com/hotzenplotz5/vdr-suite/blob/6ea58a8a60735864de0333297893e6947079eb40/web/frontend/index.html#L303-L304), [Music API](https://github.com/hotzenplotz5/vdr-suite/blob/6ea58a8a60735864de0333297893e6947079eb40/addons/music/API-v1.md), ImageGalleryApi.cpp and LocalImageGalleryProvider.cpp.
+- mp3 master `4059a2666ed3fb987862bd28a109b779ab4c2185`: `music-service-catalog.h` (direct bounded native read, submit/take/cancel), `music-service-artwork.h` (native asynchronous PNG). Foreign repo unchanged.
+
+## Existing web projections (ordered)
+
+| Rail | Data / identity | Web action / native acceptance target |
+| --- | --- | --- |
+| Musik entdecken | albums sample=1, limit=9; exact opaque albumId, artworkTrackId separate; library shortcut | Open selected album or play selected album through mp3; shortcut preserves existing music entry |
+| Musik nach Genre | genres, offset=0, limit=12; exact native genre title and count | Open matching genre; no synthetic genre artwork |
+| Meine Favoriten | tracks, favorites=1, limit=12; trackId | Exact track selection/play |
+| Meine Playlists | playlists, limit=12; playlistId | Exact playlist selection/play |
+| Zuletzt gehört (lokal) | history limit=9; local actor/backend browser observations; trackId and exact albumId, at most 12 alternating track/album cards | Read actor-scoped history only if existing device contract admits it; exact native identity for playback, never claim native listening observation from shared snapshot |
+| Bilder entdecken | Image Gallery library sample=1; max 9 distinct sourceId/relativePath pairs + gallery shortcut | Open selected picture in existing gallery or existing native player only with proven local identity |
+
+No separate recently added albums, artist, recommendations, photo albums or favorite photos Home rail is defined in these web owners. Music uses square covers and native track artwork IDs; genres/playlists can have icon fallback. Image cards are 4:3, use existing preview route, and the web sample is once per visit. Music is deferred until near viewport, serialized per backend, with sample retained by revision and coalesced SSE catalog hints; image sample has no timer. Web order music 90 then image 100.
+
+## Contracts and boundaries
+
+Music API development read routes: GET /api/v1/addons/music/{capabilities,playback,albums,genres,tracks,playlists,history,artwork}, backendId required, existing recordings.view admission per documented contract. Mutation /play uses remote.control and Browser CSRF; do not assume device POST admission or use it for remote playback. Device music SSE domain is documented. Confirm actual router admission and selected backend/local VDR identity before using data. Native mp3 direct catalog/artwork contracts are present; exact native playback/genre handoff, ABI and local identity must be verified before wiring. Native provider busy is not empty success. No browser audio port and no new grants.
+
+Image web library sample uses Core sourceId strings and relative paths; the existing native ImageNext-Browse/Thumbnail/Play-v1.0 uses integer source indexes and relative paths. Its Browse enumerates sources or a requested directory; no random-sample method or stable Core-source-ID mapping is present in the inspected shared header. Do not equate ids by index/title, enumerate the filesystem directly or silently substitute a different sample as web parity. Prove an existing mapping or document the exact owner-side gap. Retain the local native gallery, its bounded asynchronous ARGB thumbnail cache and path checks.
+
+## Acceptance / implementation ownership
+
+NativeHomeCache and existing bounded queues own Home readback; use visible/focused prioritization, preserve valid content while refreshing, profile/backend isolation, existing denial/invalidation semantics and no additional permanent polling. No synchronous HTTP, filesystem enumeration or decode in drawing. Use media-specific geometry with existing navigation, stable IDs and viewport/focus readback. Missing optional sources must not prevent existing Home or sidebar navigation.
+
+Fixtures: realistic identities, duplicates, empty/disabled/unavailable/denied, missing artwork, targeted invalidation, focus and scroll, exact local play/open, return path. Verify native menu lifecycle, VDR 2.8.3/2.8.4 matrix, package and real TV separately. Existing recording rails and frozen ZAP.5 reference must remain unchanged; pause and recording-priority validation remain separate. Kodi/Plex comparison not yet verified. No tests run for this documentation slice. Product integration, router/identity closure and real acceptance remain open.

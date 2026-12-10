@@ -38,7 +38,7 @@ Quellcode-Stand, keine pauschale Hardwareabnahme. Web-Owner-Dateien der ursprün
 | Aufnahmebearbeitung | Lokaler VDR, Löschdialog, native Replay-Keys; Gelb in lokalen Aufnahmedetails öffnet die native VDR-Verwaltung mit positionierter Aufnahme und vorhandenem Editor | Native Bearbeitung/Ordnerwahl/Schnittmarken/Schnitt und Readback am Gerät prüfen; keine Mehrfachaktionen und keine Public-v1-Migration |
 | Wiedergabe / Historie | Lokaler VDR-Replay, Public-v1-Continue/Recent lesend, explizite lokale Resume-Übernahme | Native Frameposition im Suite-Replay und strikter Core-Progress-Revisionsread ergänzt; autorisierter nativer Schreibvertrag/Activity-Readback und reale Replay-Bedienung noch offen |
 | Media Tools | Zurückgestellt; keine OSD-Bedienung | Kein Bestandteil der aktuellen Paritätsabnahme; Core/Web unverändert |
-| Bilder / Musik | image_next-Galerie und mp3-Handoff über Sidebar | Reale Galerie-/Diashow-/Menüabnahme; ausdrücklich keine Musik-/Bilder-Home-Rails |
+| Bilder / Musik | image_next-Galerie und mp3-Handoff über Sidebar | Reale Galerie-/Diashow-/Menüabnahme; zusätzliche Musik-/Bilder-Home-Rails seit 10.12.2026 beauftragt (HOME.MEDIA) |
 | HbbTV / Teletext | Vorhandene native Plugin-Handoffs | Farbtasten, Fokus, Video, Rückkehr und Stabilität am Gerät |
 | Einstellungen / Pairing | Native VDR-/Plugin-Einstellungen, Geräte-Pairing, Core-Verwaltung teilweise | Benötigte Suite-Settings, gültige Credentials nach Neustart/Reconnect, keine Human-Loginmaske; Rechtevergabe bleibt im Web |
 | Gestaltung / Performance | Native TrueColor-Skin und Home, begrenzte Caches, asynchrone Readbacks | Konsistenter Stil, lesbare TV-Texte, reale D-Pad-/Lade-/Flush-Messungen und Hardwareabnahme |
@@ -258,7 +258,7 @@ Die bestehende Public-v1-Detail-/Artwork-Kette wird nicht mehr vollständig seri
 
 Geprüfter Web-Owner `web/frontend/home-live-hero.js`: `selectOffset`, `neighborChannel`, `render`, `bindHeroInteractions`; Auswahl startet keine Wiedergabe, Nachbarn zirkulär, Watch separat. Native Umsetzung verwendet die vollständige bestehende VDR-Kanalliste und EPG-Projektion, stabilisiert Auswahl über Snapshot-Refresh per Kanalnummer, nutzt OK für den bestehenden VDR-Senderwechsel und schaltet nie beim Browsen um. Hoch auf Hero erreicht Sidebar; unten unveränderte Rails. Keine zusätzliche API, Rechte oder Player. Unit-Navigation deckt Mehrfachschritte, Wrap, leere/einzelne Liste, Rückkehr und Sidebar ab; echte Video-/Fernbedienungsabnahme und Konkurrenzmessung offen.
 
-## Umfangskorrektur des Maintainers (07.12.2026)
+## Historische Umfangskorrektur des Maintainers (07.12.2026; Home-Ausschluss am 10.12.2026 abgelöst)
 
 Home-Rail-Parität gilt für Live-TV, EPG und Recording-Discovery/Historie; Musik- und Bilder-Home-Rails sind ausdrücklich nicht Teil der TV-Abnahme. Eigene Sidebar-Einstiege erhalten: Musik über natives `mp3`-MainMenuAction (VDR `cRemote::CallPlugin`), Bilder über die vorhandene native `image_next`-Galerie. Die bisherige Galerie-/Karussellansicht bleibt erhalten. Keine Änderung der Webfrontend-Funktionen. Keine Home-Katalogabfragen dieser Addons. Abnahme: beide Einstiege per D-Pad/OK; bei nicht geladenem optionalem Plugin verständlicher Hinweis, bei vorhandenem Plugin dessen bestehender Menü-/Player-Owner; keine Duplizierung. Reale VDR-/TV-Abnahme offen.
 
@@ -269,3 +269,7 @@ Explicit Core device history DTOs (`ContinueWatchingApiRuntime.cpp`, `6ea58a8`) 
 ### ZAP.3 – native Live-Hero-Auswahl
 
 Bewusste beauftragte Abweichung vom Web-Hero (selectOffset / neighborChannel / Watch): bei aktivem nativem LivePreview schaltet die beruhigte horizontale Auswahl real über VDR, ohne Home zu verlassen; OK bleibt Vollbild, ohne skalierbare Vorschau bleibt der alte OK-Pfad. Keine neue Datenquelle oder API, identische native Kanalreihenfolge und IDs, EPG-/Timeraktionen unverändert. Native Geräteverfügbarkeit entscheidet, keine zusätzliche Rechteprüfung. TV-Bild, Audio, schnelle Wechsel und Aufnahmepriorität sind real abzunehmen; Kodi/Plex nicht erneut verifiziert.
+
+## HOME.MEDIA (10.12.2026)
+
+Der Ausschluss zusätzlicher Home-Rails ist revidiert. Die tatsächlich vorhandenen fünf Music-Rails und eine Image-Rail sind funktionale Referenz; siehe [Owner- und Akzeptanzmatrix](home-media-integration.md). Browser-eigener Hörverlauf ist nicht automatisch nativer VDR-Verlauf. Die Foto-Source-ID des Core ist nicht nachgewiesen identisch mit einem image_next-Quellindex. Sidebar, Galerie und bestehende native Wiedergabe bleiben unverändert. Produktcode, Build, CI und TV-Abnahme dieser Erweiterung noch NOT_VERIFIED.

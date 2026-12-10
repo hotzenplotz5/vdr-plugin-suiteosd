@@ -216,7 +216,7 @@ Links/Rechts blättert über die vollständige vorhandene VDR-Kanalliste mit Wra
 
 Die vorhandene linke einklappbare Icon-Sidebar einschließlich Fokus, Beschriftungen und Bedienpfaden bleibt verbindlich erhalten. Webfrontend-Parität betrifft die Inhalte, Reihenfolge, Daten und mediengerechte Darstellung der Rails; keine Ablösung der nativen Sidebar durch Web-Navigation. Das bestehende 16:9-Layout und die native Live-TV-Vorschau bleiben Grundlage.
 
-## Maintainer-Entscheidung 07.12.2026 – Musik und Bilder
+## Historische Maintainer-Entscheidung 07.12.2026 – Musik und Bilder (Home-Ausschluss am 10.12.2026 abgelöst)
 
 Musik und Bilder gehören ausschließlich als eigene Einstiege in die linke Sidebar, nicht als Home-Rails. Keine Album-, Favoriten-, Playlist-, Musikgenre-, Hörverlaufs- oder Bilder-entdecken-Rail in SuiteOSD. Musik startet das installierte native `mp3`-Plugin über den vorhandenen VDR-Plugin-Menü-Handoff; Bilder behalten die bereits freigegebene native Galerie auf Basis der bestehenden `image_next`-Services. Kein zweiter Player, Katalog, Decoder oder API-Readback für diese Home-Inhalte. Die Webfrontend-Rails bleiben davon unberührt. Die Sidebar enthält alle bisherigen Einträge, ergänzt um Musik; die Zeilenabstände werden an 14 Einträge angepasst. Reale Menüübergabe und Rückkehr am TV noch zu prüfen.
 
@@ -227,3 +227,7 @@ Gelb auf dem fokussierten Live-TV-Hero öffnet das Programm genau dieses Senders
 ## ZAP.3 – Live-Hero-Vorschau (10.12.2026)
 
 Die beauftragte native Vorschau ersetzt die frühere reine Logo-Auswahl bei aktiver LivePreview und skalierbarem Live-Video: Links/Rechts wählt zirkulär, nach kurzer Ruhe schaltet VDR den gewählten Kanal tatsächlich ein und Home bleibt offen. OK zeigt Vollbild. Bei fehlender Vorschau-Unterstützung bleibt die bestehende Auswahl mit OK erhalten. EPG-Browsing schaltet weiterhin nicht automatisch um. Nachbarlogos, Sidebar, Rails, Mute-Owner und Video-Geometrie unverändert. Reale TV-Abnahme einschließlich Ton und kontinuierlicher Bewegung noch offen.
+
+## Maintainer-Entscheidung 10.12.2026 – zusätzliche Music- und Image-Home-Rails
+
+Die bisherige Ausnahme wird nur für Home-Rails revidiert. Alle vorhandenen Rails, beide Sidebar-Einstiege, Galerie, freigegebene Geometrie, Fokus, Scrollanimationen, native Live-Vorschau und Detailansichten bleiben erhalten. Reihenfolge gemäß Web-Home: zusätzliche Musikbereiche nach bestehender Discovery, Bilder danach. Musikcover quadratisch, Foto-Discovery im Web 4:3; mediengerechte Bildflächen statt erzwungener Filmposter. Konkrete Inhaltskarten adressieren ihre nachgewiesene Identität, keine generische Menüaktion als Ersatz für exakte Auswahl. Native mp3-/image_next-Owner, bestehende Cache-/Worker-Grenzen, vorhandene Berechtigungen und lokale Wiedergabegrenze bleiben verbindlich. Siehe [HOME.MEDIA](home-media-integration.md); Umsetzung und Abnahme offen.

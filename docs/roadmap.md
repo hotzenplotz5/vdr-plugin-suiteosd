@@ -1,5 +1,23 @@
 # Suite-OSD – Roadmap
 
+## HOME.MEDIA – native Music- und Image-Home-Rails (10.12.2026)
+
+Neue ausdrückliche Maintainer-Entscheidung: die Home-Rail-Ausnahme vom 07.12.2026 wird revidiert. Die beiden nativen Sidebar-Einstiege, Galerie, bestehende Rails und freigegebene Live-/ZapCache-/Replay-/EPG-Pfade bleiben unverändert. Abschnitt 5 der AGENTS.md enthält noch den historischen Ausschluss; AGENTS.md bleibt auf ausdrücklichen Auftrag unverändert. Für diese konkrete Erweiterung gilt die neuere Maintainer-Entscheidung, nicht eine allgemeine API- oder Scope-Erweiterung.
+
+[Owner-/Vertragsanalyse und Abnahmematrix](home-media-integration.md). Referenz Core main `6ea58a8a60735864de0333297893e6947079eb40`, SuiteOSD-Ausgangsstand `8f5892dcf389b56ca710d96332073488d68b310f`.
+
+| Arbeitspaket | Umfang / Abschluss |
+| --- | --- |
+| HOME.MEDIA.0 | Ist-Rails, native Owner, tatsächliche Geräteverträge und lokale Identität nachweisen; Teilanalyse dokumentiert, Vertragslücken offen. |
+| HOME.MEDIA.1 | Begrenzte Music-Datenprojektion mit realer Album-/Track-/Playlist-/Genre-Identität, bestehende Rechte und Ereignisse. |
+| HOME.MEDIA.2 | Quadratische Musik-Rails, exakte native Aktionen und Fokus-/Rückkehrpfad; Browser-Audio nicht portieren. |
+| HOME.MEDIA.3 | Image-Sample und nachgewiesene Zuordnung zu konfigurierten lokalen image_next-Quellen; keine zweite Enumeration oder Dekodierung. |
+| HOME.MEDIA.4 | Landscape-Karten und gezielter Einstieg in vorhandene Galerie bzw. Player; Sidebar und Galerie unverändert. |
+| HOME.MEDIA.5 | Bestehende NativeHomeCache-/Worker-/SSE-/Artwork-Architektur, sichtbare Karten zuerst; keine zyklischen neuen Abfragen. |
+| HOME.MEDIA.6 | UNIT/CONTRACT, native Integration, BUILD 2.8.3/2.8.4, CI, PACKAGE und REAL-VDR/TV getrennt nachweisen; Referenz ZAP.5 unverändert. |
+
+Stand: beauftragt, keine Produktimplementierung oder neue Abnahme durch diesen Dokumentationsstand. Keine zusätzliche Freigabestufe innerhalb des beauftragten Umfangs.
+
 ## ZAP.5 – Regressionen am eingefrorenen Referenzstand
 
 [Abnahmematrix und Hardware-Nachweise](zap-regression.md). Produktstand 0.9.50-dev bleibt unverändert. Native Regression für überholte Frame-Generationen bei aufeinanderfolgenden Kanalwechseln ergänzt; CI [48633602267](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/48633602267) am Testcommit faae263: 14/14 erfolgreich, einschließlich NATIVE_HERO_SUPERSEDED_FRAME PASS. Automatisierter realer VDR-Test 17 PASS / 0 FAIL / 1 NOT_VERIFIED: Live/EPG/Vollbild bestanden, Replay-Auswahl zunächst übersprungen. Ergänzender realer Replay-Test 10.12.2026 21:11 CET: H.264/AAC-PCM-Aufnahme gestartet, Stop, Live-Hero 20 → 21, Rückkehr zu Kanal 20, Vollbild und unveränderter VDR-PID 235132 PASS. Pause NOT_VERIFIED (ALSA RUNNING allein nicht ausreichend); Resume-Readback bestätigt laufende Wiedergabe, nicht die vorangegangene Pause. Ein behobener ALSA-Underrun und HTTP 503 der Replay-Historie separat ohne nachgewiesene ZapCache-Kausalität. Reale Aufnahmepriorität bei Tunerknappheit und eindeutige Pause weiterhin offen. Keine Neuinstallation erforderlich.
@@ -67,7 +85,7 @@ SuiteOSD bleibt die native TV-Bedien- und Darstellungsoberfläche des lokalen VD
 
 - Native VDR-Owner: Kanäle, Live-TV, EPG, Timer, Aufnahmewiedergabe, Aufnahmebearbeitung, Schnitt und lokale Einstellungen. Suchtimer bleiben bei epgsearch. Vorhandene native VDR-/Plugin-Menüs und deren Aktionslogik verwenden und optisch integrieren; keine HTTP-Migration.
 - Suite-Core-Owner: zentrale Suche, Metadaten, Cover/Fanart, Mitwirkende, Serienzuordnung, Empfehlungen und Historie. Media Tools bleiben bis zu neuer Freigabe im Webfrontend. Nur die hierfür erforderlichen bestehenden Public-v1-/SSE-Verträge integrieren; tatsächliche Vertragslücken beim jeweiligen Owner schließen. Ein entfernter Core-Daemon ist als Suite-Dienst zulässig, nicht als Remote-Wiedergabe-/Timer-Backend.
-- HbbTV/Teletext bleiben bei vorhandenen Plugins, Musik bei mp3, Bilder bei image_next. Musik und Bilder ausschließlich in der Sidebar; bestehende Galerie und einklappbare linke Sidebar erhalten. Kein eigener Player, Remote-Streaming, Remote-Live-TV, Remote-Aufnahmewiedergabe, Remote-Timer-/Suchtimer-Verwaltung oder Fork des Ausgabeplugins.
+- HbbTV/Teletext bleiben bei vorhandenen Plugins, Musik bei mp3, Bilder bei image_next. Seit der Maintainer-Entscheidung vom 10.12.2026 zusätzlich Music-/Image-Home-Rails gemäß HOME.MEDIA; bestehende Galerie und beide Sidebar-Einstiege erhalten. Kein eigener Player, Remote-Streaming, Remote-Live-TV, Remote-Aufnahmewiedergabe, Remote-Timer-/Suchtimer-Verwaltung oder Fork des Ausgabeplugins.
 - Cover-Auswahl/-Editor einschließlich alternativer Kandidatenposter bleibt ausschließlich im Webfrontend; SuiteOSD zeigt kanonische Cover lesend, mit neutralem No-Artwork-Fallback bei fehlenden Bildern und vorhandener SSE-Invalidierung. Die lesende Bildergalerie bleibt erhalten.
 - Bestehendes Geräte-Pairing, Rechtevergabe im Webfrontend, automatische Anmeldung und SSE vor Polling bleiben unverändert. Native Bedienung ist nicht von einer Core-Verbindung abhängig.
 
@@ -530,7 +548,7 @@ Basis: Core main `79c7f859bea5a26cb6519754204283b3579dfa51`; SuiteOSD main vor d
 
 - Home-Readback-Korrektur: je Aufnahme/Revision bereits versuchte explizite Artwork-IDs merken; History ohne ID verwendet vorhandene kanonische Pixel, während alte Rails auf SSE-Readback warten keine unnötige erneute Bildabfrage. Keine Wiederholung derselben fehlerhaften ID in einem unveränderten Readback. Verzeichnis-Paging bricht bei vollständig wiederholter Seite ab und behält vorherigen gültigen Zustand; HTTP-Regression prüft zwei identische Seiten trotz `hasMore`. CI NOT_VERIFIED.
 
-- Verbindliche Umfangskorrektur (Maintainer 07.12.2026): Musik- und Bilder-Rails entfallen aus der SuiteOSD-Home-Roadmap, nicht aus Webfrontend oder Addons. Musik als zusätzlicher Sidebar-Eintrag startet natives `mp3` (`hotzenplotz5/vdr-plugin-mp3`, `master`, `mp3.c::cPluginMp3::MainMenuAction`); Bilder behalten bestehenden `image_next`-Service-/Galeriepfad. Beide Glyph-Pfade, Sidebar-Geometrie und Navigation angepasst; keine neuen API-Zugriffe, Polls, Berechtigungen oder Player. Bestehende Navigation-/Artwork-Tests erweitert. CI und reale Plugin-Menüübergabe noch NOT_VERIFIED. Die zuvor als offen genannten Musik-/Bilder-Rails sind damit bewusst aus dem Scope genommen.
+- Historische Umfangskorrektur (Maintainer 07.12.2026; durch HOME.MEDIA am 10.12.2026 hinsichtlich Home-Rails abgelöst): Musik- und Bilder-Rails entfallen aus der SuiteOSD-Home-Roadmap, nicht aus Webfrontend oder Addons. Musik als zusätzlicher Sidebar-Eintrag startet natives `mp3` (`hotzenplotz5/vdr-plugin-mp3`, `master`, `mp3.c::cPluginMp3::MainMenuAction`); Bilder behalten bestehenden `image_next`-Service-/Galeriepfad. Beide Glyph-Pfade, Sidebar-Geometrie und Navigation angepasst; keine neuen API-Zugriffe, Polls, Berechtigungen oder Player. Bestehende Navigation-/Artwork-Tests erweitert. CI und reale Plugin-Menüübergabe noch NOT_VERIFIED. Die zuvor als offen genannten Musik-/Bilder-Rails sind damit bewusst aus dem Scope genommen.
 
 - API-v1-Detailprojektion: persistiertes `metadata.state` und optionales `settled` unterscheiden noch nicht abschließend ermittelte Daten von fehlenden/teilweisen Metadaten; Ladeplatzhalter und leere Cast-Liste entsprechend beschriften. Aktueller kanonischer Detailtitel vor älterem Compact-Card-Titel; Aufnahmedauer nur bei `durationKnown`, Erstsendungsdatum als Jahresfallback, Originaltitel/Tagline als sekundäre Zeile, deutsche Anzeige häufiger Cast-Rollen ohne Änderung der Identität. Cast-Fokus nach verkürztem Readback begrenzen; UTF-8-sichere Textkürzung. Keine neue Abfrage. HTTP-/Modelltests erweitert, CI NOT_VERIFIED. Seriencover-Vertragslücke präzisiert: Web `loadSeriesCoverSettings` nutzt `/api/backends/{backendId}/settings/series-artwork`, `publicGroupKey`/`seriesCoverGroupKeys` sind nur Zuordnungsaliase. Public-v1 Recording-Artwork-Vertrag enthält keine Gruppen-Cover-Referenz für diese manuelle Auswahl; noch beim Core-Owner zu ergänzen, keine private Browserroute in SuiteOSD.
 
