@@ -114,3 +114,8 @@ Diagnose. Bestehende Timing-/Replay-Tests laufen ohne Bildpuffer weiter.
 Noch kein pixelgenauer Baseline-Vergleich: relative EPG-/Uhrzeiten und
 Schriften/Artwork müssen für eine reproduzierbare Freigabereferenz fixiert
 werden; Bildschirmbilder sind keine reale TV-Abnahme.
+
+Der visuelle Test verwendet zusätzlich eigene abstrakte SVG-Testlogos,
+keine echten Senderlogos. Jede Auflösung enthält eine HTML-Galerie
+(`index.html`) mit Links auf die unverkleinerten PNGs. Das Manifest enthält
+auch einen etwaigen Abbruchgrund; bereits erzeugte Bilder bleiben erhalten.

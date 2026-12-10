@@ -5,6 +5,7 @@ The fixture's held response simulates a slow API; no production timers/keys are 
 import argparse
 import collections
 import hashlib
+import html
 import http.server
 import json
 import os
@@ -243,6 +244,28 @@ def measure(mode):
         (folder/name).mkdir(parents=True,exist_ok=True)
     for name in ("sources.conf","channels.conf"):
         shutil.copyfile(vdr/name, config/name)
+    visual_rows=[]
+    if shots:
+        logo_dir=folder/"logos"
+        logo_dir.mkdir(exist_ok=True)
+        for line in (config/"channels.conf").read_text().splitlines():
+            if not line or line.startswith(":"): continue
+            fields=line.split(":")
+            if len(fields)!=13 or fields[3]!="S19.2E": continue
+            ident=f"{fields[3]}-{fields[10]}-{fields[11]}-{fields[9]}"
+            if fields[12]!="0": ident+="-"+fields[12]
+            name=fields[0].split(";")[0]
+            visual_rows.append((ident,name))
+            # Own abstract test logos, not real broadcast brand artwork.
+            base=" ".join(name.split(",")[0].lower().replace("/","~").split())
+            if base and ".." not in base and "\\" not in base:
+                n=len(visual_rows)
+                color=("145f98","036b76","764293","8b5332")[n%4]
+                (logo_dir/(base+".svg")).write_text(
+                    f'<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90" viewBox="0 0 160 90">'
+                    f'<rect width="160" height="90" rx="8" fill="#{color}"/>'
+                    f'<text x="80" y="58" font-family="sans-serif" font-size="37" text-anchor="middle" fill="white">TV {n:02d}</text></svg>')
+            if len(visual_rows)>=24: break
     (config/"svdrphosts.conf").write_text("127.0.0.1\n")
     # Optional genuine native recording scan; no actual media is played.
     for i in range(args.recordings):
@@ -273,7 +296,10 @@ def measure(mode):
     if search_owner_fixture: command.extend(["-P","epgsearch"])
     env={**os.environ,"LC_ALL":"C.UTF-8","VDR_SUITEOSD_TIMING":mode,"SUITEOSD_TEST_SIZE":args.size}
     env.pop("SUITEOSD_SCREENSHOT_DIR",None)
-    if shots: env["SUITEOSD_SCREENSHOT_DIR"]=str(shots)
+    if shots:
+        env["SUITEOSD_SCREENSHOT_DIR"]=str(shots)
+        env["VDR_SUITE_CHANNEL_LOGO_ROOT"]=str(logo_dir)
+        env.pop("VDR_SUITE_CHANNEL_LOGO_CACHE",None)
     process=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                              text=True,errors="replace",bufsize=1,env=env)
     cv=threading.Condition()
@@ -336,16 +362,7 @@ def measure(mode):
         titles=("Morgenmagazin","Natur und Reisen","Wissenschaft heute",
                 "Krimi am Vormittag","Kultur und Gesellschaft","Nachrichten",
                 "Die Geschichte Europas – eine Reise durch die Jahrhunderte")
-        rows=[]
-        for line in (config/"channels.conf").read_text().splitlines():
-            if not line or line.startswith(":"): continue
-            fields=line.split(":")
-            if len(fields)!=13 or fields[3]!="S19.2E": continue
-            ident=f"{fields[3]}-{fields[10]}-{fields[11]}-{fields[9]}"
-            if fields[12]!="0": ident+="-"+fields[12]
-            name=fields[0].split(";")[0]
-            rows.append((ident,name))
-            if len(rows)>=24: break
+        rows=visual_rows
         assert len(rows)>=7,rows
         fixture=[]
         for i,(ident,name) in enumerate(rows):
@@ -366,6 +383,18 @@ def measure(mode):
                   "fixture_time":now,"fixture":"synthetic native EPG / Core / conflict-owner","screenshots":[]}
         def save_manifest():
             (shots/"manifest.json").write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+"\n")
+            cards=[]
+            for item in sorted(manifest["screenshots"],key=lambda x:x["file"]):
+                name=html.escape(item["file"],quote=True)
+                cards.append(f'<figure><a href="{name}"><img src="{name}" loading="lazy" alt="{name}"></a><figcaption>{name}</figcaption></figure>')
+            (shots/"index.html").write_text(
+                '<!doctype html><meta charset="utf-8"><title>SuiteOSD native screenshots</title>'
+                '<style>body{font:16px sans-serif;background:#101722;color:#e8eef5;margin:24px}'
+                'main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(520px,100%),1fr));gap:20px}'
+                'figure{margin:0}img{width:100%;height:auto;background:#202632}figcaption{padding:8px 0}</style>'
+                f'<h1>Native SuiteOSD · {args.size}</h1><p>Synthetische Testdaten · {html.escape(manifest["source_commit"])}</p>'
+                '<p>PNG anklicken für Originalauflösung. Live-TV ist nicht Teil des OSD-Puffers.</p>'
+                '<main>'+''.join(cards)+'</main><p><a style="color:#9ad5ff" href="manifest.json">Manifest</a></p>')
         def snap(name,expected):
             deadline=time.monotonic()+15
             while True:
@@ -386,8 +415,6 @@ def measure(mode):
             start=cursor()
             assert svdrp("PLUG suiteosd MAIN")==250
             stage("first_flush",start)
-        def close_home():
-            start=cursor();key("Back");stage("close_end",start)
         save_manifest()
         try:
             visual_home()
@@ -399,14 +426,12 @@ def measure(mode):
             key("Blue");snap("02c-epg-als-naechstes","next")
             key("Blue");snap("05-senderprogramm","schedule")
             key("0");snap("12-sendergruppen","groups")
-            key("Back");snap("05-senderprogramm","schedule")
+            key("Back");snap("05b-senderprogramm-nach-gruppen","schedule")
             key("Ok");snap("06-sendungsdetails","details")
             key("Red");snap("07-timer-anlegen","confirm")
-            key("Green");snap("08-timer-editor","editor")
-            assert svdrp("HITK Back")==250
-            # Return path is deliberately the actual native editor handoff.
-            snap("06b-sendungsdetails-nach-editor","details")
-            key("Back");key("Back")
+            # Capture the other views before exercising the editor handoff,
+            # which is an independent integration risk.
+            key("Back");key("Back");key("Back")
             # Home's native recording and search entries.
             key("Recordings");snap("11-aufnahmen","recordings")
             key("Back")
@@ -418,7 +443,18 @@ def measure(mode):
             key("Up")
             for _ in range(4):key("Down")
             key("Yellow");snap("13-timerkonflikte","conflicts")
+            assert svdrp("HITK Back")==250
+            visual_home()
+            key("Green");snap("03b-epg-vor-editor","horizontal")
+            key("Record");snap("07b-timer-vor-editor","confirm")
+            key("Green");snap("08-timer-editor","editor")
+            assert svdrp("HITK Back")==250
+            # Return path is deliberately the actual native editor handoff.
+            snap("06b-sendungsdetails-nach-editor","details")
             assert svdrp("LSTT ID")==550,"visual fixture unexpectedly created a timer"
+        except Exception as error:
+            manifest["error"]=str(error)
+            raise
         finally:
             save_manifest()
         print(f"NATIVE_SCREENSHOT_SET PASS {args.size} {len(manifest['screenshots'])} captures",flush=True)

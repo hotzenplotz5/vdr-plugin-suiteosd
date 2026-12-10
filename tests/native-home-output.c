@@ -18,7 +18,7 @@
 #include <vector>
 #include <string>
 #include <png.h>
-#include <cctype>
+#include <utility>
 class TestDevice final : public cDevice {
 public:
     bool HasDecoder() const override {return true;}
@@ -70,7 +70,8 @@ class TestOsd final : public cOsd {
             else if(starts("Als nächstes"))pendingScreen="next";
         }
         if(at(154,110)&&eq("Aufnahmen, EPG und Personen"))pendingScreen="search";
-        if(at(157,108)&&eq("a"))pendingScreen="results";
+        if(at(157,108)&&eq("a"))pendingScreen="search-pending";
+        if(at(1080,192)&&std::strstr(s," Treffer"))pendingScreen="results";
         if(eq("Edit timer"))pendingScreen="editor";
         if(eq("Fixture native conflicts"))pendingScreen="conflicts";
     }
@@ -116,6 +117,13 @@ public:
     void SetActive(bool on) override {
         cOsd::SetActive(on);
         if(!on&&lastVisualOsd==this)lastVisualOsd=nullptr;
+        if(on&&visualDir&&!frame.empty()&&!screen.empty())lastVisualOsd=this;
+    }
+
+    void DrawRectangle(int x1,int y1,int x2,int y2,tColor color) override {
+        if(visualDir&&x1==0&&y1==0&&x2>=Width()-1&&y2>=Height()-1)
+            pendingScreen="unknown";
+        cOsd::DrawRectangle(x1,y1,x2,y2,color);
     }
 
     // SVDRP is handled by the test VDR main loop. No filesystem writes
