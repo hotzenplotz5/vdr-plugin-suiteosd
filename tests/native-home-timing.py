@@ -447,6 +447,17 @@ def measure(mode):
             stage("fixture_visual_home_program",visual_start)
             snap("01-home","home")
             key("Green");snap("03-epg-horizontal","horizontal")
+            # Exercise a real group change against the fixture's native VDR
+            # channels.conf (ARD und ZDF contains exactly two channels).
+            before_group_channel=svdrp_reply("CHAN")
+            key("0");key("Down");key("Down")
+            snap("12b-sendergruppen-ard-zdf","groups-ard-zdf")
+            key("Ok")
+            snap("03c-epg-horizontal-gruppe","horizontal-ard-zdf")
+            assert svdrp_reply("CHAN")==before_group_channel
+            print("NATIVE_VISUAL_GROUP PASS two-channel filter and unchanged tuned channel",flush=True)
+            # Restore a fresh all-channel timeline for the remaining views.
+            key("Back");key("Green")
             key("Blue");snap("04-epg-vertikal","vertical")
             key("Blue");snap("02-epg-jetzt-und-gleich","live")
             key("Blue");snap("02b-epg-laeuft-jetzt","now")
