@@ -9,6 +9,15 @@
 int main()
 {
     using namespace suiteosd;
+    const auto logoRoots = ChannelLogoRoots();
+    const auto artworkRoots = ChannelLogoRoots(true);
+    const std::string publicRoot = "/usr/share/vdr-suite-artwork";
+    const auto publicIt = std::find(artworkRoots.begin(), artworkRoots.end(), publicRoot);
+    const auto legacyIt = std::find(artworkRoots.begin(), artworkRoots.end(), "/var/cache/vdr-suite/channel-logos");
+    assert(publicIt != artworkRoots.end() && publicIt < legacyIt);
+    auto legacyRoots = artworkRoots;
+    legacyRoots.erase(legacyRoots.begin() + (publicIt-artworkRoots.begin()));
+    assert(legacyRoots == logoRoots);
     assert(NormalizeLogoName("  Das Erste  HD  ") == "das erste hd");
     assert(NormalizeLogoName("NDR / HH") == "ndr ~ hh");
     std::vector<std::string> names;

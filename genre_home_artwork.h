@@ -58,7 +58,7 @@ inline Artwork GenreSpriteCell(const Artwork &sprite,int cell) {
     return out;
 }
 inline Artwork ReadGenreHomeArtwork(const GenreHomeAsset &asset,int w,int h,
-        const std::vector<std::string> &roots=ChannelLogoRoots()) {
+        const std::vector<std::string> &roots=ChannelLogoRoots(true)) {
     if(w<1||h<1||w>1024||h>1024)return {};
     const std::string prefix=asset.music?"music-genre-":"recording-genre-";
     const std::string fallback=asset.music?"generic":"unclassified";

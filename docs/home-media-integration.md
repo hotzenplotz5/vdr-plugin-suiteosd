@@ -89,3 +89,14 @@ Core SVGs. Artwork identity is the motif, not a catalog tag: e.g. Dance Hall and
 Dancehall share pixels while preserving their separate card/action identities.
 No database/HTTP requests are added. The exact target-host SVG failure is not yet
 established; native runtime composition and physical TV acceptance remain distinct.
+
+## Public genre asset access (11.12.2026)
+
+Real yaVDR: both legacy parent directories are root:root 0700, eight reads
+as vdr failed EACCES; the unchanged native decoder passed all 57 original
+individual SVGs as root. The Core installs the same originals under
+`/usr/share/vdr-suite-artwork/vdr-suite-brand` (public read-only assets).
+SuiteOSD searches this root after explicit environment overrides and before
+legacy defaults for genre artwork only. No change to private directory modes,
+network requests, artwork cache or normal channel-logo lookup. Real rail
+rendering after installing the candidate remains NOT_VERIFIED.
