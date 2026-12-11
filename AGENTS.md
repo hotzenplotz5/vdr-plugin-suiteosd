@@ -232,6 +232,58 @@ Plugin-Service-Mechanismen sind davon zu unterscheiden.
 - Vendor-/Service-Header nur mit belegter Upstream-Provenienz und Lizenz.
   Gemeinsame Service-ABI-Änderungen gegen beide tatsächlichen Owner prüfen.
 
+## Verbindlich: Geschwindigkeit hat Vorrang bei Rails, Artwork und Metadaten (11.12.2026)
+
+**Maintainer-Anordnung: Jede neue oder geänderte Rail mit Bildern, Metadaten,
+Datenbank-, Plugin- oder API-Abfragen muss schnell reagieren und ihren
+tatsächlichen Inhalt schnell anzeigen. Geschwindigkeit und flüssige Bedienung
+haben Vorrang vor Vollständigkeit des initialen Ladeumfangs. Bereits erreichte
+Performance-Verbesserungen dürfen durch neue Rails oder Artwork-Fixes nicht
+wieder verloren gehen.**
+
+- Vor Änderungen die vorhandenen Performance-Verträge, Messwerte, produktiven
+  Ladepfade, Worker, Caches und Regressionstests des betroffenen Frontends
+  ermitteln und wiederverwenden. Keine bereits optimierte Architektur durch
+  einen zweiten Abruf-, Scan-, Cache-, Artwork- oder Metadatenpfad ersetzen.
+  Vorhandene Originalbilder und SVGs vom zuständigen Owner verwenden; nur die
+  technisch notwendige Dekodierung/Skalierung für die Darstellung durchführen.
+- Die Oberfläche und Fernbedienung dürfen niemals auf Datenbank, Netzwerk,
+  Dateisystem, Plugin-Service, Bilddekodierung oder Metadatenanreicherung
+  warten. Erste sichtbare Inhalte und Fokus sofort aus vorhandenen gültigen
+  Daten darstellen; fehlende Inhalte unabhängig und progressiv nachladen.
+  Ein Platzhalter allein ist kein Nachweis schneller Inhaltsanzeige.
+- Sichtbare/fokussierte Karten zuerst, übrige Karten bedarfsgerecht; nur
+  begrenztes angrenzendes Prefetching. Keine Vollkatalog-Abfragen, N+1-
+  Detailabfragen pro Karte oder wiederholten Scans beim Öffnen, Scrollen,
+  Fokuswechsel oder Redraw. Bestehende kompakte Projektionen, indizierte
+  Abfragen und Batch-/Paging-Verträge nutzen. Arbeits- und Abrufumfang müssen
+  vom sichtbaren Bedarf statt von der gesamten Bibliotheksgröße abhängen.
+- Identische gleichzeitig angeforderte Daten/Bilder zusammenführen, gültige
+  Cache-Einträge wiederverwenden, gezielt ereignisgesteuert invalidieren.
+  Bereits angezeigte und weiterhin zulässige Daten bei vorübergehenden
+  Fehlern behalten. Keine pauschale Cache-Löschung, zyklische Neuabfragen,
+  Retry-Stürme, unbeschränkte Worker-Warteschlangen oder Wiederholung
+  unveränderter Dekodierungen. Langsame oder defekte Quellen dürfen andere
+  Rails, Artwork-Worker und die Navigation nicht ausbremsen. Bestehende
+  Autorisierung und Kontexttrennung bleiben unverändert.
+- Für jede betroffene Rail den bisherigen Stand mit dem neuen Kandidaten
+  unter vergleichbaren Bedingungen messen: kalt und warm, Eingabe bis
+  sichtbare Fokusreaktion, erste echte Daten/Bilder, sichtbare Rail bis
+  vollständigem Inhalt (soweit vorhanden), Anzahl der API-/Service-/DB-
+  Abfragen, Cache-Treffer, Dekodierungen und Worker-Wartezeiten. Auch die
+  zuvor optimierten, unveränderten Rails bei gleichzeitig aktiven neuen
+  Rails prüfen; realistische Bibliotheksgröße, schneller Fokuswechsel und
+  langsame/fehlerhafte Quelle berücksichtigen. Vorhandene Mess- und
+  Regressionstest-Infrastruktur nutzen; keine neue Testplattform erfinden.
+- Keine nachgewiesene Performance-Regression als fertige Lösung abnehmen.
+  Bei Verschlechterung Ursache im produktiven Pfad beheben und erneut gegen
+  die bisherige Referenz messen. Unit-/Mock-/CI-Ergebnisse, reale
+  Inhaltsanzeige und reale Bedienlatenz getrennt ausweisen; fehlende reale
+  Messwerte ausdrücklich als NOT_VERIFIED kennzeichnen. Keine erfundenen
+  Millisekundenwerte oder pauschalen Grenzwerte. Dies ist eine verbindliche
+  Entwicklungs- und Abnahmevorgabe, keine zusätzliche Laufzeit-, Zugriffs-,
+  Installations- oder CI-Sperre.
+
 ## 7. Funktionsparität und tatsächliche Abnahme
 
 - Bewährtes Webfrontend bleibt funktionaler und optischer Mindestmaßstab im
