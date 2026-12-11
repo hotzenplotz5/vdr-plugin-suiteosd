@@ -1,5 +1,6 @@
 #include <algorithm>
 #include "../home_layout.h"
+#include "../genre_home_artwork.h"
 #include "../home_perf.h"
 #include "../scraper_detail.h"
 #include "../web_palette.h"
@@ -165,6 +166,37 @@ class TestOsd final : public cOsd {
     std::array<tColor,7> moviePixels{};
     std::array<bool,7> movieKnown{};
     bool movieReported=false;
+    struct GenrePixelProbe {
+        std::array<int,2> x{},y{};
+        std::array<tColor,2> expected{},actual{};
+        std::array<bool,2> known{};
+        bool ready=false,reported=false;
+    };
+    std::array<GenrePixelProbe,2> genreProbes;
+    bool genrePrepared=false;
+    void prepareGenreProbes(){
+        if(genrePrepared)return;
+        genrePrepared=true;
+        if(!std::getenv("SUITEOSD_TEST_GENRE_PIXELS"))return;
+        using HL=suiteosd::HomeLayout;
+        const auto X=[&](int n){return n*Width()/1600;};
+        const auto Y=[&](int n){return n*Height()/900;};
+        const int x=HL::cardX(0),top=HL::headingY(HL::rows-1)+HL::titleHeight;
+        for(int i=0;i<2;++i){
+            const auto asset=i?suiteosd::MusicGenreHomeMotif("Fixture genre"):suiteosd::GenreHomeMotif("drama");
+            const auto art=suiteosd::ReadGenreHomeArtwork(asset,X(HL::posterW),Y(i?HL::posterW:HL::posterH));
+            if(!art.valid())continue;
+            auto &probe=genreProbes[i];
+            const int left=X(x)+(X(HL::cardWidth)-art.width)/2;
+            const int originY=i?Y(top)+(Y(HL::cardWidth)-art.height)/2:Y(top+1);
+            for(int j=0;j<2;++j){
+                const int ax=art.width*(j+1)/3,ay=art.height/2;
+                probe.x[j]=left+ax;probe.y[j]=originY+ay;
+                probe.expected[j]=art.argb[size_t(ay)*art.width+ax];
+            }
+            probe.ready=true;
+        }
+    }
 public:
     TestOsd(int x,int y,uint level):cOsd(x,y,level){}
     ~TestOsd() override {if(lastVisualOsd==this)lastVisualOsd=nullptr;}
@@ -300,6 +332,7 @@ public:
         }
     }
     void Flush() override {
+        prepareGenreProbes();
         std::array<tColor,4> replayPixels{};
         std::array<bool,4> replayKnown{};
         std::array<tColor,4> epgKeys{};
@@ -334,6 +367,16 @@ public:
                                 const auto offset=(size_t(y-r.Y())*r.Width()+x-r.X())*sizeof(tColor);
                                 std::memcpy(&epgKeys[i],memory->Data()+offset,sizeof(tColor));
                                 epgKnown[i]=true;
+                            }
+                        }
+                    }
+                    for(auto &probe:genreProbes)if(probe.ready&&!probe.reported){
+                        for(int j=0;j<2;++j){
+                            const int x=probe.x[j],y=probe.y[j];
+                            if(x>=r.X()&&x<r.X()+r.Width()&&y>=r.Y()&&y<r.Y()+r.Height()){
+                                const auto offset=(size_t(y-r.Y())*r.Width()+x-r.X())*sizeof(tColor);
+                                std::memcpy(&probe.actual[j],memory->Data()+offset,sizeof(tColor));
+                                probe.known[j]=true;
                             }
                         }
                     }
@@ -383,6 +426,13 @@ public:
                     int(replayKnown[0]),int(replayKnown[1]),int(replayKnown[2]),int(replayKnown[3]));
                 replayFixtureDiagnostic+=std::string(diagnostic).substr(0,std::strlen(diagnostic)-1)+"; ";
                 std::fputs(diagnostic,stderr);
+            }
+        }
+        for(int i=0;i<2;++i){
+            auto &probe=genreProbes[i];
+            if(probe.ready&&!probe.reported&&probe.known[0]&&probe.known[1]&&probe.actual==probe.expected){
+                suiteosd::homeTrace(i?"fixture_music_genre_pixels":"fixture_film_genre_pixels");
+                probe.reported=true;
             }
         }
         if(!movieReported){

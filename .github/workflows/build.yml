@@ -195,6 +195,14 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+      - uses: actions/checkout@v4
+        if: matrix.vdr == '2.8.4'
+        with:
+          repository: hotzenplotz5/vdr-suite
+          ref: a9564dba02c57c8ac36b409f0c4db67fbca27ff2
+          path: shared-genre-assets
+          sparse-checkout: web/frontend/assets
+          persist-credentials: false
       # Diagnostic only: reuse the just-built plugin, no mandatory new check.
       - name: Native Home dispatch A/B timing (non-gating diagnostic)
         if: matrix.vdr == '2.8.4'
@@ -207,7 +215,7 @@ jobs:
           api=$(sed -n 's/^#define APIVERSION[[:space:]]*"\([^"]*\)".*/\1/p' upstream/vdr/config.h)
           test -n "$api"
           cp libvdr-suiteosd.so "$RUNNER_TEMP/suiteosd-native-lib/libvdr-suiteosd.so.$api"
-          g++ -std=c++17 -shared -fPIC -pthread -Iupstream/vdr/include -o "$RUNNER_TEMP/suiteosd-native-lib/libvdr-suiteosdtestoutput.so.$api" tests/native-home-output.c -lpng
+          g++ -std=c++17 -shared -fPIC -pthread -Iupstream/vdr/include $(pkg-config --cflags librsvg-2.0) -o "$RUNNER_TEMP/suiteosd-native-lib/libvdr-suiteosdtestoutput.so.$api" tests/native-home-output.c artwork_decode.c $(pkg-config --libs librsvg-2.0) -lpng -ljpeg -lwebp
           g++ -std=c++17 -shared -fPIC -pthread -Iupstream/vdr/include -o "$RUNNER_TEMP/suiteosd-native-lib/libvdr-epgsearch.so.$api" tests/native-epgsearch-owner.c
           g++ -std=c++17 -shared -fPIC -pthread -Iupstream/vdr/include -o "$RUNNER_TEMP/suiteosd-native-lib/libvdr-mp3.so.$api" tests/native-mp3-owner.c
           status=0
@@ -217,6 +225,9 @@ jobs:
           # Independent of the existing replay/Home timing diagnostics.
           python3 tests/native-home-timing.py upstream/vdr "$RUNNER_TEMP/suiteosd-native-lib" "$RUNNER_TEMP/suiteosd-native-home" --recordings 1 --epg-only || status=1
           python3 tests/native-home-timing.py upstream/vdr "$RUNNER_TEMP/suiteosd-native-lib" "$RUNNER_TEMP/suiteosd-native-home" --recordings 1 --music-only || status=1
+          mkdir -p "$RUNNER_TEMP/suiteosd-genre-artwork"
+          ln -s "$GITHUB_WORKSPACE/shared-genre-assets/web/frontend/assets" "$RUNNER_TEMP/suiteosd-genre-artwork/vdr-suite-brand"
+          SUITEOSD_GENRE_ARTWORK_ROOT="$RUNNER_TEMP/suiteosd-genre-artwork" python3 tests/native-home-timing.py upstream/vdr "$RUNNER_TEMP/suiteosd-native-lib" "$RUNNER_TEMP/suiteosd-native-home" --recordings 1 --genre-only || status=1
           exit "$status"
       - name: Native OSD visual screenshots (non-gating diagnostic)
         if: matrix.vdr == '2.8.4'

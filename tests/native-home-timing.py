@@ -31,6 +31,7 @@ parser.add_argument("--size", choices=("1280x720","1920x1080","3840x2160"),defau
 parser.add_argument("--mode", choices=("both","fast","baseline"),default="both")
 parser.add_argument("--epg-only", action="store_true",help="Independent native EPG and conflict-owner diagnostic")
 parser.add_argument("--music-only", action="store_true",help="Independent native MP3 Home/genre/play dispatch diagnostic")
+parser.add_argument("--genre-only", action="store_true",help="Actual shared film and music genre pixels on the native OSD")
 parser.add_argument("--screenshots", type=Path,help="Independent native OSD PNG export directory")
 args = parser.parse_args()
 vdr, plugins, work = (p.resolve() for p in (args.vdr, args.plugins, args.work))
@@ -335,9 +336,12 @@ def measure(mode):
              "--cachedir="+str(folder/"cache"),"--resdir="+str(folder/"resource"),"-E-",
              "-L",str(plugins),"-p",str(port),"-P","suiteosdtestoutput","-P","suiteosd"]
     if search_owner_fixture: command.extend(["-P","epgsearch"])
-    if args.music_only: command.extend(["-P","mp3"])
+    if args.music_only or args.genre_only: command.extend(["-P","mp3"])
     env={**os.environ,"LC_ALL":"C.UTF-8","VDR_SUITEOSD_TIMING":mode,"SUITEOSD_TEST_SIZE":args.size}
     env.pop("SUITEOSD_SCREENSHOT_DIR",None)
+    if args.genre_only:
+        env["VDR_SUITE_CHANNEL_LOGO_ROOT"]=os.environ["SUITEOSD_GENRE_ARTWORK_ROOT"]
+        env["SUITEOSD_TEST_GENRE_PIXELS"]="1"
     if shots:
         env["SUITEOSD_SCREENSHOT_DIR"]=str(shots)
         env["VDR_SUITE_CHANNEL_LOGO_ROOT"]=str(logo_dir)
@@ -749,6 +753,18 @@ def measure(mode):
         code, rows = svdrp_reply("PLUG suiteosdtestoutput SCRP")
         assert code == 250, rows
         print("NATIVE_SCRAPER_EPISODE_OUTPUTS PASS localized-name fallback and absent episode data",flush=True)
+        if args.genre_only:
+            core.release.set();core.detail_artwork_release.set()
+            start=cursor()
+            assert svdrp("PLUG suiteosd MAIN")==250
+            stage("first_flush",start)
+            for _ in range(8): key("Down")
+            stage("fixture_film_genre_pixels",start)
+            start=cursor()
+            for _ in range(5): key("Down")
+            stage("fixture_music_genre_pixels",start)
+            print("NATIVE_GENRE_PIXELS PASS original film and music SVGs in actual composited OSD frames",flush=True)
+            return
         if args.music_only:
             core.release.set();core.detail_artwork_release.set()
             def select_music(section):
@@ -1258,5 +1274,5 @@ def measure(mode):
             except subprocess.TimeoutExpired: process.kill();process.wait()
         reader.join(timeout=5)
         core.shutdown();core.server_close()
-for mode in (("fast",) if args.epg_only or args.music_only or args.screenshots else ("baseline","fast") if args.mode=="both" else (args.mode,)):
+for mode in (("fast",) if args.epg_only or args.music_only or args.genre_only or args.screenshots else ("baseline","fast") if args.mode=="both" else (args.mode,)):
     measure(mode)
