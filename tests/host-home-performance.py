@@ -165,6 +165,8 @@ def main():
         raise RuntimeError("Unsupported PERF response: " + status)
     restore = "ON" if "HOME_TRACE=ON" in status else "OFF"
     active = False
+    recordings_return = "NOT_TESTED"
+    music_return = "NOT_TESTED"
     def open_home():
         nonlocal active
         start = mark()
@@ -201,12 +203,54 @@ def main():
             vdr.key(key, .30)
         time.sleep(args.dwell)
 
+    def recordings():
+        # Up from the fresh hero focuses sidebar item Home. Red then
+        # opens the Suite recording browser, never confirms a timer.
+        # Right leaves sidebar focus if it was retained in the browser.
+        nonlocal recordings_return
+        vdr.key("Up", .8)
+        entry = mark()
+        vdr.key("Red", args.dwell)
+        wait(entry, lambda m: "HOME_TRACE " in m and
+             fields(m).get("stage") == "flush_end")
+        vdr.key("Right", .8)
+        back = mark()
+        vdr.key("Back")
+        wait(back, lambda m: "HOME_RAIL_FRAME " in m and
+             fields(m).get("section") == "0")
+        recordings_return = "HOME_FRAME_VERIFIED_ENTRY_INFERRED"
+        time.sleep(args.dwell)
+
+    def music():
+        nonlocal active, music_return
+        print("\nSCENARIO music-module-return", flush=True)
+        start, ident = open_home()
+        time.sleep(1)
+        leave = mark()
+        # Explicit owner command, never activate an album or playback.
+        vdr.send("PLUG mp3 MAIN")
+        wait(leave, lambda m: "HOME_PERF_ARTWORK " in m)
+        active = False
+        report(journal(start), ident, start[1])
+        time.sleep(args.dwell)
+        vdr.key("Back", .8)
+        start, ident = open_home()
+        time.sleep(args.open_wait)
+        close_home()
+        report(journal(start), ident, start[1])
+        music_return = "HOME_REOPEN_VERIFIED_OWNER_COMMAND_ACCEPTED"
+
     try:
         vdr.send("PLUG suiteosd PERF ON")
         for i in range(3):
             run("warm-open-%d" % (i+1), lambda: time.sleep(args.open_wait))
         run("navigation-during-load", rapid)
         run("scroll-all", scroll)
+        run("recordings-module-return", recordings)
+        if re.search(r"\bmp3 v", vdr.send("PLUG", 214)):
+            music()
+        else:
+            music_return = "PLUGIN_MISSING"
         for i in range(3):
             run("short-open-%d" % (i+1), lambda: time.sleep(1))
     finally:
@@ -221,8 +265,8 @@ def main():
             print("TRACE_RESTORE_FAILED", e)
         print("PHYSICAL_TV_PRESENTATION=NOT_VERIFIED")
         print("COLD_AFTER_VDR_START=NOT_TESTED")
-        print("RECORDINGS_RETURN=NOT_TESTED")
-        print("MUSIC_RETURN=NOT_TESTED")
+        print("RECORDINGS_RETURN=" + recordings_return)
+        print("MUSIC_RETURN=" + music_return)
 
 
 if __name__ == "__main__":
