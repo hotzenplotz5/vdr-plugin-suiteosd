@@ -70,8 +70,7 @@ inline Artwork ReadGenreHomeArtwork(const GenreHomeAsset &asset,int w,int h,
             return art;
         }
     }
-    // A restrained colour field, not a substitute movie poster.
-    Artwork out{w,h,std::vector<uint32_t>(size_t(w)*h,asset.matte)};
-    return CoverHomePoster(std::move(out),w,h,0);
+    // Do not cache a fabricated colour field as a successful SVG decode.
+    return {};
 }
 }

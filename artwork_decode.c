@@ -10,7 +10,6 @@
 #include <png.h>
 #include <cairo.h>
 #include <librsvg/rsvg.h>
-#include <gdk-pixbuf/gdk-pixbuf.h>
 #include <webp/decode.h>
 #include <cmath>
 #include <memory>
@@ -101,12 +100,13 @@ bool LoadJpeg(const std::string &path, int maxWidth, int maxHeight, RawImage &re
     return fp && DecodeJpeg(fp.get(),nullptr,maxWidth,maxHeight,result);
 }
 
-bool LoadPng(const std::string &path, RawImage &result)
+bool DecodePng(const std::string *path,const std::string *memory,RawImage &result)
 {
     png_image image{};
     image.version = PNG_IMAGE_VERSION;
-    if (!png_image_begin_read_from_file(&image, path.c_str()))
-        return false;
+    const bool opened=memory?png_image_begin_read_from_memory(&image,memory->data(),memory->size()):
+        png_image_begin_read_from_file(&image,path->c_str());
+    if(!opened){png_image_free(&image);return false;}
 
     const size_t width = image.width;
     const size_t height = image.height;
@@ -248,7 +248,7 @@ Artwork LoadArtwork(const std::string &path, int maxWidth, int maxHeight)
     RawImage raw;
     bool ok = false;
     if (n >= 8 && png_sig_cmp(magic, 0, 8) == 0)
-        ok = LoadPng(path, raw);
+        ok = DecodePng(&path,nullptr,raw);
     else if (n >= 2 && magic[0] == 0xff && magic[1] == 0xd8)
         ok = LoadJpeg(path, maxWidth, maxHeight, raw);
     if (!ok) {
@@ -262,8 +262,8 @@ Artwork LoadArtwork(const std::string &path, int maxWidth, int maxHeight)
     return result;
 }
 
-// GdkPixbuf is already part of the librsvg image stack. Accept only the
-// Public-v1 binary formats and keep the decoded result thumbnail-sized.
+// Use linked native decoders for Public-v1 binary formats; keep the
+// returned artwork thumbnail-sized.
 Artwork LoadArtworkBytes(const std::string &bytes,int maxWidth,int maxHeight)
 {
     DecodePerf perf;
@@ -300,39 +300,14 @@ Artwork LoadArtworkBytes(const std::string &bytes,int maxWidth,int maxHeight)
         std::unique_ptr<unsigned char,decltype(&free)> pixels(raw.pixels,free);
         return ScaleToFit(raw,maxWidth,maxHeight);
     }
-    const char *type=png_sig_cmp(p,0,8)==0?"png":nullptr;
-    if(!type)return {};
-    GError *error=nullptr;
-    auto *loader=gdk_pixbuf_loader_new_with_type(type,&error);
-    if(error){g_error_free(error);error=nullptr;}
-    if(!loader)return {};
-    struct Size {int w,h;bool valid=true;} size{maxWidth,maxHeight};
-    g_signal_connect(loader,"size-prepared",G_CALLBACK(+[](GdkPixbufLoader *l,int w,int h,gpointer u){
-        auto &s=*static_cast<Size*>(u);
-        if(w<=0||h<=0){s.valid=false;return;}
-        const double scale=std::min({1.0,double(s.w)/w,double(s.h)/h});
-        gdk_pixbuf_loader_set_size(l,std::max(1,int(w*scale)),std::max(1,int(h*scale)));
-    }),&size);
-    const bool written=gdk_pixbuf_loader_write(loader,p,bytes.size(),&error);
-    if(error){g_error_free(error);error=nullptr;}
-    const bool closed=gdk_pixbuf_loader_close(loader,&error);
-    if(error)g_error_free(error);
-    Artwork result;
-    if(written&&closed&&size.valid)if(auto *pix=gdk_pixbuf_loader_get_pixbuf(loader)){
-        const int w=gdk_pixbuf_get_width(pix),h=gdk_pixbuf_get_height(pix);
-        const int channels=gdk_pixbuf_get_n_channels(pix),stride=gdk_pixbuf_get_rowstride(pix);
-        if(w>0&&h>0&&w<=maxWidth&&h<=maxHeight&&(channels==3||channels==4)){
-            result={w,h,std::vector<uint32_t>(size_t(w)*h)};
-            const auto *pixels=gdk_pixbuf_read_pixels(pix);
-            for(int y=0;y<h;++y)for(int x=0;x<w;++x){
-                const auto *q=pixels+y*stride+x*channels;
-                result.argb[size_t(y)*w+x]=(uint32_t(channels==4?q[3]:255)<<24)|
-                    (uint32_t(q[0])<<16)|(uint32_t(q[1])<<8)|q[2];
-            }
-        }
-    }
-    g_object_unref(loader);
-    return result;
+    if(png_sig_cmp(p,0,8)!=0)return {};
+    // The MP3 owner and Core return PNG bytes. Use the same linked libpng
+    // implementation as local files, independent of GdkPixbuf module/cache
+    // availability in the VDR service environment.
+    RawImage raw;
+    if(!DecodePng(nullptr,&bytes,raw))return {};
+    std::unique_ptr<unsigned char,decltype(&free)> pixels(raw.pixels,free);
+    return ScaleToFit(raw,maxWidth,maxHeight);
 }
 
 } // namespace suiteosd

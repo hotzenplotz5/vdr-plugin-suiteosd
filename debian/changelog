@@ -1,3 +1,11 @@
+vdr-plugin-suiteosd (0.9.54~dev) unstable; urgency=medium
+
+  * Decode owner PNG bytes with linked libpng, not runtime loader modules.
+  * Keep shared genre jobs from filling all Home poster worker slots.
+  * Report missing genre assets rather than publishing a fake successful image.
+
+ -- VDR-Suite contributors <noreply@github.com>  Fri, 11 Dec 2026 10:00:00 +0100
+
 vdr-plugin-suiteosd (0.9.53~dev) unstable; urgency=medium
 
   * Use individual shared film and music genre SVGs in Home.

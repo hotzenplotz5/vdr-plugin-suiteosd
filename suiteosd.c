@@ -76,7 +76,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.53-dev";
+static const char *VERSION = "0.9.54-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -7669,7 +7669,9 @@ private:
            timelineActive||recordingDetails||homeProgrammeDetails)return;
         // Genre illustrations use the existing bounded poster queue and local
         // installed Web artwork; no file reads on the OSD thread.
-        if(homePosterJobs.size()<suiteosd::kHomePosterWorkers&&homeCollections.empty()){
+        if(homePosterJobs.size()<suiteosd::kHomePosterWorkers&&homeCollections.empty()&&
+           std::none_of(homePosterJobs.begin(),homePosterJobs.end(),[](const auto &v){return v.first.rfind("genreart:",0)==0;})){
+            bool genreSubmitted=false;
             for(const int section:{suiteosd::Navigation::kGenres,suiteosd::Navigation::kMusicGenres}){
             const auto it=homeRails.find(section);
             if(section>=nav.firstVisibleSection&&section<nav.firstVisibleSection+HL::rows&&
@@ -7679,8 +7681,9 @@ private:
                 const int n=std::max(0,std::min(HL::visibleColumns(nav.ExpandedSidebar()),int(cards.size())-first));
                 suiteosd::HomeFocusedFirst(first,n,nav.card[section],[&](int i){
                     const auto &card=cards[i];const auto key=genrePosterKey(card);
-                    if(key.empty()||homePosterJobs.size()>=suiteosd::kHomePosterWorkers||
+                    if(genreSubmitted||key.empty()||homePosterJobs.size()>=suiteosd::kHomePosterWorkers||
                        homePosterJobs.count(key)||publicHomePosters.find(key)!=publicHomePosters.end())return;
+                    genreSubmitted=true;
                     const bool music=card.kind==suiteosd::CoreHomeCard::Kind::Music;
                     const auto asset=music?suiteosd::MusicGenreHomeMotif(card.title):suiteosd::GenreHomeMotif(card.key,card.title);
                     const auto generation=homePosterGeneration;const auto cancel=detailCancel;
@@ -7688,7 +7691,7 @@ private:
                     homePosterJobs.emplace(key,suiteosd::dispatchAsync("genre_artwork_submit",[asset,key,generation,cancel,w,h]{
                         HomePosterRead result;result.key=key;result.generation=generation;
                         if(!cancel->load())result.poster=suiteosd::ReadGenreHomeArtwork(asset,w,h);
-                        result.artStatus={result.poster.valid(),0,"Lokales Genre-Artwork"};return result;
+                        result.artStatus={result.poster.valid(),0,result.poster.valid()?"Lokales Genre-Artwork":"Genre-SVG nicht lesbar: "+asset.slug};return result;
                     },cancel));
                 });
             }
@@ -7968,6 +7971,8 @@ private:
                 suiteosd::homeTrace(result.poster.valid()?"music_artwork_ready":"music_artwork_unavailable");
                 if(!result.artStatus.ok)dsyslog("suiteosd: native music artwork: %s",result.artStatus.message.c_str());
             }
+            if(result.key.rfind("genreart:",0)==0&&!result.artStatus.ok)
+                esyslog("suiteosd: %s",result.artStatus.message.c_str());
             const auto key=result.key;
             auto old=publicHomePosters.find(key);
             if(old!=publicHomePosters.end()){

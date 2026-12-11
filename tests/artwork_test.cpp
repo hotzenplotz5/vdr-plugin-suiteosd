@@ -206,6 +206,26 @@ int main()
     auto pngBytes=suiteosd::LoadArtworkBytes(readBytes(pngPath),2,2);
     assert(pngBytes.valid()&&pngBytes.argb==png.argb);
     assert(suiteosd::LoadArtworkBytes(readBytes(pngPath),1,1).width==1);
+    // Match the native owner's 512px PNG, not just a 2px fixture. The
+    // production memory decoder must also work without loader modules.
+    png_image cover{};cover.version=PNG_IMAGE_VERSION;
+    cover.width=512;cover.height=512;cover.format=PNG_FORMAT_RGBA;
+    std::vector<unsigned char> coverPixels(512u*512u*4u);
+    for(size_t i=0;i<coverPixels.size();i+=4){
+        coverPixels[i]=static_cast<unsigned char>(i/4%251);
+        coverPixels[i+1]=static_cast<unsigned char>(i/2048%253);
+        coverPixels[i+2]=73;coverPixels[i+3]=255;
+    }
+    png_alloc_size_t coverBytes=0;
+    assert(png_image_write_to_memory(&cover,nullptr,&coverBytes,0,coverPixels.data(),0,nullptr));
+    std::string nativeCover(coverBytes,'\0');
+    assert(png_image_write_to_memory(&cover,nativeCover.data(),&coverBytes,0,coverPixels.data(),0,nullptr));
+    nativeCover.resize(coverBytes);
+    auto nativeDecoded=suiteosd::LoadArtworkBytes(nativeCover,218,218);
+    assert(nativeDecoded.valid()&&nativeDecoded.width==218&&nativeDecoded.height==218);
+    assert(nativeDecoded.argb.front()==0xFF000049u);
+    assert(!suiteosd::LoadArtworkBytes(nativeCover.substr(0,nativeCover.size()/2),218,218).valid());
+    std::printf("Native 512px PNG memory decode PASS\n");
     assert(!suiteosd::LoadArtworkBytes("invalid image bytes",2,2).valid());
     uint8_t *webp=nullptr;
     const size_t webpSize=WebPEncodeLosslessRGBA(rgba,2,2,8,&webp);
@@ -328,7 +348,7 @@ int main()
     }
     assert(!suiteosd::GenreSpriteCell(sprite,6).valid());
     const auto fallback=suiteosd::ReadGenreHomeArtwork(suiteosd::GenreHomeMotif("crime"),12,18,{});
-    assert(fallback.valid()&&fallback.width==12&&fallback.height==18);
+    assert(!fallback.valid());
     // CI stages the actual immutable Core vector assets in the installed
     // brand-directory layout. Check real librsvg output, not synthetic fixtures.
     if(const char *root=std::getenv("SUITEOSD_GENRE_ARTWORK_ROOT")){

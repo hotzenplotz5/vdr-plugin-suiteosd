@@ -68,3 +68,14 @@ immutable Core `a9564dba02c57c8ac36b409f0c4db67fbca27ff2` through the real librs
 root layout; fixture and physical TV evidence remain distinct. The code
 candidate is SuiteOSD `bf7d20718c7e20e95b7b65bb2837d4488e92bebf`; the test/workflow-only follow-up does not
 change plugin build inputs or require a new operator package build.
+
+## Installed PNG failure and shared worker correction (11.12.2026)
+
+The operator log for 0.9.53-dev confirms nonempty native artwork reaches the
+OSD decoder but is rejected; the bridge also returns existing 512px PNGs.
+Use linked libpng for both file and memory PNGs, preserving the original
+owner/cache. The exact host cause of the old loader failure is not established.
+Schedule only one local genre job at a time in the existing worker set so
+recording work can progress; missing SVGs are not successful matte images.
+No new art, requests, caches or geometry. Physical TV and latency comparison
+remain separate from automated PNG and SVG checks.
