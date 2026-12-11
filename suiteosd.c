@@ -76,7 +76,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.58-dev";
+static const char *VERSION = "0.9.59-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -5235,6 +5235,66 @@ private:
         const int count=int(data.now.size());
         return count?&data.now[HL::channelIndex(nav.card[0],offset,count)]:nullptr;
     }
+    static bool sameNativeProgramme(const Programme &a,const Programme &b){
+        return std::tie(a.channelNumber,a.channel,a.title,a.time,a.description,a.progress,
+            a.eventId,a.start,a.end,a.subtitle,a.timerScheduled)==
+            std::tie(b.channelNumber,b.channel,b.title,b.time,b.description,b.progress,
+            b.eventId,b.start,b.end,b.subtitle,b.timerScheduled);
+    }
+    static int snapshotHeroSelection(const Snapshot &snapshot,int number){
+        int index=0;
+        for(int i=0;i<int(snapshot.now.size());++i)
+            if(snapshot.now[i].channelNumber==snapshot.live.channelNumber)index=i;
+        if(number)for(int i=0;i<int(snapshot.now.size());++i)
+            if(snapshot.now[i].channelNumber==number){index=i;break;}
+        return index;
+    }
+    bool nativeSnapshotAffectsVisibleHome(const Snapshot &incoming) const {
+        const int first=nav.firstVisibleSection,columns=HL::visibleColumns(nav.ExpandedSidebar());
+        const auto visible=[&](int section){return section>=first&&section<first+HL::rows;};
+        if(visible(0)){
+            if(data.now.empty()!=incoming.now.empty()||
+                !sameNativeProgramme(data.live,incoming.live))return true;
+            if(!data.now.empty()){
+                const auto *selected=heroProgramme(0);
+                const int nextIndex=snapshotHeroSelection(incoming,selected?selected->channelNumber:0);
+                for(int offset:{-1,0,1}){
+                    const auto &old=*heroProgramme(offset);
+                    const auto &next=incoming.now[HL::channelIndex(nextIndex,offset,int(incoming.now.size()))];
+                    if(!sameNativeProgramme(old,next))return true;
+                }
+                const auto &oldNext=nav.card[0]<int(data.next.size())?data.next[nav.card[0]]:*selected;
+                const auto &nextNext=nextIndex<int(incoming.next.size())?incoming.next[nextIndex]:incoming.now[nextIndex];
+                if(!sameNativeProgramme(oldNext,nextNext))return true;
+            }
+        }
+        if(visible(1)&&!suiteosd::SameHomeVisibleRange(data.now,incoming.now,nav.firstCard[1],columns,sameNativeProgramme))return true;
+        if(visible(2)&&!suiteosd::SameHomeVisibleRange(data.next,incoming.next,nav.firstCard[2],columns,sameNativeProgramme))return true;
+        for(int s=std::max(3,first);s<first+HL::rows;++s){
+            const auto it=homeRails.find(s);
+            if((s==suiteosd::Navigation::kNew&&(it==homeRails.end()||!it->second.status.ok))||
+                (it!=homeRails.end()&&it->second.status.ok&&it->second.status.http==0)){
+                if(data.recordings.size()!=incoming.recordings.size()||
+                   !std::equal(data.recordings.begin(),data.recordings.end(),incoming.recordings.begin(),
+                   [](const Recording &a,const Recording &b){
+                       return std::tie(a.title,a.baseName,a.time,a.start,a.fileName,a.description)==
+                           std::tie(b.title,b.baseName,b.time,b.start,b.fileName,b.description);
+                   }))return true;
+                break;
+            }
+        }
+        return false;
+    }
+    void requestVisibleNativeProgrammeArtwork(){
+        // A native revision may make a previous scraper miss retryable even
+        // when the displayed programme fields did not change.
+        const int first=nav.firstVisibleSection,columns=HL::visibleColumns(nav.ExpandedSidebar());
+        for(int section:{1,2})if(section>=first&&section<first+HL::rows){
+            const auto &items=section==1?data.now:data.next;
+            for(int i=nav.firstCard[section];i<nav.firstCard[section]+columns&&i<int(items.size());++i)
+                if(i>=0)nativeHome.programme(items[i]);
+        }
+    }
     void refreshHomeSnapshot(bool initial=false,bool prepared=false){
         suiteosd::SlowScope slow("SNAPSHOT","suite_snapshot_copy",50000);
         const auto *selected=heroProgramme(0);
@@ -5244,13 +5304,7 @@ private:
             else data=Snapshot{}; // initial structure never waits on the native recording scan
         }else data=readVdrSnapshot();
         seenNativeRevision=nativeHome.snapshotRevision();
-        int index=0;
-        for(int i=0;i<int(data.now.size());++i){
-            if(data.now[i].channelNumber==data.live.channelNumber)index=i;
-        }
-        if(number)for(int i=0;i<int(data.now.size());++i)
-            if(data.now[i].channelNumber==number){index=i;break;}
-        nav.card[0]=index;nav.firstCard[0]=0;
+        nav.card[0]=snapshotHeroSelection(data,number);nav.firstCard[0]=0;
     }
     bool homeHeroVisible() const {return homeCollections.empty()&&nav.firstVisibleSection==0;}
     void drawHomeHero(int y) {
@@ -9411,17 +9465,14 @@ public:
             if(homeChanged&&osd&&!homeDashboard){draw();return osContinue;}
             if(osd&&homeCollections.empty()){
                 if(seenNativeRevision!=nativeHome.snapshotRevision()){
+                    const auto *incoming=nativeHome.snapshot();
+                    const bool repaint=!incoming||nativeSnapshotAffectsVisibleHome(*incoming);
                     refreshHomeSnapshot(false,true);
-                    // EPG/timer changes are frequent even while the user is
-                    // looking at public recording rails. Update the native
-                    // snapshot, but do not paint unchanged remote cards.
-                    bool nativeVisible=nav.firstVisibleSection<3;
-                    for(int s=std::max(3,nav.firstVisibleSection);s<nav.firstVisibleSection+HL::rows;++s){
-                        const auto it=homeRails.find(s);
-                        if((s==suiteosd::Navigation::kNew&&(it==homeRails.end()||!it->second.status.ok))||
-                           (it!=homeRails.end()&&it->second.status.ok&&it->second.status.http==0))nativeVisible=true;
+                    if(repaint)draw();
+                    else{
+                        suiteosd::homeTrace("native_snapshot_unchanged_view");
+                        requestVisibleNativeProgrammeArtwork();
                     }
-                    if(nativeVisible)draw();
                 }
                 if(loadVisibleHomeRails(true)){drawHomeFocusPanel();flushHomeOsd();}
                 prepareAdjacentHomeRails();

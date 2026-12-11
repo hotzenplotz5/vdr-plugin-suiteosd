@@ -31,6 +31,18 @@ template<class F> void HomeFocusedFirst(int first,int count,int selected,F visit
     if(visible)visit(selected);
     for(int i=first;i<first+count;++i)if(!visible||i!=selected)visit(i);
 }
+// A snapshot revision alone does not change the pixels of a visible rail.
+// Compare its bounded displayed range, including appearance/disappearance.
+template<class Sequence,class Equal> bool SameHomeVisibleRange(
+        const Sequence &a,const Sequence &b,int first,int count,Equal equal){
+    for(int col=0;col<count;++col){
+        const int i=first+col;
+        const bool hasA=i>=0&&std::size_t(i)<a.size();
+        const bool hasB=i>=0&&std::size_t(i)<b.size();
+        if(hasA!=hasB||(hasA&&!equal(a[i],b[i])))return false;
+    }
+    return true;
+}
 // A prerequisite inherits the priority of its dependent rail. Explicit
 // collections remain ahead of dashboard work.
 inline int HomeRailReadPriority(int section,int first,int rows,int focused,int dependent=-1){

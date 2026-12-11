@@ -147,6 +147,13 @@ int main()
     static_assert(!suiteosd::PreemptHomeRailRead(3,3));
     static_assert(!suiteosd::PreemptHomeRailRead(2,1));
     static_assert(!suiteosd::PreemptHomeRailRead(0,1));
+    // A changed offscreen item must not repaint the visible native rail.
+    const std::vector<int> oldRange{1,2,3,4,5},offscreenChanged{1,2,3,8,5};
+    const auto same=[](int a,int b){return a==b;};
+    assert(suiteosd::SameHomeVisibleRange(oldRange,offscreenChanged,0,3,same));
+    assert(!suiteosd::SameHomeVisibleRange(oldRange,offscreenChanged,1,3,same));
+    assert(!suiteosd::SameHomeVisibleRange(oldRange,std::vector<int>{1,2},0,3,same));
+    assert(suiteosd::SameHomeVisibleRange(oldRange,std::vector<int>{1,2,3,4,5,6},0,5,same));
     using suiteosd::HomeLayout;
     static_assert(suiteosd::HomeFallbackNeedsRefresh(true,false));
     static_assert(!suiteosd::HomeFallbackNeedsRefresh(true,true));

@@ -1,3 +1,10 @@
+vdr-plugin-suiteosd (0.9.59~dev) unstable; urgency=medium
+
+  * Refresh native snapshots without repainting unchanged visible Home rails.
+  * Retain visible scraper fallback retries and native timer state updates.
+
+ -- VDR-Suite contributors <noreply@github.com>  Fri, 11 Dec 2026 20:20:00 +0100
+
 vdr-plugin-suiteosd (0.9.58~dev) unstable; urgency=medium
 
   * Select Home rail reads after collecting visible demand.
