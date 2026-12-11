@@ -31,6 +31,19 @@ template<class F> void HomeFocusedFirst(int first,int count,int selected,F visit
     if(visible)visit(selected);
     for(int i=first;i<first+count;++i)if(!visible||i!=selected)visit(i);
 }
+// A prerequisite inherits the priority of its dependent rail. Explicit
+// collections remain ahead of dashboard work.
+inline int HomeRailReadPriority(int section,int first,int rows,int focused,int dependent=-1){
+    const auto priority=[&](int s){
+        if(s<0)return 0;
+        if(s==focused)return 1;
+        return s>=first&&s<first+rows?2:3;
+    };
+    return dependent<0?priority(section):std::min(priority(section),priority(dependent));
+}
+inline constexpr bool PreemptHomeRailRead(int active,int waiting){
+    return active==3&&waiting<3;
+}
 // Visible native work is FIFO within its priority class. A redraw is not a
 // new demand: it must neither reverse the rail nor move a queued card ahead
 // of earlier visible work. Promote background work only on its first demand.

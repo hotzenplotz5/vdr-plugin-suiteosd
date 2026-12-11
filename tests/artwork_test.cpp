@@ -135,6 +135,18 @@ int main()
         queue("now-4",true);
         assert(pending.size()==4&&pending.back().key=="now-4"&&pending.back().visible);
     }
+    // A visible recommendation promotes its offscreen Genre prerequisite.
+    // Foreground work never preempts foreground work or waits behind lookahead.
+    assert(suiteosd::HomeRailReadPriority(9,3,3,4,4)==1);
+    assert(suiteosd::HomeRailReadPriority(9,3,3,4,5)==2);
+    assert(suiteosd::HomeRailReadPriority(9,3,3,4,8)==3);
+    assert(suiteosd::HomeRailReadPriority(-1,3,3,4)==0);
+    static_assert(suiteosd::PreemptHomeRailRead(3,0));
+    static_assert(suiteosd::PreemptHomeRailRead(3,1));
+    static_assert(suiteosd::PreemptHomeRailRead(3,2));
+    static_assert(!suiteosd::PreemptHomeRailRead(3,3));
+    static_assert(!suiteosd::PreemptHomeRailRead(2,1));
+    static_assert(!suiteosd::PreemptHomeRailRead(0,1));
     using suiteosd::HomeLayout;
     static_assert(suiteosd::HomeFallbackNeedsRefresh(true,false));
     static_assert(!suiteosd::HomeFallbackNeedsRefresh(true,true));

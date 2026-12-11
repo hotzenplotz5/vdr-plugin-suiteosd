@@ -76,7 +76,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.57-dev";
+static const char *VERSION = "0.9.58-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -1775,6 +1775,16 @@ private:
     struct HomeReadback { HomeRead request; suiteosd::CoreStatus status; suiteosd::CoreHomePage page; };
     suiteosd::DispatchFuture<HomeReadback> homeReadJob,homeSeriesJob;
     std::deque<HomeRead> homeReadQueue;
+    struct HomeReadFlight {
+        HomeRead request;
+        std::shared_ptr<std::atomic<bool>> cancel;
+    };
+    HomeReadFlight homeReadFlight,homeSeriesFlight;
+    bool homeReadBatch=false;
+    void cancelHomeReads(){
+        for(auto *flight:{&homeReadFlight,&homeSeriesFlight})
+            if(flight->cancel)flight->cancel->store(true);
+    }
     struct SeriesRepairReadback {
         unsigned long requestId=0;
         suiteosd::CoreHomeCard card;
@@ -7284,34 +7294,55 @@ private:
         page.nextOffset=end;page.hasMore=end<int(cards.size());return true;
     }
 
+    int homeReadPriority(const HomeRead &request) const {
+        using N=suiteosd::Navigation;
+        using K=suiteosd::HomeKind;
+        if(request.section<0)return 0;
+        if(!homeCollections.empty()){
+            const auto &collection=homeCollections.back();
+            if((request.section==N::kSeries&&collection.kind==K::Series)||
+               (request.section==N::kFolders&&collection.kind==K::Root))return 0;
+            return 3;
+        }
+        const int dependent=request.section==N::kGenres?N::kRecommendation:
+            request.section==N::kFolders?N::kRandomFolder:-1;
+        return suiteosd::HomeRailReadPriority(request.section,nav.firstVisibleSection,
+            HL::rows,nav.section,dependent);
+    }
     void launchHomeRead(){
-        // Series inventory can require multiple pages. Keep the existing rail
-        // queue independent of its single cancellable worker.
-        auto launch=[&](auto &job,bool series){
-        if(job.valid())return;
+        if(homeReadBatch)return;
+        // Keep the existing two bounded workers. Cancel an obsolete offscreen
+        // read only when a foreground request needs that same slot. Never
+        // start another worker until its cancelled future has returned.
+        auto launch=[&](auto &job,HomeReadFlight &flight,bool series){
         auto eligible=[&](const auto &req){
             const bool bulk=req.kind==suiteosd::HomeKind::Series||req.kind==suiteosd::HomeKind::Photos||
                 (req.kind==suiteosd::HomeKind::Folders&&req.section>=0&&req.key.empty());
             return bulk==series;
         };
         const int first=nav.firstVisibleSection;
-        auto priority=[&](const auto &req){
-            if(req.section<0)return 0; // explicitly opened collection
-            if(req.section==nav.section)return 1;
-            if(req.section>=first&&req.section<first+HL::rows)return 2;
-            return 3;
-        };
+        auto priority=[&](const auto &req){return homeReadPriority(req);};
         auto it=homeReadQueue.end();
         for(auto candidate=homeReadQueue.begin();candidate!=homeReadQueue.end();++candidate)
             if(eligible(*candidate)&&(it==homeReadQueue.end()||priority(*candidate)<priority(*it)))it=candidate;
         if(it==homeReadQueue.end())return;
+        if(job.valid()){
+            if(flight.cancel&&!flight.cancel->load()&&
+               suiteosd::PreemptHomeRailRead(priority(flight.request),priority(*it))&&
+               job.wait_for(std::chrono::seconds(0))!=std::future_status::ready){
+                flight.cancel->store(true);
+                suiteosd::homeTrace("rail_cancel_obsolete");
+            }
+            return;
+        }
         auto request=std::move(*it);homeReadQueue.erase(it);
-        const auto cancel=detailCancel;
+        const auto cancel=std::make_shared<std::atomic<bool>>(false);
+        flight={request,cancel};
         const bool visible=request.section<0||(request.section>=first&&request.section<first+HL::rows);
         job=suiteosd::dispatchAsync("rail_submit",[request,cancel,visible]{
             suiteosd::homeJobRail(request.section,int(request.kind),visible,0,0,0,"rail",request.queuedNs);
             HomeReadback result;result.request=request;
-            if(request.localHistory)return result;
+            if(cancel->load()||request.localHistory)return result;
             if(request.kind==suiteosd::HomeKind::Photos){
                 result.status=suiteosd::ReadNativePhotoHome(result.page,*cancel);return result;
             }
@@ -7341,7 +7372,7 @@ private:
             return result;
         },cancel);
         };
-        launch(homeReadJob,false);launch(homeSeriesJob,true);
+        launch(homeReadJob,homeReadFlight,false);launch(homeSeriesJob,homeSeriesFlight,true);
     }
     void queueHomeRead(HomeRail &rail,int section,suiteosd::HomeKind kind,const std::string &key,int offset,bool localHistory=false){
         rail.attempted=true;rail.loading=true; // keep the existing projection visible during normal readback
@@ -7413,6 +7444,10 @@ private:
     // dependency must not starve unrelated rows further down.
     bool loadVisibleHomeRails(bool redraw=false){
         if(!homeCollections.empty())return false;
+        // Collect the entire visible demand before selecting a worker.
+        // Otherwise the first iterated rail starts before the focused rail
+        // or a higher-priority prerequisite even reaches the queue.
+        homeReadBatch=true;
         bool changed=false;
         const int first=nav.firstVisibleSection;
         for(int section=std::max(3,first);section<first+HL::rows;++section){
@@ -7427,6 +7462,8 @@ private:
                 changed=true;
             }
         }
+        homeReadBatch=false;
+        launchHomeRead();
         return changed;
     }
     // One-shot lookahead within the open Home. Existing attempted/loading
@@ -7446,9 +7483,11 @@ private:
         queueHomeRead(collection.rail,-1,collection.kind,collection.key,collection.offset,collection.localHistory);
     }
 
-    bool finishHomeRead(suiteosd::DispatchFuture<HomeReadback> &job){
+    bool finishHomeRead(suiteosd::DispatchFuture<HomeReadback> &job,HomeReadFlight &flight){
         if(!job.valid()||job.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
         auto result=job.get();
+        const bool cancelled=flight.cancel&&flight.cancel->load();
+        flight={};
         HomeRail *rail=nullptr;int *selected=nullptr,*first=nullptr;
         if(result.request.section>=0){
             auto it=homeRails.find(result.request.section);
@@ -7459,6 +7498,14 @@ private:
             rail=&collection.rail;selected=&collection.selected;first=&collection.first;break;
         }
         bool changed=false;
+        if(cancelled){
+            // Cancellation is neither an empty collection nor a transport
+            // error. Keep its previous projection and let visible demand
+            // or ordinary lookahead request a fresh result when needed.
+            if(rail){rail->loading=false;rail->attempted=false;}
+            launchHomeRead();
+            return false;
+        }
         if(rail){
             rail->loading=false;
             if(!rail->attempted){
@@ -8955,6 +9002,7 @@ public:
             suiteosd::homePerf.imageRequests.load()-startImageRequests,
             suiteosd::homePerf.apiRequests.load()-startApiRequests,cachePixelBytes());
         detailCancel->store(true);
+        cancelHomeReads();
         cancelHistoryPlay();
         searchPublicCancel->store(true);
         clearSearchThumbnails();
@@ -9098,7 +9146,7 @@ public:
         }
         bool metadataChanged=false;
         const bool profileChanged=seenHomeProfileRevision!=gProfileRevision.load();
-        if(profileChanged){seenHomeProfileRevision=gProfileRevision.load();invalidatePublicHomePosters();homeReadQueue.clear();}
+        if(profileChanged){seenHomeProfileRevision=gProfileRevision.load();invalidatePublicHomePosters();homeReadQueue.clear();cancelHomeReads();}
         if(profileChanged||seenRecordingRevision!=nativeHome.recordingRevision()){
             seenRecordingRevision=nativeHome.recordingRevision();metadataChanged=true;
             suiteosd::homeTrace("recording_revision_readback");
@@ -9162,8 +9210,8 @@ public:
             if(it!=homeRails.end())invalidateHomeRail(it->second,profileChanged);
         }
         if(base==kNone){const auto state=finishHistoryPlay();if(state!=osContinue)return state;}
-        const bool normalHomeChanged=finishHomeRead(homeReadJob);
-        const bool seriesHomeChanged=finishHomeRead(homeSeriesJob);
+        const bool normalHomeChanged=finishHomeRead(homeReadJob,homeReadFlight);
+        const bool seriesHomeChanged=finishHomeRead(homeSeriesJob,homeSeriesFlight);
         const bool seriesRepairChanged=finishSeriesRepair();
         scheduleSeriesRepair();
         const bool homeChanged=normalHomeChanged||seriesHomeChanged||seriesRepairChanged||progressScopeChanged||historyScopeChanged;

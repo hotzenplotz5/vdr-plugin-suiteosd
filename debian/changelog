@@ -1,3 +1,11 @@
+vdr-plugin-suiteosd (0.9.58~dev) unstable; urgency=medium
+
+  * Select Home rail reads after collecting visible demand.
+  * Promote recommendation prerequisites and cancel obsolete offscreen reads
+    without creating another worker or clearing a successful rail.
+
+ -- VDR-Suite contributors <noreply@github.com>  Fri, 11 Dec 2026 20:20:00 +0100
+
 vdr-plugin-suiteosd (0.9.57~dev) unstable; urgency=medium
 
   * Preserve visible native artwork FIFO order across redraws.
