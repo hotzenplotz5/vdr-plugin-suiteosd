@@ -40,3 +40,5 @@ The existing Core HTTP gate (`core/security/include/SecurityHttpGate.h`, lines 2
 ## Native runtime slice on main (11.12.2026)
 
 Four local mp3 catalog rails are wired into the existing HomeRead queue, Home collection paging, focus and square cards. Album discovery includes the library shortcut; genre selection queries native tracks with the exact genre. Native track/album/playlist playback uses MP3-CatalogPlay-v1 on the main thread. Direct catalog and artwork readbacks run on the existing worker budget; native MP3 library/scan events invalidate local music reads. No Core login or second catalog for native music. Missing covers have a local glyph. Build/CI and actual VDR/TV handoff still require evidence. Personal browser history and Image discovery are not implemented by this slice.
+
+Native runtime follow-up: compare the MP3 snapshot's library revision, not every scan-start event; retain valid visible data while refresh is pending; report a failed native play result only for the request admitted by this OSD. Native integration fixture and TV evidence still pending.

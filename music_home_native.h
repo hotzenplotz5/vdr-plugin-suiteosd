@@ -8,6 +8,8 @@
 
 namespace suiteosd {
 inline std::atomic<unsigned long> musicHomeRevision{0};
+inline uint64_t musicProviderRevision=0; // main-thread MP3 event snapshot
+inline uint64_t musicPlayRequest=0; // main-thread admission/result correlation
 inline MusicHomeRail NativeMusicRail(HomeKind k){
     switch(k){
     case HomeKind::MusicAlbums:return MusicHomeRail::Albums;

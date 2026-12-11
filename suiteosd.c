@@ -7435,6 +7435,7 @@ private:
                 };
                 const auto selection=preserve(*selected),scroll=preserve(*first);
                 rail->page=std::move(result.page);rail->status=result.status;rail->stale=false;
+                if(suiteosd::IsMusicHome(kind))suiteosd::homeTrace("music_home_rail_ready");
                 auto locate=[&](const std::string &key,int old){
                     for(int i=0;i<int(rail->page.cards.size());++i)if(rail->page.cards[i].key==key)return i;
                     return std::clamp(old,0,std::max(0,int(rail->page.cards.size())-1));
@@ -7929,7 +7930,8 @@ private:
                     const auto &art=loaded->second.poster;
                     drawCinemaImage(art,X(x)+(X(side)-art.width)/2,Y(top)+(Y(side)-art.height)/2);
                 }else {
-                    const auto glyph=suiteosd::CinematicSidebarGlyph(suiteosd::Navigation::kMusicItem,std::max(1,X(48)));
+                    auto glyph=suiteosd::CinematicSidebarGlyph(suiteosd::Navigation::kMusicItem,std::max(1,X(48)));
+                    suiteosd::OpaqueArtwork(glyph,kSurface);
                     drawCinemaImage(glyph,X(x+side/2)-glyph.width/2,Y(top+side/2)-glyph.height/2);
                 }
                 printFit(x+8,top+side+6,card.title,fontCinemaCard,kText,side-16);
@@ -8127,6 +8129,7 @@ private:
         if(owner&&play&&owner->Service("MP3-CatalogPlay-v1",&*play)&&
             play->status==MP3_CATALOG_ACCEPTED&&play->requestId){
             // Owner starts playback asynchronously after Home has closed.
+            suiteosd::musicPlayRequest=play->requestId;
             return osEnd;
         }
         notice="MP3: Wiedergabeauftrag nicht angenommen";
@@ -8140,8 +8143,12 @@ private:
             return osContinue;
         }else if(nav.card[s]<int(rail.page.cards.size())){
             const auto card=rail.page.cards[nav.card[s]];
-            if(card.kind==suiteosd::CoreHomeCard::Kind::Music||card.kind==suiteosd::CoreHomeCard::Kind::MusicLibrary)
+            if(card.kind==suiteosd::CoreHomeCard::Kind::Music||card.kind==suiteosd::CoreHomeCard::Kind::MusicLibrary){
+                if(card.kind==suiteosd::CoreHomeCard::Kind::Music&&(rail.loading||rail.stale||!rail.attempted)){
+                    notice="Musikbibliothek wird aktualisiert";return osContinue;
+                }
                 return activateMusicCard(card);
+            }
             openHomeCard(card,s==suiteosd::Navigation::kContinue,
                 suiteosd::IsPersonalHistory(homeRailKind(s)));
         }else if(rail.page.hasMore){
@@ -8159,7 +8166,7 @@ private:
         const auto &c=homeCollections.back();
         print(homeLeft(),96,c.title,fontTitle,kText,985);
         drawCoreCards(c.rail,c.first,c.selected,190,true,false,suiteosd::IsPersonalHistory(c.kind));
-        print(155,600,"Links/Rechts: Auswahl · OK: Öffnen · Zurück",fontBody,kFocus,985);
+        print(155,600,suiteosd::IsMusicHome(c.kind)?"Links/Rechts: Auswahl · OK: Abspielen · Zurück":"Links/Rechts: Auswahl · OK: Öffnen · Zurück",fontBody,kFocus,985);
         if(c.rail.page.hasMore||!c.previous.empty())print(155,650,"Gelb: Vorherige Seite · Blau: Nächste Seite",fontBody,kText,985);
         if(!notice.empty())print(155,725,notice,fontSmall,kFocus,1390);
         drawCinematicSidebar();
@@ -8172,6 +8179,7 @@ private:
             else if(c.selected<int(c.rail.page.cards.size())){
                 const auto card=c.rail.page.cards[c.selected];
                 if(card.kind==suiteosd::CoreHomeCard::Kind::Music){
+                    if(c.rail.loading||c.rail.stale||!c.rail.attempted){notice="Musikbibliothek wird aktualisiert";draw();return osContinue;}
                     const auto result=activateMusicCard(card);
                     if(result!=osContinue)return result;
                 }else openHomeCard(card,c.kind==suiteosd::HomeKind::Continue,suiteosd::IsPersonalHistory(c.kind));
@@ -9428,7 +9436,22 @@ public:
             if(data){
                 const auto &event=*static_cast<const MP3EventV1*>(data);
                 if(event.size!=sizeof(event))return false;
-                if(event.kind==MP3_EVENT_LIBRARY||event.kind==MP3_EVENT_SCAN)++suiteosd::musicHomeRevision;
+                if(event.state.libraryRevision!=suiteosd::musicProviderRevision){
+                    suiteosd::musicProviderRevision=event.state.libraryRevision;
+                    ++suiteosd::musicHomeRevision;
+                }
+            }
+            return true;
+        }
+        if(id&&std::strcmp(id,"MP3-CatalogPlayResult-v1")==0){
+            if(data){
+                const auto &result=*static_cast<const MP3CatalogPlayResultV1*>(data);
+                if(result.size!=sizeof(result))return false;
+                if(result.requestId&&result.requestId==suiteosd::musicPlayRequest){
+                    suiteosd::musicPlayRequest=0;
+                    if(result.status!=MP3_CATALOG_ACCEPTED)
+                        Skins.QueueMessage(mtWarning,"MP3: Wiedergabe konnte nicht gestartet werden");
+                }
             }
             return true;
         }
