@@ -1576,6 +1576,8 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
             queryEncode(key.substr(slash+1))+"&movieCollectionKey="+queryEncode(requestedMovieGroup)+pagination;
         break;
     }
+    case HomeKind::MusicAlbums: case HomeKind::MusicGenres: case HomeKind::MusicFavorites: case HomeKind::MusicPlaylists: case HomeKind::MusicGenreTracks:
+        return (last_={false,0,"Lokaler MP3-Katalog"});
     case HomeKind::Series: return (last_={false,0,"Serien benötigen die kanonische Gruppenprojektion"});
     case HomeKind::New: route="/api/v1/recordings"+scope+"&view=new"+pagination;break;
     case HomeKind::Movies: route="/api/v1/recordings"+scope+"&view=movies&movieReleaseYearFrom="+
@@ -1938,6 +1940,8 @@ CoreStatus CoreAdminClient::homePage(const std::string &backend,HomeKind kind,
     case HomeKind::Folders: case HomeKind::Root:
         route="/api/vdr/recordings/folder?backend="+b+"&path="+queryEncode(key)+pagination;break;
     case HomeKind::MovieCollection:return (last_={false,0,"Filmreihen verwenden ausschließlich Public API v1"});
+    case HomeKind::MusicAlbums: case HomeKind::MusicGenres: case HomeKind::MusicFavorites: case HomeKind::MusicPlaylists: case HomeKind::MusicGenreTracks:
+        return (last_={false,0,"Lokaler MP3-Katalog"});
     case HomeKind::Series:return (last_={false,0,"Serien verwenden ausschließlich Public API v1"});
     case HomeKind::New:route="/api/vdr/recordings/query?backend="+b+"&sort=startTime&order=desc"+pagination;break;
     case HomeKind::Movies:route="/api/vdr/recordings/query?backend="+b+"&sort=movieReleaseDate&order=desc&movieReleaseYearFrom="+

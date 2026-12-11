@@ -9,7 +9,7 @@
 
 namespace suiteosd {
 // Local native catalog identities only; never populate from another backend.
-enum class MusicHomeRail { Albums, Genres, Favorites, Playlists };
+enum class MusicHomeRail { Albums, Genres, Favorites, Playlists, GenreTracks };
 struct MusicHomeCard {
     MusicHomeRail rail;
     std::string key,title,subtitle,sourceAlias,albumArtist;
@@ -27,11 +27,13 @@ inline bool musicCopy(char (&target)[N],const std::string &value) {
     std::memcpy(target,value.c_str(),value.size()+1);
     return true;
 }
-inline std::optional<MP3CatalogQueryV1> MusicHomeQuery(MusicHomeRail rail,uint32_t caps) {
+inline std::optional<MP3CatalogQueryV1> MusicHomeQuery(MusicHomeRail rail,uint32_t caps,const std::string &genre={},int offset=0) {
     if((caps&(MP3_CAP_LIBRARY_ENABLED|MP3_CAP_CATALOG_QUERY))!=
              (MP3_CAP_LIBRARY_ENABLED|MP3_CAP_CATALOG_QUERY))return std::nullopt;
     MP3CatalogQueryV1 q{};
     q.size=sizeof(q);q.limit=12;
+    if(offset<0)return std::nullopt;
+    q.offset=static_cast<uint32_t>(offset);
     switch(rail){
     case MusicHomeRail::Albums:
         if((caps&(MP3_CAP_RANDOM_ALBUMS|MP3_CAP_ALBUM_SOURCE_ALIAS))!=
@@ -43,6 +45,9 @@ inline std::optional<MP3CatalogQueryV1> MusicHomeQuery(MusicHomeRail rail,uint32
     case MusicHomeRail::Genres:q.kind=MP3_CATALOG_GENRES;break;
     case MusicHomeRail::Favorites:q.kind=MP3_CATALOG_TRACKS;q.flags=MP3_CATALOG_FAVORITES_ONLY;break;
     case MusicHomeRail::Playlists:q.kind=MP3_CATALOG_PLAYLISTS;break;
+    case MusicHomeRail::GenreTracks:
+        if(genre.empty()||!musicCopy(q.genre,genre))return std::nullopt;
+        q.kind=MP3_CATALOG_TRACKS;break;
     }
     return q;
 }
@@ -76,8 +81,9 @@ inline std::optional<std::vector<MusicHomeCard>> ProjectMusicHome(
         case MusicHomeRail::Genres:
             if(r.flags&MP3_CATALOG_TRUNCATED)continue;
             c.key="genre:"+MusicIdentityPart(*title);break;
+        case MusicHomeRail::GenreTracks:
         case MusicHomeRail::Favorites:
-            if(r.id<=0||!r.favorite)continue;
+            if(r.id<=0||(rail==MusicHomeRail::Favorites&&!r.favorite))continue;
             c.id=r.id;c.artworkTrackId=r.id;c.key="track:"+std::to_string(r.id);
             c.subtitle=musicField(r.artist).value_or("");break;
         case MusicHomeRail::Playlists:
@@ -99,6 +105,7 @@ inline std::optional<MP3CatalogPlayV1> MusicHomePlay(const MusicHomeCard &c,uint
            !musicCopy(p.source,c.sourceAlias)||!musicCopy(p.album,c.title)||
            !musicCopy(p.albumArtist,c.albumArtist))return std::nullopt;
         p.kind=MP3_PLAY_ALBUM_ALIAS;break;
+    case MusicHomeRail::GenreTracks:
     case MusicHomeRail::Favorites:
         if(c.id<=0)return std::nullopt;
         p.kind=MP3_PLAY_TRACK;p.id=c.id;break;

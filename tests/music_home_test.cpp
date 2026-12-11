@@ -49,5 +49,13 @@ int main() {
         else assert(action&&action->id==row.id&&action->kind==
             (rail==MusicHomeRail::Favorites?MP3_PLAY_TRACK:MP3_PLAY_PLAYLIST));
     }
+    auto genre=MusicHomeQuery(MusicHomeRail::GenreTracks,caps,"Post-Rock",12);
+    assert(genre&&genre->offset==12&&std::string(genre->genre)=="Post-Rock"&&genre->flags==0);
+    assert(!MusicHomeQuery(MusicHomeRail::GenreTracks,caps,""));
+    genre->requestId=27;
+    MP3CatalogRowV1 track{};musicCopy(track.title,"Not a favorite");track.id=123;
+    r.kind=genre->kind;r.requestId=27;r.count=1;r.rows=&track;
+    auto filtered=ProjectMusicHome(MusicHomeRail::GenreTracks,*genre,r);
+    assert(filtered&&filtered->size()==1&&MusicHomePlay(filtered->front(),caps)->id==123);
     std::cout<<"music-home identity fixtures passed\n";
 }
