@@ -9,6 +9,7 @@
 #include "web_palette.h"
 #include "skin_registration.h"
 #include "canonical_recording_skin.h"
+#include "scraper_episode.h"
 #include "vendor/tvscraper/services.h"
 
 #include <vdr/epg.h>
@@ -82,13 +83,7 @@ struct Media {
         season = video->getSeasonNumber();
         episode = video->getEpisodeNumber();
         if (video->getVideoType() == tSeries) {
-            std::string episodeOverview;
-            int episodeDuration = 0;
-            if (video->getEpisode(nullptr, &episodeOverview, nullptr, nullptr,
-                                  &episodeDuration, nullptr, nullptr, nullptr)) {
-                if (!episodeOverview.empty()) description = std::move(episodeOverview);
-                if (episodeDuration > 0) runtime = episodeDuration;
-            }
+            ReadScraperEpisode(*video, description, runtime);
         }
         fanartPath = video->getImage(
             cImageLevels(eImageLevel::episodeMovie,

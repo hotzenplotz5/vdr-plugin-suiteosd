@@ -1,6 +1,7 @@
 #ifndef SUITEOSD_SCRAPER_DETAIL_H
 #define SUITEOSD_SCRAPER_DETAIL_H
 #include "detail_model.h"
+#include "scraper_episode.h"
 #include "vendor/tvscraper/services.h"
 #include "vendor/vdr-suite/CanonicalGenreRegistry.h"
 #include <utility>
@@ -47,18 +48,7 @@ inline DetailMetadata ReadScraperDetail(cScraperVideo *video, bool includePeople
     result.season = video->getSeasonNumber();
     result.episodeNumber = video->getEpisodeNumber();
     if (video->getVideoType() == tSeries) {
-        // The published interface allows null output pointers, but older
-        // TVScraper implementations dereference name on a missing localized
-        // episode-name row. Supply real storage for every output parameter.
-        // Keep getOverview's episode title: the upstream fallback is not metadata.
-        std::string episodeName, episodeOverview, firstAired, imdbId;
-        int absoluteNumber = 0, episodeRuntime = 0, voteCount = 0;
-        float voteAverage = 0.0f;
-        if (video->getEpisode(&episodeName, &episodeOverview, &absoluteNumber, &firstAired,
-                              &episodeRuntime, &voteAverage, &voteCount, &imdbId)) {
-            if (!episodeOverview.empty()) result.overview = std::move(episodeOverview);
-            if (episodeRuntime > 0) result.runtime = episodeRuntime;
-        }
+        ReadScraperEpisode(*video, result.overview, result.runtime);
     }
     const cImageLevels levels(eImageLevel::episodeMovie, eImageLevel::seasonMovie,
                              eImageLevel::tvShowCollection);

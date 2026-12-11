@@ -1,9 +1,43 @@
 #include "../detail_model.h"
+#include "../scraper_episode.h"
 #include "../search_navigation.h"
 #include <cassert>
 
+struct EpisodeService {
+    bool found = true;
+    bool hasDetails = true;
+    bool getEpisode(std::string *name, std::string *overview, int *absoluteNumber,
+                    std::string *firstAired, int *runtime, float *voteAverage,
+                    int *voteCount, std::string *imdbId)
+    {
+        assert(name && overview && absoluteNumber && firstAired && runtime &&
+               voteAverage && voteCount && imdbId);
+        *name = "no name found";
+        if (hasDetails) { *overview = "Episode overview"; *runtime = 42; }
+        return found;
+    }
+};
+
+static void CheckScraperEpisode()
+{
+    EpisodeService service;
+    std::string overview = "EPG fallback";
+    int runtime = 30;
+    service.found = false;
+    suiteosd::ReadScraperEpisode(service, overview, runtime);
+    assert(overview == "EPG fallback" && runtime == 30);
+    service.found = true;
+    service.hasDetails = false;
+    suiteosd::ReadScraperEpisode(service, overview, runtime);
+    assert(overview == "EPG fallback" && runtime == 30);
+    service.hasDetails = true;
+    suiteosd::ReadScraperEpisode(service, overview, runtime);
+    assert(overview == "Episode overview" && runtime == 42);
+}
+
 int main()
 {
+    CheckScraperEpisode();
     {
         suiteosd::DetailMetadata rom;
         rom.title="Rom";rom.episode="Wie Titus Pullo die Republik stürzte";rom.season=1;rom.episodeNumber=2;

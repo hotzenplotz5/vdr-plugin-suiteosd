@@ -9,6 +9,7 @@
 #include "artwork_decode.h"
 #include "home_perf.h"
 #include "scraper_detail.h"
+#include "scraper_episode.h"
 #include "recording_detail_view.h"
 #include "canonical_recording_skin.h"
 #include "web_palette.h"
@@ -121,13 +122,7 @@ struct Preview {
                             &rating, nullptr, nullptr, nullptr, nullptr,
                             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
         if (video->getVideoType() == tSeries) {
-            std::string episodeDescription;
-            int episodeDuration = 0;
-            if (video->getEpisode(nullptr, &episodeDescription, nullptr, nullptr,
-                                  &episodeDuration, nullptr, nullptr, nullptr)) {
-                if (!episodeDescription.empty()) overview = episodeDescription;
-                if (episodeDuration > 0) runtime = episodeDuration;
-            }
+            ReadScraperEpisode(*video, overview, runtime);
             const int season = video->getSeasonNumber();
             const int episode = video->getEpisodeNumber();
             if (season > 0) {
