@@ -321,7 +321,7 @@ int main() {
     len=sizeof(bindTo);
     assert(getsockname(pairFd,reinterpret_cast<sockaddr*>(&bindTo),&len)==0);
     std::thread pairMock([&]{
-        for(int i=0;i<79;++i){
+        for(int i=0;i<84;++i){
             const int fd=accept(pairFd,nullptr,nullptr);assert(fd>=0);
             const auto req=readRequest(fd);
             assert(!req.headers.count("cookie")&&!req.headers.count("x-csrf-token"));
@@ -514,6 +514,17 @@ int main() {
                     else if(i==76)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","positionSeconds":240,"hasProgress":true,"revision":9,"replayed":false})");
                     else if(i==77)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","positionSeconds":0,"hasProgress":false,"revision":8,"replayed":false})");
                     else answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","positionSeconds":0,"hasProgress":true,"revision":8,"replayed":false})");
+                }else if(i>=79){
+                    const std::string base="/api/v1/addons/music/history?backendId=default&limit=9";
+                    if(i==81){
+                        assert(req.path=="/api/v1/addons/music/artwork?backendId=default&trackId=9223372036854775806");
+                        answer(fd,"music-cover");
+                    }else{
+                        assert(req.path==base+(i==80?"&nativeMatchTrackId=9223372036854775806":""));
+                        if(i==83)answer(fd,R"({"code":"permission_denied"})","",403);
+                        else if(i==82)answer(fd,R"({"backendId":"other","enabled":true,"playbackMode":"local","items":[]})");
+                        else answer(fd,R"({"backendId":"default","enabled":true,"playbackMode":"local","items":[{"trackId":"9223372036854775806","title":"First","artist":"Artist","album":"Album","albumArtist":"Artist","albumId":"a1.alias.album.artist","nativeMatchProof":"0123456789abcdef0123456789abcdef"},{"trackId":"42","title":"Second","album":"Album","albumId":"a1.alias.album.artist"},{"trackId":"42","title":"Duplicate"},{"trackId":"004","title":"Bad ID"}]})");
+                    }
                 }else if(i==40||i==41){
                     assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef?backendId=default");
                     answer(fd,i==40?R"({"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","title":"Aktueller Titel","durationKnown":false,"durationSeconds":3600,"metadata":{"state":"absent","source":"none","settled":false}})":
@@ -805,6 +816,18 @@ int main() {
     assert(!reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{3600,3600},"native-not-attested").ok);
     assert(reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{3600,3600,true},"native-completed").ok);
     assert(!reopened.commitNativeRecordingProgress(imageRow,nativeBaseline,{3600,3600,true},"native-invalid-readback").ok);
+    suiteosd::CoreHomePage musicHistory;
+    assert(reopened.publicHomePage("default",HomeKind::MusicHistory,"",12,0,2026,musicHistory).ok);
+    assert(musicHistory.cards.size()==3&&musicHistory.total==3&&!musicHistory.hasMore);
+    assert(musicHistory.cards[0].kind==suiteosd::CoreHomeCard::Kind::MusicHistory&&musicHistory.cards[0].historyTrackId==9223372036854775806LL);
+    assert(musicHistory.cards[1].historyAlbum&&musicHistory.cards[1].title=="Album"&&musicHistory.cards[2].title=="Second");
+    assert(musicHistory.cards[0].music.id==0&&musicHistory.cards[0].recording.nativeId.empty());
+    std::string musicProof,musicBytes;
+    assert(reopened.publicMusicHistory("default",musicHistory,9223372036854775806LL,&musicProof).ok&&musicProof=="0123456789abcdef0123456789abcdef");
+    assert(reopened.publicMusicArtwork("default",9223372036854775806LL,musicBytes).ok&&musicBytes=="music-cover");
+    assert(!reopened.publicMusicHistory("default",musicHistory).ok&&musicHistory.cards.empty());
+    assert(reopened.publicMusicHistory("default",musicHistory).http==403&&musicHistory.cards.empty());
+    assert(!suiteosd::MayRetainHomeProjectionOnError(HomeKind::MusicHistory,503));
     pairMock.join();
     assert(suiteosd::loadDeviceProfile(vault,issuedCopy.origin,credential)&&credential.secret==issuedCopy.secret);
     pairingClient.setOrigin("https://other.invalid");
