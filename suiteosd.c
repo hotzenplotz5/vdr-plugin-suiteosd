@@ -76,7 +76,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.56-dev";
+static const char *VERSION = "0.9.57-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -1355,17 +1355,8 @@ class NativeHomeCache {
         }else ++misses;
         if(stopped)return it==artwork.end()?empty:it->second;
         if(request.key==inFlight){inFlightVisible|=visible;return it==artwork.end()?empty:it->second;}
-        auto queued=std::find_if(pending.begin(),pending.end(),[&](const Work &w){return w.key==request.key;});
-        if(queued!=pending.end()){
-            queued->visible|=visible;
-            if(visible&&queued!=pending.begin()){
-                auto item=std::move(*queued);pending.erase(queued);pending.push_front(std::move(item));
-            }
-        }else{
-            request.generation=generation;request.visible=visible;
-            if(pending.size()>=64)pending.pop_back();
-            if(visible)pending.push_front(std::move(request));else pending.push_back(std::move(request));
-        }
+        request.generation=generation;
+        suiteosd::QueueNativeHomeWork(pending,std::move(request),visible,64);
         return it==artwork.end()?empty:it->second;
     }
     void launch(Work work){

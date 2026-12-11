@@ -111,6 +111,30 @@ int main()
     }
     static_assert(suiteosd::tvBackground==suiteosd::webBackground&&suiteosd::tvCard==suiteosd::webCard);
 
+    // Repeated native rail redraws must not keep the first visible card at
+    // the back of a LIFO queue or allow lookahead to evict visible work.
+    {
+        struct Work {std::string key;bool visible=false;int generation=0;};
+        std::deque<Work> pending;
+        auto queue=[&](const char *key,bool visible,int generation=1){
+            suiteosd::QueueNativeHomeWork(pending,Work{key,false,generation},visible,4);
+        };
+        queue("prefetch",false);
+        queue("now-1",true);queue("now-2",true);queue("next-1",true);
+        for(int i=0;i<20;++i){queue("now-1",true);queue("now-2",true);queue("next-1",true);}
+        assert(pending[0].key=="now-1"&&pending[1].key=="now-2"&&
+            pending[2].key=="next-1"&&pending[3].key=="prefetch");
+        queue("prefetch",true,2);
+        assert(pending.back().key=="prefetch"&&pending.back().visible&&pending.back().generation==1);
+        queue("background",false);
+        assert(pending.size()==4&&pending.back().key=="prefetch");
+        queue("now-3",true);
+        assert(pending.size()==4&&pending.front().key=="now-1"&&pending.back().key=="now-3");
+        pending.pop_front();queue("background",false);
+        assert(pending.back().key=="background"&&!pending.back().visible);
+        queue("now-4",true);
+        assert(pending.size()==4&&pending.back().key=="now-4"&&pending.back().visible);
+    }
     using suiteosd::HomeLayout;
     static_assert(suiteosd::HomeFallbackNeedsRefresh(true,false));
     static_assert(!suiteosd::HomeFallbackNeedsRefresh(true,true));

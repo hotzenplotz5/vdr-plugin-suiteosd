@@ -1,6 +1,8 @@
 #ifndef SUITEOSD_HOME_CACHE_H
 #define SUITEOSD_HOME_CACHE_H
 #include <map>
+#include <algorithm>
+#include <deque>
 #include <cstdint>
 #include <cstddef>
 #include <utility>
@@ -28,6 +30,28 @@ template<class F> void HomeFocusedFirst(int first,int count,int selected,F visit
     const bool visible=selected>=first&&selected-first<count;
     if(visible)visit(selected);
     for(int i=first;i<first+count;++i)if(!visible||i!=selected)visit(i);
+}
+// Visible native work is FIFO within its priority class. A redraw is not a
+// new demand: it must neither reverse the rail nor move a queued card ahead
+// of earlier visible work. Promote background work only on its first demand.
+template<class Work> void QueueNativeHomeWork(std::deque<Work> &pending,Work request,
+        bool visible,std::size_t capacity){
+    if(!capacity)return;
+    auto queued=std::find_if(pending.begin(),pending.end(),[&](const Work &w){return w.key==request.key;});
+    if(queued!=pending.end()){
+        if(!visible||queued->visible)return;
+        request=std::move(*queued);
+        pending.erase(queued);
+    }else if(pending.size()>=capacity){
+        // A lookahead may not displace a visible request.
+        if(!visible&&pending.back().visible)return;
+        pending.pop_back();
+    }
+    request.visible=visible;
+    if(visible){
+        auto background=std::find_if(pending.begin(),pending.end(),[](const Work &w){return !w.visible;});
+        pending.insert(background,std::move(request));
+    }else pending.push_back(std::move(request));
 }
 // Only retry a transport failure or gateway failure once, never a denial,
 // missing image, invalid request or arbitrary server error.
