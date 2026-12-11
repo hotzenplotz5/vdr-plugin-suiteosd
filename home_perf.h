@@ -24,6 +24,12 @@ inline HomeTimingMode homeTimingMode(){
     }();
     return mode;
 }
+// Runtime tracing is independent of the dispatcher A/B setting.
+inline std::atomic<int> homeTraceOverride{-1};
+inline bool homeTraceEnabled(){
+    const int value=homeTraceOverride.load(std::memory_order_relaxed);
+    return value<0?homeTimingMode()!=HomeTimingMode::Off:value!=0;
+}
 inline bool fastDispatch(bool pending){return pending&&homeTimingMode()!=HomeTimingMode::Baseline;}
 inline std::int64_t monotonicNs(){
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -31,16 +37,48 @@ inline std::int64_t monotonicNs(){
 }
 inline std::atomic<unsigned long long> dispatchSerial{0};
 inline thread_local unsigned long long dispatchId=0;
+inline std::atomic<unsigned long long> homeRunSerial{0};
+inline thread_local unsigned long long homeTraceRun=0;
+struct HomeTraceLifetime {
+    unsigned long long id=homeTraceRun;
+    ~HomeTraceLifetime(){if(homeTraceRun==id)homeTraceRun=0;}
+};
 inline thread_local const std::atomic<bool> *dispatchCancel=nullptr;
 inline bool dispatchCancelled(){return dispatchCancel&&dispatchCancel->load();}
-inline void homeTrace(const char *stage,unsigned long long id=dispatchId){
+inline void homeTrace(const char *stage,unsigned long long id=dispatchId,unsigned long long run=homeTraceRun){
+    if(!homeTraceEnabled())return;
     const auto mode=homeTimingMode();
-    if(mode==HomeTimingMode::Off)return;
     const auto ns=static_cast<long long>(monotonicNs());
     const char *name=mode==HomeTimingMode::Baseline?"baseline":"fast";
     // Only fixed stage labels, monotonic time and process-local correlation ID.
-    syslog(LOG_INFO,"suiteosd: HOME_TRACE mode=%s id=%llu stage=%s ns=%lld",name,id,stage,ns);
-    std::fprintf(stderr,"suiteosd: HOME_TRACE mode=%s id=%llu stage=%s ns=%lld\n",name,id,stage,ns);
+    syslog(LOG_INFO,"suiteosd: HOME_TRACE mode=%s id=%llu stage=%s ns=%lld run=%llu",name,id,stage,ns,run);
+    if(homeTimingMode()!=HomeTimingMode::Off)
+        std::fprintf(stderr,"suiteosd: HOME_TRACE mode=%s id=%llu stage=%s ns=%lld run=%llu\n",name,id,stage,ns,run);
+}
+// Counts collected at the real draw calls, never inferred from cache readiness.
+struct HomeRailPerf {
+    int section=-1,first=0,state=0,cards=0,slots=0,artwork=0;
+    long long composedNs=0;
+    void record(bool slot,bool valid){++cards;if(slot||valid)++slots;if(valid)++artwork;}
+    bool same(const HomeRailPerf &o) const {
+        return section==o.section&&first==o.first&&state==o.state&&cards==o.cards&&slots==o.slots&&artwork==o.artwork;
+    }
+};
+inline void homeRailFrame(const HomeRailPerf &f,unsigned long long run,unsigned long long view,
+                          unsigned long long frame,int focus,long long ns){
+    if(!homeTraceEnabled()||!run)return;
+    const char *state=f.state==1?"ready":f.state==2?"empty":f.state==3?"error":"pending";
+    const char *format="suiteosd: HOME_RAIL_FRAME run=%llu view=%llu frame=%llu section=%d first=%d focus=%d state=%s cards=%d slots=%d artwork=%d compose_ns=%lld ns=%lld";
+    char message[512];
+    std::snprintf(message,sizeof(message),format,run,view,frame,f.section,f.first,focus,state,f.cards,f.slots,f.artwork,f.composedNs,ns);
+    syslog(LOG_INFO,"%s",message);
+    if(homeTimingMode()!=HomeTimingMode::Off)std::fprintf(stderr,"%s\n",message);
+}
+inline void homeJobRail(int section,int kind,bool visible,unsigned long long artwork=0,
+                        unsigned long generation=0,unsigned long revision=0,const char *role="rail",long long queuedNs=0){
+    if(!homeTraceEnabled())return;
+    syslog(LOG_INFO,"suiteosd: HOME_JOB run=%llu id=%llu section=%d kind=%d visible=%d art=%llu generation=%lu revision=%lu role=%s queued_ns=%lld ns=%lld",
+           homeTraceRun,dispatchId,section,kind,int(visible),artwork,generation,revision,role,queuedNs,static_cast<long long>(monotonicNs()));
 }
 // Always-on threshold-only journal evidence; no periodic sampling, no URLs,
 // keys, credentials, titles or other user data. Thread token is process-local.
@@ -96,29 +134,30 @@ struct PerfStage {
 };
 template<class T> class DispatchFuture {
     std::future<T> future;
-    unsigned long long id=0;
+    unsigned long long id=0,run=0;
 public:
     DispatchFuture()=default;
-    DispatchFuture(std::future<T> f,unsigned long long n):future(std::move(f)),id(n){}
+    DispatchFuture(std::future<T> f,unsigned long long n,unsigned long long r):future(std::move(f)),id(n),run(r){}
     DispatchFuture(DispatchFuture&&)=default;
     DispatchFuture& operator=(DispatchFuture&&)=default;
     bool valid() const noexcept{return future.valid();}
     template<class D> auto wait_for(const D &duration) const{return future.wait_for(duration);}
     void wait() const{future.wait();}
-    T get(){homeTrace("take",id);return future.get();}
+    T get(){homeTrace("take",id,run);return future.get();}
 };
 template<class F> auto dispatchAsync(const char *kind,F fn,std::shared_ptr<std::atomic<bool>> cancel={}){
     using T=std::invoke_result_t<F&>;
-    const auto id=homeTimingMode()==HomeTimingMode::Off?0:++dispatchSerial;
-    homeTrace(kind,id);
-    auto future=std::async(std::launch::async,[id,kind,fn=std::move(fn),cancel=std::move(cancel)]() mutable -> T{
-        dispatchId=id;dispatchCancel=cancel.get();
+    const auto id=homeTraceEnabled()?++dispatchSerial:0;
+    const auto run=homeTraceRun;
+    homeTrace(kind,id,run);
+    auto future=std::async(std::launch::async,[id,run,kind,fn=std::move(fn),cancel=std::move(cancel)]() mutable -> T{
+        dispatchId=id;homeTraceRun=run;dispatchCancel=cancel.get();
         // This scope ends immediately before std::async publishes readiness.
         SlowScope slow("WORKER",kind,1000000);
         PerfStage work("worker_start","worker_return");
         return fn();
     });
-    return DispatchFuture<T>(std::move(future),id);
+    return DispatchFuture<T>(std::move(future),id,run);
 }
 
 struct HomePerfCounters {

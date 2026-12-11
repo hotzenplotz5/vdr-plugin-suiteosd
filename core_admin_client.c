@@ -114,6 +114,8 @@ struct Transfer {
     std::string etag;
     std::string cookie;
     std::string cacheControl;
+    std::string serverTiming;
+    bool timing=false;
     bool tooLarge = false;
     size_t limit = 1024U * 1024U;
 };
@@ -139,6 +141,8 @@ size_t receiveHeader(char *bytes, size_t n, size_t size, void *ctx) {
         const std::string value = headerTrim(line.substr(col + 1));
         if (value.size() <= 256 && value.find_first_of("\r\n") == std::string::npos)
             x.etag = value;
+    } else if (strcasecmp(name.c_str(), "Server-Timing") == 0 && x.timing) {
+        if(x.serverTiming.size()+count<=8192)x.serverTiming+=","+headerTrim(line.substr(col+1));
     } else if (strcasecmp(name.c_str(), "Cache-Control") == 0) {
         x.cacheControl += "," + headerTrim(line.substr(col+1));
     } else if (name.size() == 10 &&
@@ -154,6 +158,36 @@ size_t receiveHeader(char *bytes, size_t n, size_t size, void *ctx) {
     return count;
 }
 
+// Log only numeric timings from known Core metrics, never response headers,
+ // URL parameters or credentials. Convert decimal milliseconds to microseconds.
+long long serverTimingUs(const std::string &value,const char *label){
+    const std::string key=std::string(label)+";dur=";
+    const auto pos=value.find(key);
+    if(pos==std::string::npos)return -1;
+    long long whole=0,frac=0;int digits=0;bool point=false,any=false;
+    for(size_t i=pos+key.size();i<value.size();++i){
+        const char ch=value[i];
+        if(ch==','||ch==';'||ch==' '||ch=='\t')break;
+        if(ch=='.'&&!point){point=true;continue;}
+        if(ch<'0'||ch>'9')return -1;
+        any=true;
+        if(!point){whole=whole*10+(ch-'0');if(whole>3600000)return -1;}
+        else if(digits<3){frac=frac*10+(ch-'0');++digits;}
+    }
+    if(!any)return -1;
+    while(digits++<3)frac*=10;
+    return whole*1000+frac;
+}
+const char *homeHttpRoute(const std::string &path,bool image){
+    if(path.rfind("/api/v1/recordings/",0)==0)return image?"recording_artwork":"recording_detail";
+    if(path.rfind("/api/v1/genres/recordings",0)==0)return "genre_recordings";
+    if(path.rfind("/api/v1/genres",0)==0)return "genres";
+    if(path.rfind("/api/v1/recordings",0)==0)return "recording_list";
+    if(path.rfind("/api/v1/recording-playback-sessions/",0)==0)return "recording_history";
+    if(path.rfind("/api/v1/addons/music/",0)==0)return image?"music_artwork":"music";
+    if(path.rfind("/api/v1/epg",0)==0)return image?"epg_artwork":"epg";
+    return image?"other_artwork":"other_api";
+}
 CoreStatus toStatus(long http, const std::string &error,
                     const std::string &body) {
     CoreStatus result;
@@ -560,6 +594,7 @@ CoreAdminClient::Reply CoreAdminClient::request(
     curl_easy_reset(curl);
     struct curl_slist *headers = nullptr;
     Transfer receive;
+    receive.timing=homeTraceEnabled();
     if(image)receive.limit=32U*1024U*1024U;
     const std::string url = origin_ + path;
     headers = curl_slist_append(headers, image?"Accept: image/png, image/jpeg, image/webp":"Accept: application/json");
@@ -645,6 +680,16 @@ CoreAdminClient::Reply CoreAdminClient::request(
         reply.error = receive.tooLarge ? "Core-Antwort zu groß" :
                         "Core-HTTP-Verbindung fehlgeschlagen";
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &reply.http);
+    if(receive.timing&&homeTraceEnabled()){
+        double connect=0,firstByte=0;
+        curl_easy_getinfo(curl,CURLINFO_CONNECT_TIME,&connect);
+        curl_easy_getinfo(curl,CURLINFO_STARTTRANSFER_TIME,&firstByte);
+        syslog(LOG_INFO,"suiteosd: HOME_HTTP run=%llu id=%llu ns=%lld route=%s duration_us=%lld connect_us=%.0f ttfb_us=%.0f http=%ld curl=%d read_us=%lld preview_us=%lld queue_us=%lld",
+            homeTraceRun,dispatchId,static_cast<long long>(monotonicNs()),homeHttpRoute(path,image),elapsed,
+            connect*1000000,firstByte*1000000,reply.http,int(code),
+            serverTimingUs(receive.serverTiming,"artwork-read"),serverTimingUs(receive.serverTiming,"artwork-preview"),
+            serverTimingUs(receive.serverTiming,"artwork-queue"));
+    }
     if(elapsed>=1000000){
         double connect=0,firstByte=0;
         curl_easy_getinfo(curl,CURLINFO_CONNECT_TIME,&connect);

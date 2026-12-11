@@ -350,6 +350,7 @@ def measure(mode):
                              text=True,errors="replace",bufsize=1,env=env)
     cv=threading.Condition()
     traces=[]
+    rail_frames=[]
     def observer():
         with (folder/"vdr.log").open("w") as log:
             for line in process.stdout:
@@ -358,6 +359,11 @@ def measure(mode):
                 if m:=trace_re.search(line):
                     with cv:
                         traces.append((int(m[2]),m[3],int(m[4])))
+                        cv.notify_all()
+                if "HOME_RAIL_FRAME " in line:
+                    f=dict(re.findall(r"(\w+)=([\w-]+)",line))
+                    with cv:
+                        rail_frames.append(f)
                         cv.notify_all()
         with cv: cv.notify_all()
     reader=threading.Thread(target=observer,daemon=True)
@@ -370,6 +376,14 @@ def measure(mode):
             assert ok and predicate(traces),(mode,label,process.poll(),traces[-20:])
     def stage(name,start=0):
         until(name,lambda t:any(s==name for _,s,_ in t[start:]))
+    def rail_pixels(section):
+        def found():
+            return any(int(f["run"])>0 and int(f["section"])==section and
+                int(f["artwork"])>0 and int(f["slots"])>=int(f["artwork"]) and
+                int(f["ns"])>=int(f["compose_ns"]) for f in rail_frames)
+        with cv:
+            ok=cv.wait_for(lambda:found() or process.poll() is not None,15)
+            assert ok and found(),("missing stable rail artwork frame",section,rail_frames[-8:])
     def svdrp_reply(line):
         with socket.create_connection(("127.0.0.1",port),timeout=5) as sock:
             sock.settimeout(10)
@@ -754,15 +768,20 @@ def measure(mode):
         assert code == 250, rows
         print("NATIVE_SCRAPER_EPISODE_OUTPUTS PASS localized-name fallback and absent episode data",flush=True)
         if args.genre_only:
+            assert svdrp_reply("PLUG suiteosd PERF OFF")== (250,["HOME_TRACE=OFF"])
+            assert svdrp_reply("PLUG suiteosd PERF STATUS")== (250,["HOME_TRACE=OFF"])
+            assert svdrp_reply("PLUG suiteosd PERF ON")== (250,["HOME_TRACE=ON"])
             core.release.set();core.detail_artwork_release.set()
             start=cursor()
             assert svdrp("PLUG suiteosd MAIN")==250
             stage("first_flush",start)
             for _ in range(8): key("Down")
             stage("fixture_film_genre_pixels",start)
+            rail_pixels(8)
             start=cursor()
             for _ in range(5): key("Down")
             stage("fixture_music_genre_pixels",start)
+            rail_pixels(13)
             print("NATIVE_GENRE_PIXELS PASS original film and music SVGs in actual composited OSD frames",flush=True)
             return
         if args.music_only:
@@ -789,6 +808,7 @@ def measure(mode):
             start=cursor()
             select_music(12)
             stage("music_artwork_ready",start)
+            rail_pixels(12)
             code,rows=svdrp_reply("PLUG mp3 STAT")
             assert code==250 and "busy=1" in rows[0] and re.search(r"artwork=[1-9]",rows[0]),rows
             print("NATIVE_MUSIC_ALBUM_ARTWORK PASS busy retry and decoded native cover",flush=True)

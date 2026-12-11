@@ -1,6 +1,7 @@
 #pragma once
 #include "core_admin_client.h"
 #include "artwork_decode.h"
+#include "home_perf.h"
 #include "vendor/vdr-suite/MusicNativeMatch.h"
 #include <vdr/plugin.h>
 #include <array>
@@ -137,6 +138,7 @@ inline CoreStatus ReadNativeMusicArtwork(int64_t trackId,int w,int h,Artwork &ou
     // The owner also serves Web/SuiteBridge artwork. BUSY is transient,
     // not evidence of a missing cover. Retry this single visible request
     // within the existing worker; never poll the library itself.
+    homeTrace("music_service_submit_begin");
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
     do {
         if(cancel.load())return {false,0,"Abgebrochen"};
@@ -145,6 +147,7 @@ inline CoreStatus ReadNativeMusicArtwork(int64_t trackId,int w,int h,Artwork &ou
         std::this_thread::sleep_for(std::chrono::milliseconds(80));
     }while(std::chrono::steady_clock::now()<deadline);
     if(q.status!=MP3_CATALOG_ACCEPTED||!q.requestId)return NativeMusicStatus(q.status);
+    homeTrace("music_service_accepted");
     // Exact provider MaxArtworkBytes at the pinned service ABI.
     std::vector<unsigned char> png(8U*1024U*1024U);
     MP3CatalogArtworkReadTakeV1 take{};take.size=sizeof(take);take.capacity=png.size();
@@ -152,10 +155,13 @@ inline CoreStatus ReadNativeMusicArtwork(int64_t trackId,int w,int h,Artwork &ou
     while(!cancel.load()){
         if(!owner->Service("MP3-CatalogArtworkReadTake-v1",&take)||take.ready==2)break;
         if(take.ready==1){
+            homeTrace("music_service_ready");
             if(take.status!=MP3_CATALOG_ACCEPTED||take.bytes>png.size())return NativeMusicStatus(take.status);
             if(take.bytes)out=LoadArtworkBytes(std::string(reinterpret_cast<const char*>(png.data()),take.bytes),w,h);
             if(!out.valid())return {false,0,take.bytes?"MP3-Cover konnte nicht dekodiert werden":"MP3-Titel ohne Cover"};
+            homeTrace("music_scale_begin");
             ExpandArtwork(out,w,h);
+            homeTrace("music_scale_end");
             return {true,0,"Lokales MP3-Artwork"};
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));

@@ -139,6 +139,8 @@ Home-Posteraufträge belegen freigewordene Slots auch bei unverändertem oder ve
 
 CI exports OSD-only PNGs at HD, Full HD and UHD. For a local isolated test,
 use the same built VDR and test plugins as the CI workflow, with
+Home performance on an installed VDR: `PLUG suiteosd PERF ON`, then open a fresh Home with `PLUG suiteosd MAIN`; `PERF OFF` restores silent tracing without restarting. The existing dispatcher mode is unchanged. `HOME_TRACE` has a process-local run ID and worker ID, `HOME_JOB` identifies rail data jobs, `HOME_HTTP` reports fixed routes and available numeric Core artwork timings, and `HOME_RAIL_FRAME` counts real cards and actual artwork in a stable native frame after Flush. The latter is not a measurement of the first partially visible animation pixels or physical HDMI output. Missing images, shortcuts and text-only cards are not conflated with real covers.
+
 `python3 tests/native-home-timing.py <vdr-source> <test-plugin-libdir> <test-workdir> --recordings 8 --size 1920x1080 --screenshots /srv/pictures/screenshots`.
 The test provider is not installed with the production package.
 For the running VDR: `svdrpsend PLUG suiteosd SNAP` saves a unique PNG of the

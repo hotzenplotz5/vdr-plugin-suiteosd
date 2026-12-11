@@ -76,7 +76,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.55-dev";
+static const char *VERSION = "0.9.56-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -1779,6 +1779,7 @@ private:
         suiteosd::HomeKind kind=suiteosd::HomeKind::New;
         std::string origin,profile,key;
         bool localHistory=false;
+        long long queuedNs=0;
     };
     struct HomeReadback { HomeRead request; suiteosd::CoreStatus status; suiteosd::CoreHomePage page; };
     suiteosd::DispatchFuture<HomeReadback> homeReadJob,homeSeriesJob;
@@ -2051,6 +2052,21 @@ private:
     int osdOriginX=0,osdOriginY=0;
 
     using PerfClock=std::chrono::steady_clock;
+    const suiteosd::HomeTraceLifetime traceLifetime{};
+    std::array<suiteosd::HomeRailPerf,suiteosd::Navigation::kSections> traceRailFrames{},tracePublished{};
+    suiteosd::HomeRailPerf *traceRailDrawing=nullptr;
+    unsigned long long traceView=0;
+    std::map<std::string,unsigned long long> traceArtworkIds;
+    unsigned long long traceArtworkId(const std::string &key){
+        if(!traceLifetime.id||!suiteosd::homeTraceEnabled())return 0;
+        const auto found=traceArtworkIds.find(key);
+        if(found!=traceArtworkIds.end())return found->second;
+        if(traceArtworkIds.size()>=4096)return 0; // diagnostic memory only
+        return traceArtworkIds.emplace(key,traceArtworkIds.size()+1).first->second;
+    }
+    int traceLastFirst=-1;
+    bool traceLastExpanded=false;
+    std::array<int,suiteosd::Navigation::kSections> traceLastCards{};
     const PerfClock::time_point openedAt=PerfClock::now();
     const std::clock_t cpuOpened=std::clock();
     PerfClock::time_point keyAt{};
@@ -2085,13 +2101,36 @@ private:
         return total;
     }
     bool firstHomeDraw=true,initialPreviewPending=true;
+    // Do not mistake offscreen animation strip preparation or a detail overlay
+    // for a stable, visible Home frame. Publish only after the actual flush.
+    void traceFlushedHome(PerfClock::time_point now){
+        if(!traceLifetime.id||!suiteosd::homeTraceEnabled())return;
+        if(searchActive||photosActive||settingsActive||recordingsActive||timelineActive||
+           recordingDetails||homeProgrammeDetails||detailGalleryActive||hierarchyEditActive||
+           metadataEditActive||genreEditActive||!homeCollections.empty()){
+            traceLastFirst=-1;return;
+        }
+        if(homeAnimation.strip)return;
+        if(traceLastFirst!=nav.firstVisibleSection||traceLastExpanded!=nav.ExpandedSidebar()||
+           traceLastCards!=nav.firstCard){
+            ++traceView;traceLastFirst=nav.firstVisibleSection;traceLastExpanded=nav.ExpandedSidebar();
+            traceLastCards=nav.firstCard;tracePublished.fill(suiteosd::HomeRailPerf{});
+        }
+        const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
+        for(int s=nav.firstVisibleSection;s<nav.firstVisibleSection+HL::rows;++s){
+            const auto &f=traceRailFrames[s];
+            if(f.section!=s||f.first!=nav.firstCard[s]||!f.composedNs||f.same(tracePublished[s]))continue;
+            suiteosd::homeRailFrame(f,traceLifetime.id,traceView,flushes,nav.section,ns);
+            tracePublished[s]=f;
+        }
+    }
     void flushHomeOsd(){
         const auto began=PerfClock::now();suiteosd::homeTrace("flush_begin");
         {suiteosd::SlowScope slow("FLUSH","suite_osd");osd->Flush();}
         suiteosd::homeTrace("flush_end");
         const auto now=PerfClock::now();
         ++flushes;flushUs+=std::chrono::duration_cast<std::chrono::microseconds>(now-began).count();
-        if(suiteosd::homeTimingMode()!=suiteosd::HomeTimingMode::Off)cachePixelPeak=std::max(cachePixelPeak,cachePixelBytes());
+        if(suiteosd::homeTraceEnabled())cachePixelPeak=std::max(cachePixelPeak,cachePixelBytes());
         if(firstFrameUs<0){firstFrameUs=std::chrono::duration_cast<std::chrono::microseconds>(now-openedAt).count();suiteosd::homeTrace("first_flush");}
         if(initialRailsUs<0&&!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails&&homeCollections.empty()&&!nav.sideFocused&&nav.firstVisibleSection==0&&nav.firstCard[1]==0&&nav.firstCard[2]==0){
             int expected=0,resolved=0,pixels=0;
@@ -2116,6 +2155,7 @@ private:
             ++keySamples;keyUs+=us;keyMaxUs=std::max(keyMaxUs,us);keyPending=false;
             suiteosd::homeTrace("dpad_flush");
         }
+        traceFlushedHome(now);
     }
     int X(int px) const { return px * width / 1600; }
     int Y(int px) const { return px * height / 900; }
@@ -3777,12 +3817,14 @@ private:
     void drawPrograms(int section, int y, const char *heading, const std::vector<Programme> &items)
     {
         cinematicHeading(y,heading);
+        if(traceRailDrawing)traceRailDrawing->state=items.empty()?(nativeHome.snapshot()?2:0):1;
         for(int col=0;col<HL::visibleColumns(nav.ExpandedSidebar()) && nav.firstCard[section]+col<int(items.size());++col){
             const int index=nav.firstCard[section]+col,x=homeCardX(col),top=y+HL::titleHeight;
             const auto &item=items[index];
             const bool focus=!nav.sideFocused&&nav.section==section&&nav.card[section]==index;
             const auto &poster=programmePoster(item);
             portraitCard(x,top,focus,&poster,false,true);
+            if(traceRailDrawing)traceRailDrawing->record(true,poster.valid());
             // The whole card is the only focus target. Metadata is below
             // the artwork, never on top of it. Full details remain on Info.
             const int inner=HL::cardWidth-16;
@@ -4074,6 +4116,7 @@ private:
     void drawRecordings(int y)
     {
         cinematicHeading(y,"Neu aufgenommen");
+        if(traceRailDrawing)traceRailDrawing->state=data.recordings.empty()?(nativeHome.snapshot()?2:0):1;
         const int first=nav.firstCard[suiteosd::Navigation::kNew];
         for(int col=0;col<HL::visibleColumns(nav.ExpandedSidebar()) && first+col<int(data.recordings.size());++col){
             const auto &item=data.recordings[first+col];
@@ -4082,6 +4125,7 @@ private:
             portraitCard(x,top,!nav.sideFocused&&nav.section==suiteosd::Navigation::kNew&&
                          nav.card[suiteosd::Navigation::kNew]==first+col,&poster);
             portraitTitle(x,top,homeRecordingTitle(item,item.baseName),{},homeRecordingEpisode(item));
+            if(traceRailDrawing)traceRailDrawing->record(true,poster.valid());
         }
     }
 
@@ -7272,7 +7316,9 @@ private:
         if(it==homeReadQueue.end())return;
         auto request=std::move(*it);homeReadQueue.erase(it);
         const auto cancel=detailCancel;
-        job=suiteosd::dispatchAsync("rail_submit",[request,cancel]{
+        const bool visible=request.section<0||(request.section>=first&&request.section<first+HL::rows);
+        job=suiteosd::dispatchAsync("rail_submit",[request,cancel,visible]{
+            suiteosd::homeJobRail(request.section,int(request.kind),visible,0,0,0,"rail",request.queuedNs);
             HomeReadback result;result.request=request;
             if(request.localHistory)return result;
             if(request.kind==suiteosd::HomeKind::Photos){
@@ -7312,6 +7358,7 @@ private:
         HomeRead request;request.id=rail.requestId;request.section=section;
         request.kind=kind;request.key=key;request.offset=offset;request.year=currentYear();request.localHistory=localHistory;
         request.origin=gCoreUrl;request.profile=deviceProfilePath();
+        if(traceLifetime.id&&suiteosd::homeTraceEnabled())request.queuedNs=suiteosd::monotonicNs();
         if(section>=0)homeReadQueue.erase(std::remove_if(homeReadQueue.begin(),homeReadQueue.end(),
             [&](const auto &old){return old.section==section;}),homeReadQueue.end());
         homeReadQueue.push_back(std::move(request));launchHomeRead();
@@ -7673,7 +7720,7 @@ private:
         // poster jobs. One bounded batch in the same dispatcher and LRU,
         // only for visible cards, coalesces aliases and one completion.
         if(!homePosterJobs.count("genreart:batch")){
-            struct GenreWork {std::string key;suiteosd::GenreHomeAsset asset;};
+            struct GenreWork {std::string key;suiteosd::GenreHomeAsset asset;unsigned long long traceId;};
             std::vector<GenreWork> work;
             std::set<std::string> seen;
             auto scan=[&](const HomeRail &rail,int first,int selected){
@@ -7685,7 +7732,7 @@ private:
                     if(key.empty()||publicHomePosters.find(key)!=publicHomePosters.end()||!seen.insert(key).second)return;
                     const bool music=card.kind==suiteosd::CoreHomeCard::Kind::Music;
                     work.push_back({key,music?suiteosd::MusicGenreHomeMotif(card.title):
-                        suiteosd::GenreHomeMotif(card.key,card.title)});
+                        suiteosd::GenreHomeMotif(card.key,card.title),traceArtworkId(key)});
                 });
             };
             if(!homeCollections.empty()){
@@ -7704,7 +7751,11 @@ private:
                     for(const auto &item:work){
                         if(cancel->load())break;
                         HomePosterRead result;result.key=item.key;result.generation=generation;
+                        suiteosd::homeJobRail(item.asset.music?suiteosd::Navigation::kMusicGenres:suiteosd::Navigation::kGenres,
+                            int(item.asset.music?suiteosd::HomeKind::MusicGenres:suiteosd::HomeKind::Genres),true,item.traceId,generation,0,"artwork");
+                        suiteosd::homeTrace(item.asset.music?"music_genre_begin":"film_genre_begin");
                         result.poster=suiteosd::ReadGenreHomeArtwork(item.asset,w,item.asset.music?musicH:filmH);
+                        suiteosd::homeTrace(item.asset.music?"music_genre_end":"film_genre_end");
                         result.artStatus={result.poster.valid(),0,result.poster.valid()?"Lokales Genre-Artwork":"Genre-SVG nicht lesbar: "+item.asset.slug};
                         batch.genreBatch.push_back(std::move(result));
                     }
@@ -7717,27 +7768,30 @@ private:
         if(homePosterJobs.size()<suiteosd::kHomePosterWorkers&&std::none_of(homePosterJobs.begin(),homePosterJobs.end(),
             [](const auto &v){return v.first.rfind("music:",0)==0;})){
             const suiteosd::CoreHomeCard *music=nullptr;
-            auto scanMusic=[&](const HomeRail &rail,int first,int selected){
+            int musicSection=-1;
+            auto scanMusic=[&](const HomeRail &rail,int first,int selected,int section){
                 if(music||!rail.status.ok||rail.loading||rail.stale||!rail.attempted)return;
                 const int n=std::max(0,std::min(HL::visibleColumns(nav.ExpandedSidebar()),int(rail.page.cards.size())-first));
                 suiteosd::HomeFocusedFirst(first,n,selected,[&](int i){
                     const auto &card=rail.page.cards[i];const auto key=musicPosterKey(card);
                     if(music||key.empty())return;
                     const auto it=publicHomePosters.find(key);
-                    if(it==publicHomePosters.end()||it->second.revision!=seenMusicRevision)music=&card;
+                    if(it==publicHomePosters.end()||it->second.revision!=seenMusicRevision){music=&card;musicSection=section;}
                 });
             };
             if(!homeCollections.empty()){
-                const auto &col=homeCollections.back();scanMusic(col.rail,col.first,col.selected);
+                const auto &col=homeCollections.back();scanMusic(col.rail,col.first,col.selected,-1);
             }else suiteosd::HomeFocusedFirst(nav.firstVisibleSection,HL::rows,nav.section,[&](int section){
                 const auto it=homeRails.find(section);
-                if(it!=homeRails.end())scanMusic(it->second,nav.firstCard[section],nav.card[section]);
+                if(it!=homeRails.end())scanMusic(it->second,nav.firstCard[section],nav.card[section],section);
             });
             if(music){
                 const auto key=musicPosterKey(*music);const auto id=music->music.artworkTrackId;
                 const auto generation=homePosterGeneration,revision=seenMusicRevision;const int w=X(HL::posterW),h=Y(HL::posterW);
                 const auto cancel=detailCancel;
-                homePosterJobs.emplace(key,suiteosd::dispatchAsync("music_artwork_submit",[key,id,generation,revision,w,h,cancel]{
+                const auto traceId=traceArtworkId(key);
+                homePosterJobs.emplace(key,suiteosd::dispatchAsync("music_artwork_submit",[key,id,generation,revision,w,h,cancel,traceId,musicSection]{
+                    suiteosd::homeJobRail(musicSection,-1,true,traceId,generation,revision,"artwork");
                     HomePosterRead result;result.key=key;result.generation=generation;result.revision=revision;
                     result.artStatus=suiteosd::ReadNativeMusicArtwork(id,w,h,result.poster,*cancel);return result;
                 },cancel));
@@ -7761,7 +7815,9 @@ private:
                     const auto photo=candidate->photo;const auto key=photoPosterKey(*candidate);
                     const auto generation=homePosterGeneration;const auto cancel=detailCancel;
                     const int w=X(HL::posterW),h=Y(HL::posterW*3/4);
-                    homePosterJobs.emplace(key,suiteosd::dispatchAsync("photo_artwork_submit",[photo,key,generation,cancel,w,h]{
+                    const auto traceId=traceArtworkId(key);
+                    homePosterJobs.emplace(key,suiteosd::dispatchAsync("photo_artwork_submit",[photo,key,generation,cancel,w,h,traceId]{
+                        suiteosd::homeJobRail(suiteosd::Navigation::kPhotos,int(suiteosd::HomeKind::Photos),true,traceId,generation,0,"artwork");
                         HomePosterRead result;result.key=key;result.generation=generation;
                         result.artStatus=suiteosd::ReadNativePhotoArtwork(photo,w,h,result.poster,*cancel);return result;
                     },cancel));
@@ -7788,7 +7844,9 @@ private:
                     const auto generation=historyArtworkGeneration,revision=seenMusicHistoryRevision;
                     const std::string origin=gCoreUrl,profile=deviceProfilePath();const auto cancel=detailCancel;
                     const int w=X(HL::posterW),h=Y(HL::posterW);
-                    homePosterJobs.emplace(key,suiteosd::dispatchAsync("music_history_artwork_submit",[key,id,generation,revision,origin,profile,cancel,w,h]{
+                    const auto traceId=traceArtworkId(key);
+                    homePosterJobs.emplace(key,suiteosd::dispatchAsync("music_history_artwork_submit",[key,id,generation,revision,origin,profile,cancel,w,h,traceId]{
+                        suiteosd::homeJobRail(suiteosd::Navigation::kMusicHistory,int(suiteosd::HomeKind::MusicHistory),true,traceId,generation,revision,"artwork");
                         HomePosterRead result;result.key=key;result.generation=generation;result.revision=revision;
                         suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential credential;
                         if(cancel->load()||!suiteosd::loadDeviceProfile(profile,origin,credential)||!client.setDeviceCredential(credential)){
@@ -7803,7 +7861,9 @@ private:
         }
         while(homePosterJobs.size()<suiteosd::kHomePosterWorkers){
         const suiteosd::CoreSearchRecording *candidate=nullptr,*stale=nullptr,*retry=nullptr,*metadata=nullptr;
-        auto scan=[&](const HomeRail &rail,int first,int selected,bool visible=true,bool history=false){
+        struct TraceChoice {int section=-1;bool visible=false;};
+        TraceChoice candidateTrace,staleTrace,retryTrace,metadataTrace;
+        auto scan=[&](const HomeRail &rail,int first,int selected,int section,bool visible=true,bool history=false){
             if(!rail.status.ok||candidate)return;
             const int count=std::max(0,std::min(HL::visibleColumns(nav.ExpandedSidebar()),int(rail.page.cards.size())-first));
             suiteosd::HomeFocusedFirst(first,count,selected,[&](int i){
@@ -7818,7 +7878,7 @@ private:
                 // (including cache misses after an eviction).
                 if(!rail.attempted||rail.loading||rail.stale)return;
                 auto *cached=publicHomePoster(card.recording);
-                if(!cached){candidate=&card.recording;return;}
+                if(!cached){candidate=&card.recording;candidateTrace={section,visible};return;}
                 const auto &wanted=card.recording.preferredArtworkId;
                 // A fresh authorized compact projection confirms the exact
                 // image. Reuse its still-private, unexpired pixels directly
@@ -7835,13 +7895,13 @@ private:
                 if(!retry&&cached->revision==homePosterRevision&&!unseenExact&&
                    !cached->poster.valid()&&suiteosd::RetryHomePoster(
                        cached->artStatus.ok,cached->artStatus.http,cached->artStatus.message,cached->retries))
-                    retry=&card.recording;
-                if(!stale&&(cached->revision!=homePosterRevision||unseenExact))stale=&card.recording;
+                    {retry=&card.recording;retryTrace={section,visible};}
+                if(!stale&&(cached->revision!=homePosterRevision||unseenExact)){stale=&card.recording;staleTrace={section,visible};}
                 if(visible&&!metadata&&!unseenExact&&cached->revision==homePosterRevision&&
                    (!cached->detailAttempted||cached->detailRevision!=homePosterRevision)&&
                    (history||(!wanted.empty()&&!card.recording.canonicalTitle&&!card.recording.title.empty()))&&
                    cached->artStatus.http!=401&&cached->artStatus.http!=403)
-                    metadata=&card.recording;
+                    {metadata=&card.recording;metadataTrace={section,visible};}
             });
         };
         if(!homeCollections.empty()){
@@ -7852,12 +7912,12 @@ private:
                 const auto it=homeRails.find(root);
                 if(it==homeRails.end()||!it->second.attempted||it->second.loading||it->second.stale)return;
             }
-            scan(collection.rail,collection.first,collection.selected,true,suiteosd::IsPersonalHistory(collection.kind));
+            scan(collection.rail,collection.first,collection.selected,root,true,suiteosd::IsPersonalHistory(collection.kind));
         }else {
             const int first=nav.firstVisibleSection;
             suiteosd::HomeFocusedFirst(first,HL::rows,nav.section,[&](int section){
                 auto it=homeRails.find(section);
-                if(it!=homeRails.end())scan(it->second,nav.firstCard[section],nav.card[section],true,suiteosd::IsPersonalHistory(homeRailKind(section)));
+                if(it!=homeRails.end())scan(it->second,nav.firstCard[section],nav.card[section],section,true,suiteosd::IsPersonalHistory(homeRailKind(section)));
             });
         }
         // Complete visible image work before optional title enrichment and
@@ -7874,22 +7934,22 @@ private:
         };
         if(!stillStale(stale))stale=nullptr;
         bool retrying=!candidate&&retry;
-        if(retrying)candidate=retry;
-        if(!candidate)candidate=stale;
+        if(retrying){candidate=retry;candidateTrace=retryTrace;}
+        if(!candidate){candidate=stale;candidateTrace=staleTrace;}
         const bool metadataOnly=!candidate&&metadata&&homePosterJobs.empty();
-        if(metadataOnly)candidate=metadata;
+        if(metadataOnly){candidate=metadata;candidateTrace=metadataTrace;}
         if(!candidate&&!metadata&&homeCollections.empty()&&
            homePosterJobs.size()<suiteosd::kHomePosterWorkers-1){
             const int first=nav.firstVisibleSection;
             for(int section:{first+HL::rows,first-1}){
                 auto it=homeRails.find(section);
-                if(it!=homeRails.end())scan(it->second,nav.firstCard[section],nav.card[section],false);
+                if(it!=homeRails.end())scan(it->second,nav.firstCard[section],nav.card[section],section,false);
                 if(candidate)break;
             }
             if(!stillStale(stale))stale=nullptr;
             retrying=!candidate&&retry;
-            if(retrying)candidate=retry;
-            if(!candidate)candidate=stale;
+            if(retrying){candidate=retry;candidateTrace=retryTrace;}
+            if(!candidate){candidate=stale;candidateTrace=staleTrace;}
         }
         if(!candidate)return;
         const auto row=*candidate;
@@ -7901,7 +7961,11 @@ private:
         if(row.backendId=="default"&&row.preferredArtworkId.empty())for(const auto &rec:data.recordings)names.push_back(rec.fileName);
         if(!posterSubmitted)firstPosterSubmit=PerfClock::now();
         if(!metadataOnly){++posterSubmitted;if(retrying)++posterRetried;}
-        homePosterJobs.emplace(homePosterKey(row),suiteosd::dispatchAsync(metadataOnly?"poster_metadata_submit":"poster_submit",[row,origin,profile,generation,revision,w,h,privateArtwork,retrying,metadataOnly,names=std::move(names)]{
+        const auto posterKey=homePosterKey(row);
+        const auto traceId=traceArtworkId(posterKey);
+        homePosterJobs.emplace(posterKey,suiteosd::dispatchAsync(metadataOnly?"poster_metadata_submit":"poster_submit",[row,origin,profile,generation,revision,w,h,privateArtwork,retrying,metadataOnly,candidateTrace,traceId,names=std::move(names)]{
+            suiteosd::homeJobRail(candidateTrace.section,-1,candidateTrace.visible,traceId,generation,revision,
+                                  metadataOnly?"metadata":retrying?"retry":"artwork");
             HomePosterRead result;result.key=homePosterKey(row);result.generation=generation;result.revision=revision;
             result.retries=retrying?1:0;
             result.metadataOnly=metadataOnly;
@@ -7925,26 +7989,34 @@ private:
                 privateArtwork->erase(key);return result;
             }
             if(metadataOnly)return result;
+            suiteosd::homeTrace("poster_cache_lookup_begin");
             const auto cached=scope.empty()?decltype(privateArtwork->get(key)){}:privateArtwork->get(key);
+            suiteosd::homeTrace("poster_cache_lookup_end");
             std::string bytes;int maxAge=0;
             auto began=std::chrono::steady_clock::now();
             const auto exact=row.preferredArtworkId.empty()?result.detail.posterArtworkId:row.preferredArtworkId;
             if(!exact.empty()&&cached.asset==exact&&cached.pixels.valid()&&began<cached.expires){
                 result.assetId=exact;result.poster=cached.pixels;result.fetched=began;result.expires=cached.expires;
                 result.artStatus={true,0,"Privater Artwork-Cache"};
+                suiteosd::homeTrace("poster_cache_hit");
                 return result;
             }
+            suiteosd::homeTrace("poster_cache_miss");
             result.artStatus=client.publicRecordingArtwork(row,bytes,&result.assetId,cached.asset,&maxAge,{},true,exact);
             if(result.artStatus.ok&&!cached.asset.empty()&&result.assetId==cached.asset&&bytes.empty()){
                 if(std::chrono::steady_clock::now()<cached.expires){
                     result.poster=cached.pixels;result.fetched=began;result.expires=cached.expires;
+                    suiteosd::homeTrace("poster_revalidation_hit");
                     return result;
                 }
                 began=std::chrono::steady_clock::now();
                 result.artStatus=client.publicRecordingArtwork(row,bytes,&result.assetId,{},&maxAge,{},true,exact);
             }
             if(result.artStatus.ok&&!bytes.empty()){
-                result.poster=suiteosd::CoverHomePoster(suiteosd::LoadArtworkBytes(bytes,std::min(1024,w*2),std::min(1024,h*2)),w,h,0);
+                auto decoded=suiteosd::LoadArtworkBytes(bytes,std::min(1024,w*2),std::min(1024,h*2));
+                suiteosd::homeTrace("poster_scale_begin");
+                result.poster=suiteosd::CoverHomePoster(std::move(decoded),w,h,0);
+                suiteosd::homeTrace("poster_scale_end");
                 result.fetched=std::chrono::steady_clock::now();
                 if(!scope.empty()&&maxAge>0){result.expires=began+std::chrono::seconds(maxAge);
                     privateArtwork->put(key,{result.assetId,result.poster,result.expires});}
@@ -8074,6 +8146,7 @@ private:
         return changed?key:std::string{};
     }
     void drawCoreCards(const HomeRail &rail,int first,int selected,int y,bool focus,bool moreCard=false,bool history=false) {
+        if(traceRailDrawing)traceRailDrawing->state=rail.status.ok?(rail.page.cards.empty()?2:1):(!rail.attempted||rail.loading?0:3);
         if(!rail.status.ok){
             print(homeLeft(),y+58,(!rail.attempted||rail.loading)?"Wird geladen …":
                 suiteosd::HomeReadStatusText(rail.status),fontSmall,kMuted,940);
@@ -8097,6 +8170,8 @@ private:
                 const int w=HL::cardWidth,h=w*3/4;
                 cinemaPanel(x,top,w,h+64,HL::radius,focus&&index==selected?suiteosd::CinemaStyle::Focus:suiteosd::CinemaStyle::Poster);
                 const auto key=photoPosterKey(card);const auto loaded=publicHomePosters.find(key);
+                if(traceRailDrawing&&card.kind==suiteosd::CoreHomeCard::Kind::Photo)
+                    traceRailDrawing->record(true,!key.empty()&&loaded!=publicHomePosters.end()&&loaded->second.poster.valid());
                 if(!key.empty()&&loaded!=publicHomePosters.end()&&loaded->second.poster.valid()){
                     const auto &art=loaded->second.poster;
                     drawCinemaImage(art,X(x)+(X(w)-art.width)/2,Y(top)+(Y(h)-art.height)/2);
@@ -8112,6 +8187,10 @@ private:
                 cinemaPanel(x,top,side,cardH,HL::radius,focus&&index==selected?suiteosd::CinemaStyle::Focus:suiteosd::CinemaStyle::Poster);
                 const auto key=cardPosterKey(card);
                 const auto loaded=publicHomePosters.find(key);
+                if(traceRailDrawing&&card.kind!=suiteosd::CoreHomeCard::Kind::MusicLibrary)
+                    traceRailDrawing->record(card.kind==suiteosd::CoreHomeCard::Kind::MusicHistory||
+                        card.music.rail!=suiteosd::MusicHomeRail::Playlists||!key.empty(),
+                        !key.empty()&&loaded!=publicHomePosters.end()&&loaded->second.poster.valid());
                 if(!key.empty()&&loaded!=publicHomePosters.end()&&loaded->second.poster.valid()){
                     const auto &art=loaded->second.poster;
                     drawCinemaImage(art,X(x)+(X(side)-art.width)/2,Y(top)+(Y(side)-art.height)/2);
@@ -8124,6 +8203,7 @@ private:
                 printFit(x+8,top+side+30,card.subtitle,fontCinemaMeta,kMuted,side-16);
             }else if(card.kind==suiteosd::CoreHomeCard::Kind::Genre){
                 const auto loaded=publicHomePosters.find(genrePosterKey(card));
+                if(traceRailDrawing)traceRailDrawing->record(true,loaded!=publicHomePosters.end()&&loaded->second.poster.valid());
                 portraitCard(x,top,focus&&index==selected,loaded!=publicHomePosters.end()?&loaded->second.poster:nullptr);
                 portraitTitle(x,top,card.title,card.subtitle);
             }else if(card.kind==suiteosd::CoreHomeCard::Kind::Recording){
@@ -8135,6 +8215,7 @@ private:
                 static const suiteosd::Artwork emptyPoster;
                 const bool loading=!loaded&&!card.recording.id.empty();
                 portraitCard(x,top,focus&&index==selected,poster?poster:&emptyPoster,loading);
+                if(traceRailDrawing)traceRailDrawing->record(true,poster&&poster->valid());
                 std::string subtitle=!card.seriesKey.empty()?card.subtitle:card.completed?"Angesehen":card.position>=0?playbackClock(card.position):std::string{};
                 const bool compact=!card.recording.preferredArtworkId.empty()||!card.seriesKey.empty();
                 const bool canonicalDetail=loaded&&(!loaded->detail.metadataSeriesTitle.empty()||
@@ -8156,6 +8237,9 @@ private:
                 }
             }else{
                 const auto *loaded=!card.recording.preferredArtworkId.empty()?publicHomePoster(card.recording):nullptr;
+                if(traceRailDrawing)traceRailDrawing->record(!card.recording.preferredArtworkId.empty()||
+                    card.kind==suiteosd::CoreHomeCard::Kind::Series||card.kind==suiteosd::CoreHomeCard::Kind::Season||
+                    card.kind==suiteosd::CoreHomeCard::Kind::MovieCollection,loaded&&loaded->poster.valid());
                 if(loaded&&loaded->poster.valid()){
                     portraitCard(x,top,focus&&index==selected,&loaded->poster);
                     portraitTitle(x,top,card.title,card.subtitle);
@@ -8175,7 +8259,23 @@ private:
         }
     }
     void drawHomeRail(int section,int y) {
-        if(section==0){drawHomeHero(y);return;}
+        if(!traceLifetime.id||!suiteosd::homeTraceEnabled()||railDrawPixmap){drawHomeRailContent(section,y);return;}
+        auto &f=traceRailFrames[section];f={};f.section=section;f.first=nav.firstCard[section];
+        traceRailDrawing=&f;
+        drawHomeRailContent(section,y);
+        traceRailDrawing=nullptr;
+        f.composedNs=suiteosd::monotonicNs();
+    }
+    void drawHomeRailContent(int section,int y) {
+        if(section==0){
+            drawHomeHero(y);
+            if(traceRailDrawing){
+                const bool present=heroProgramme(0)!=nullptr;
+                traceRailDrawing->state=present?1:nativeHome.snapshot()?2:0;
+                if(present)traceRailDrawing->record(false,false);
+            }
+            return;
+        }
         if(section==1){drawPrograms(1,y,"Was läuft jetzt",data.now);return;}
         if(section==2){drawPrograms(2,y,"Was läuft als nächstes",data.next);return;}
         auto it=homeRails.find(section);
@@ -8849,7 +8949,7 @@ public:
             nativeHome.hits-startHits,nativeHome.misses-startMisses,nativeHome.scraperCalls-startScraper,
             nativeHome.scraperUs-startScraperUs,nativeHome.completed-startCompleted,nativeHome.pixelBytes(),nativeHome.privateArtwork.pixelBytes());
         struct rusage usage{};getrusage(RUSAGE_SELF,&usage);
-        if(suiteosd::homeTimingMode()!=suiteosd::HomeTimingMode::Off){
+        if(suiteosd::homeTraceEnabled()){
             const auto cached=cachePixelBytes();
             cachePixelPeak=std::max(cachePixelPeak,cached);
             const double cpuMs=1000.0*double(std::clock()-cpuOpened)/CLOCKS_PER_SEC;
@@ -9745,13 +9845,24 @@ public:
                 if(auto *fallback=owner->MainMenuAction())return fallback;
             Skins.QueueMessage(mtInfo,"Epgsearch-Menü nicht verfügbar");
         }
+        suiteosd::homeTraceRun=suiteosd::homeTraceEnabled()?++suiteosd::homeRunSerial:0;
         suiteosd::homeTrace("main_menu_action");return new cSuiteHome(nativeHome);
     }
     const char **SVDRPHelpPages() override {
-        static const char *pages[]={"SNAP\n    Speichert das aktuelle VDR-Bild als PNG im konfigurierten Screenshot-Verzeichnis.",nullptr};
+        static const char *pages[]={"SNAP\n    Speichert das aktuelle VDR-Bild als PNG im konfigurierten Screenshot-Verzeichnis.",
+            "PERF [ON|OFF|STATUS]\n    Aktiviert/deaktiviert detaillierte Home-Messung ohne Neustart.",nullptr};
         return pages;
     }
     cString SVDRPCommand(const char *command,const char *option,int &code) override {
+        if(strcasecmp(command,"PERF")==0){
+            if(option&&*option&&strcasecmp(option,"STATUS")!=0){
+                if(strcasecmp(option,"ON")==0)suiteosd::homeTraceOverride.store(1,std::memory_order_relaxed);
+                else if(strcasecmp(option,"OFF")==0)suiteosd::homeTraceOverride.store(0,std::memory_order_relaxed);
+                else {code=501;return "PERF erwartet ON, OFF oder STATUS";}
+            }
+            code=250;
+            return suiteosd::homeTraceEnabled()?"HOME_TRACE=ON":"HOME_TRACE=OFF";
+        }
         if(strcasecmp(command,"SNAP")!=0)return nullptr;
         if(option&&*option){code=501;return "SNAP benötigt keine Parameter";}
         return captureScreenshot(code);
