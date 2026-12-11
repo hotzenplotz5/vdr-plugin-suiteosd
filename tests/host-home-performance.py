@@ -43,6 +43,9 @@ def report(entries, run, start):
         elif "HOME_TRACE " in message:
             stages[f["id"]].setdefault(f["stage"], int(f["ns"]))
     print("RUN", run)
+    cache = next((fields(message).get("warm") for _, message in entries
+                  if "HOME_PERF warm=" in message), None)
+    print("ACTUAL_CACHE", {"0": "cold", "1": "warm"}.get(cache, "NOT_VERIFIED"))
     for (view, section), frames in sorted(rows.items()):
         first = frames[0]
         last = frames[-1]
@@ -156,9 +159,16 @@ def main():
     parser.add_argument("--port", type=int, default=6419)
     parser.add_argument("--dwell", type=float, default=6)
     parser.add_argument("--open-wait", type=float, default=10)
+    parser.add_argument("--fast-dwell", type=float, default=.30)
+    parser.add_argument("--scenario", action="append",
+                        choices=("warm", "rapid", "scroll", "scroll-fast", "recordings", "music", "short"),
+                        help="run only the selected scenario(s); default: all")
     args = parser.parse_args()
     if args.dwell < 1 or args.open_wait < 1:
         parser.error("waits must be at least one second")
+    if args.fast_dwell < .15:
+        parser.error("fast navigation dwell must be at least 0.15 seconds")
+    selected = set(args.scenario or ("warm", "rapid", "scroll", "scroll-fast", "recordings", "music", "short"))
     vdr = Vdr(args.port)
     status = vdr.send("PLUG suiteosd PERF STATUS")
     if "HOME_TRACE=ON" not in status and "HOME_TRACE=OFF" not in status:
@@ -197,6 +207,18 @@ def main():
         for section in range(1, len(RAILS)):
             print("TARGET", section, RAILS[section], flush=True)
             vdr.key("Down", args.dwell)
+
+    def scroll_fast_return():
+        # Keep each view ID separate in report(); revisit the same rails
+        # rather than aggregating their artwork into a single best result.
+        for section in range(1, len(RAILS)):
+            print("FAST_TARGET", section, RAILS[section], flush=True)
+            vdr.key("Down", args.fast_dwell)
+        time.sleep(args.dwell)
+        for section in range(len(RAILS)-2, -1, -1):
+            print("RETURN_TARGET", section, RAILS[section], flush=True)
+            vdr.key("Up", args.fast_dwell)
+        time.sleep(args.open_wait)
 
     def rapid():
         for key in ["Down"]*5+["Up"]*5:
@@ -242,17 +264,25 @@ def main():
 
     try:
         vdr.send("PLUG suiteosd PERF ON")
-        for i in range(3):
-            run("warm-open-%d" % (i+1), lambda: time.sleep(args.open_wait))
-        run("navigation-during-load", rapid)
-        run("scroll-all", scroll)
-        run("recordings-module-return", recordings)
-        if re.search(r"\bmp3 v", vdr.send("PLUG", 214)):
-            music()
-        else:
-            music_return = "PLUGIN_MISSING"
-        for i in range(3):
-            run("short-open-%d" % (i+1), lambda: time.sleep(1))
+        if "warm" in selected:
+            for i in range(3):
+                run("warm-open-%d" % (i+1), lambda: time.sleep(args.open_wait))
+        if "rapid" in selected:
+            run("navigation-during-load", rapid)
+        if "scroll" in selected:
+            run("scroll-all", scroll)
+        if "scroll-fast" in selected:
+            run("scroll-fast-return", scroll_fast_return)
+        if "recordings" in selected:
+            run("recordings-module-return", recordings)
+        if "music" in selected:
+            if re.search(r"\bmp3 v", vdr.send("PLUG", 214)):
+                music()
+            else:
+                music_return = "PLUGIN_MISSING"
+        if "short" in selected:
+            for i in range(3):
+                run("short-open-%d" % (i+1), lambda: time.sleep(1))
     finally:
         if active:
             try:
