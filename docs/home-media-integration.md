@@ -79,3 +79,13 @@ Schedule only one local genre job at a time in the existing worker set so
 recording work can progress; missing SVGs are not successful matte images.
 No new art, requests, caches or geometry. Physical TV and latency comparison
 remain separate from automated PNG and SVG checks.
+
+## Visible genre delivery follow-up (11.12.2026)
+
+The operator confirmed the album PNG fix on real TV, but both genre rails still
+lack artwork. One local-only visible genre batch now runs independently of the
+network poster slots in the existing dispatcher, with the same LRU and original
+Core SVGs. Artwork identity is the motif, not a catalog tag: e.g. Dance Hall and
+Dancehall share pixels while preserving their separate card/action identities.
+No database/HTTP requests are added. The exact target-host SVG failure is not yet
+established; native runtime composition and physical TV acceptance remain distinct.

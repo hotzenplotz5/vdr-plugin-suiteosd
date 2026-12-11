@@ -698,3 +698,5 @@ Schedule only one local genre job at a time in the existing worker set so
 recording work can progress; missing SVGs are not successful matte images.
 No new art, requests, caches or geometry. Physical TV and latency comparison
 remain separate from automated PNG and SVG checks.
+
+- 0.9.55-dev: local genre batch, motif identity, native runtime delivery test; physical TV acceptance remains open. Album PNG delivery confirmed by operator on 0.9.54-dev.
