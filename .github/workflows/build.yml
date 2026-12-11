@@ -94,8 +94,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libpng-dev libjpeg-dev libwebp-dev librsvg2-dev
-      - name: Verify PNG, JPEG and SVG decode with fixture images
-        run: make check-artwork
+      - uses: actions/checkout@v4
+        with:
+          repository: hotzenplotz5/vdr-suite
+          ref: a9564dba02c57c8ac36b409f0c4db67fbca27ff2
+          path: shared-genre-assets
+          sparse-checkout: web/frontend/assets
+          persist-credentials: false
+      - name: Verify native image decoding, including the actual shared genre SVGs
+        run: |
+          mkdir -p "$RUNNER_TEMP/suiteosd-genre-artwork"
+          ln -s "$GITHUB_WORKSPACE/shared-genre-assets/web/frontend/assets" "$RUNNER_TEMP/suiteosd-genre-artwork/vdr-suite-brand"
+          SUITEOSD_GENRE_ARTWORK_ROOT="$RUNNER_TEMP/suiteosd-genre-artwork" make check-artwork
 
   native-vdr:
     name: VDR ${{ matrix.vdr }}

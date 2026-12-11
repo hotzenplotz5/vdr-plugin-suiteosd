@@ -62,3 +62,9 @@ geometry and navigation are retained. The generic SVG is the unknown-genre
 fallback; missing assets degrade to the existing matte. Native decoding,
 build, package and physical TV acceptance are not yet verified. This change
 does not establish a fix for missing native album covers.
+
+The existing native artwork CI job checks every individual vector asset from
+immutable Core `a9564dba02c57c8ac36b409f0c4db67fbca27ff2` through the real librsvg decoder and installed-brand
+root layout; fixture and physical TV evidence remain distinct. The code
+candidate is SuiteOSD `bf7d20718c7e20e95b7b65bb2837d4488e92bebf`; the test/workflow-only follow-up does not
+change plugin build inputs or require a new operator package build.

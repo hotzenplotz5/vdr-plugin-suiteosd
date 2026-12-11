@@ -15,6 +15,8 @@
 #include <string>
 #include <fstream>
 #include <iterator>
+#include <cstdlib>
+#include <set>
 
 // Independent scalar raster reference for the approved quiet Home design.
 // Cached and optimized output must match for all frame styles and sidebar layouts.
@@ -327,6 +329,36 @@ int main()
     assert(!suiteosd::GenreSpriteCell(sprite,6).valid());
     const auto fallback=suiteosd::ReadGenreHomeArtwork(suiteosd::GenreHomeMotif("crime"),12,18,{});
     assert(fallback.valid()&&fallback.width==12&&fallback.height==18);
+    // CI stages the actual immutable Core vector assets in the installed
+    // brand-directory layout. Check real librsvg output, not synthetic fixtures.
+    if(const char *root=std::getenv("SUITEOSD_GENRE_ARTWORK_ROOT")){
+        std::set<std::vector<uint32_t>> filmPixels,musicPixels;
+        auto check=[&](const suiteosd::GenreHomeAsset &asset,int w,int h,auto &pixels){
+            const std::string path=std::string(root)+"/vdr-suite-brand/"+
+                (asset.music?"music-genre-":"recording-genre-")+asset.slug+".svg";
+            const auto xml=readBytes(path);
+            assert(xml.find("<svg")!=std::string::npos);
+            assert(xml.find("<image")==std::string::npos&&xml.find("data:image")==std::string::npos);
+            auto decoded=suiteosd::LoadArtwork(path,w,h);
+            assert(decoded.valid()&&decoded.width==w&&decoded.height==h);
+            auto projected=suiteosd::ReadGenreHomeArtwork(asset,w,h,{root});
+            assert(projected.valid()&&projected.width==w&&projected.height==h);
+            suiteosd::OpaqueArtwork(decoded,asset.matte);
+            assert(projected.argb==decoded.argb);
+            assert(std::any_of(projected.argb.begin(),projected.argb.end(),
+                [&](uint32_t p){return p!=projected.argb.front();}));
+            assert(pixels.insert(projected.argb).second);
+        };
+        for(const auto &g:CanonicalGenreRegistry{}.allKnown())
+            check(suiteosd::GenreHomeMotif(g.id,g.labelDe),80,120,filmPixels);
+        const char *music[]={"ska","dancehall","reggae","dub","rock","alternative","punk","pop",
+            "jazz","blues","classical","country","hip-hop","electronic","dance","soul","funk",
+            "metal","folk","arbeiterlieder","disco","ambient","rnb","soundtrack","audiobook",
+            "podcast","indie","singer","generic"};
+        for(const auto *name:music)check(suiteosd::MusicGenreHomeMotif(name),80,80,musicPixels);
+        assert(filmPixels.size()==28&&musicPixels.size()==29);
+        std::printf("Shared native genre SVG decode PASS: film=%zu music=%zu\n",filmPixels.size(),musicPixels.size());
+    }
     const std::string svgPath = "suiteosd-artwork-test.svg";
     f = fopen(svgPath.c_str(), "wb");
     assert(f);
