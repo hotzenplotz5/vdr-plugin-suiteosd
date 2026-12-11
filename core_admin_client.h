@@ -129,14 +129,14 @@ struct CoreGlobalSearch {
 std::string matchNativeRecording(const CoreSearchRecording &recording, const std::string &proof,
                                  const std::vector<std::string> &nativeNames);
 
-enum class HomeKind { Continue, Recent, New, Genres, Genre, Folders, Root, Movies, Series, MovieCollection, MusicAlbums, MusicGenres, MusicFavorites, MusicPlaylists, MusicGenreTracks, Photos };
+enum class HomeKind { Continue, Recent, New, Genres, Genre, Folders, Root, Movies, Series, MovieCollection, MusicAlbums, MusicGenres, MusicFavorites, MusicPlaylists, MusicGenreTracks, Photos, MusicHistory };
 inline bool IsMusicHome(HomeKind k){return k>=HomeKind::MusicAlbums&&k<=HomeKind::MusicGenreTracks;}
 // Server history and native VDR resume are distinct, explicitly labelled sources.
 inline bool IsPersonalHistory(HomeKind kind) {
     return kind==HomeKind::Continue||kind==HomeKind::Recent;
 }
 inline bool MayRetainHomeProjectionOnError(HomeKind kind,long http) {
-    return !IsPersonalHistory(kind)&&http!=401&&http!=403;
+    return !IsPersonalHistory(kind)&&kind!=HomeKind::MusicHistory&&http!=401&&http!=403;
 }
 // A confirmed shared account is authoritative even when empty. A nonempty
 // independent device history is also authoritative: never replace its
@@ -155,11 +155,14 @@ struct CoreSeriesHierarchy {
     int season=0,episodeStart=0,episodeEnd=0,sortOrder=0,revision=0;
 };
 struct CoreHomeCard {
-    enum class Kind { Recording, Genre, Folder, Root, Series, Season, MovieCollection, Music, MusicLibrary, Photo, PhotoLibrary };
+    enum class Kind { Recording, Genre, Folder, Root, Series, Season, MovieCollection, Music, MusicLibrary, Photo, PhotoLibrary, MusicHistory };
     Kind kind = Kind::Recording;
     CoreSearchRecording recording;
     MusicHomeCard music{};
     PhotoHomeCard photo{};
+    std::int64_t historyTrackId=0;
+    std::string historyAlbumId;
+    bool historyAlbum=false;
     std::string key, title, subtitle, posterUrl;
     std::int64_t count = 0, position = -1, duration = -1, displayOrder = -1;
     bool completed = false;
@@ -194,7 +197,7 @@ inline bool SameHomeCards(const std::vector<CoreHomeCard> &a,const std::vector<C
             return std::tie(c.kind,c.key,c.title,c.subtitle,c.posterUrl,c.count,c.position,c.duration,c.completed,
                 c.recording.id,c.recording.backendId,c.recording.nativeId,c.recording.title,c.recording.subtitle,
                 c.recording.startTime,c.recording.artworkUrl,c.recording.preferredArtworkId,c.recording.description,c.recording.canonicalTitle,
-                c.movieCollectionKey,c.movieCollectionTitle,c.music.rail,c.music.key,c.music.id,c.music.artworkTrackId,c.music.sourceAlias,c.music.albumArtist,c.photo.source,c.photo.sourceTitle,c.photo.path);
+                c.movieCollectionKey,c.movieCollectionTitle,c.music.rail,c.music.key,c.music.id,c.music.artworkTrackId,c.music.sourceAlias,c.music.albumArtist,c.photo.source,c.photo.sourceTitle,c.photo.path,c.historyTrackId,c.historyAlbumId,c.historyAlbum);
         };
         if(projection(x)!=projection(y)||!SameHomeCards(x.children,y.children))return false;
     }
@@ -303,6 +306,8 @@ public:
         std::string *assetId=nullptr,const std::string &knownAsset={},int *privateMaxAge=nullptr,
         const std::string &kind={},bool homePreview=false,const std::string &exactArtworkId={});
     CoreStatus publicEpgArtwork(const CoreSearchEvent &event,std::string &bytes,bool homePreview=false,bool preferred=false);
+    CoreStatus publicMusicHistory(const std::string &backend,CoreHomePage &page,std::int64_t matchTrackId=0,std::string *proof=nullptr);
+    CoreStatus publicMusicArtwork(const std::string &backend,std::int64_t trackId,std::string &bytes);
     CoreStatus publicHomePage(const std::string &backend, HomeKind kind, const std::string &key,
                         int limit, int offset, int year, CoreHomePage &page);
     CoreStatus publicSeriesPage(const std::string &backend,CoreHomePage &page,const std::atomic<bool> &cancel);

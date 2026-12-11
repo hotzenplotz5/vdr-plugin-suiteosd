@@ -1,4 +1,5 @@
 #include "core_admin_client.h"
+#include <charconv>
 #include "home_perf.h"
 
 #include <curl/curl.h>
@@ -1547,6 +1548,48 @@ bool readHierarchy(json_object *obj,CoreSeriesHierarchy &out){
     out=std::move(value);return true;
 }
 }
+CoreStatus CoreAdminClient::publicMusicHistory(const std::string &backend,CoreHomePage &page,std::int64_t matchTrackId,std::string *proof){
+    page={};if(proof)proof->clear();
+    if(!hasDeviceCredential()||!safeId(backend))return last_={false,0,"Keine Geräteanmeldung"};
+    auto route="/api/v1/addons/music/history?backendId="+queryEncode(backend)+"&limit=9";
+    if(matchTrackId>0)route+="&nativeMatchTrackId="+std::to_string(matchTrackId);
+    auto r=request("GET",route);auto st=status(r);if(!st.ok)return st;
+    auto root=parse(r.body);auto *items=field(root.get(),"items");
+    if(stringOf(root.get(),"backendId")!=backend||stringOf(root.get(),"playbackMode")!="local"||
+       !boolOf(root.get(),"enabled")||!items||!json_object_is_type(items,json_type_array)||
+       json_object_array_length(items)>9)return last_={false,r.http,"Ungültiger Musikverlauf"};
+    std::set<std::int64_t> tracks;std::set<std::string> albums;
+    for(size_t i=0;i<json_object_array_length(items);++i){
+        auto *item=json_object_array_get_idx(items,i);
+        const auto id=stringOf(item,"trackId"),title=stringOf(item,"title"),artist=stringOf(item,"artist"),
+            album=stringOf(item,"album"),albumArtist=stringOf(item,"albumArtist"),albumId=stringOf(item,"albumId");
+        std::int64_t track=0;
+        auto parsed=std::from_chars(id.data(),id.data()+id.size(),track);
+        if(parsed.ec!=std::errc{}||parsed.ptr!=id.data()+id.size()||track<=0||std::to_string(track)!=id||
+           !tracks.insert(track).second)continue;
+        if(proof&&track==matchTrackId){
+            const auto v=stringOf(item,"nativeMatchProof");
+            if(v.size()==32&&v.find_first_not_of("0123456789abcdef")==std::string::npos)*proof=v;
+        }
+        if(page.cards.size()>=12)continue;
+        CoreHomeCard c;c.kind=CoreHomeCard::Kind::MusicHistory;c.historyTrackId=track;
+        c.key="historymusic:track:"+id;c.title=title.empty()?"Titel "+id:title;
+        c.subtitle="Titel";if(!artist.empty())c.subtitle+=" · "+artist;if(!album.empty())c.subtitle+=" · "+album;
+        page.cards.push_back(c);
+        if(page.cards.size()<12&&!album.empty()&&!albumId.empty()&&albums.insert(albumId).second){
+            c.historyAlbum=true;c.historyAlbumId=albumId;c.key="historymusic:album:"+albumId;c.title=album;
+            c.subtitle="Album";const auto &name=albumArtist.empty()?artist:albumArtist;if(!name.empty())c.subtitle+=" · "+name;
+            page.cards.push_back(std::move(c));
+        }
+    }
+    page.total=page.nextOffset=page.cards.size();return st;
+}
+CoreStatus CoreAdminClient::publicMusicArtwork(const std::string &backend,std::int64_t trackId,std::string &bytes){
+    bytes.clear();
+    if(!hasDeviceCredential()||!safeId(backend)||trackId<=0)return last_={false,0,"Musik-Artwork nicht verfügbar"};
+    auto r=request("GET","/api/v1/addons/music/artwork?backendId="+queryEncode(backend)+"&trackId="+std::to_string(trackId),"","","","","",false,true);
+    auto st=status(r);if(st.ok)bytes=std::move(r.body);return st;
+}
 CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind kind,
     const std::string &key,int limit,int offset,int year,CoreHomePage &page) {
     if(!hasDeviceCredential()||!safeId(backend)||limit<1||limit>((kind==HomeKind::Genre||kind==HomeKind::Folders||kind==HomeKind::Root)?100:30)||offset<0)
@@ -1578,6 +1621,7 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
     }
     case HomeKind::MusicAlbums: case HomeKind::MusicGenres: case HomeKind::MusicFavorites: case HomeKind::MusicPlaylists: case HomeKind::MusicGenreTracks:
         return (last_={false,0,"Lokaler MP3-Katalog"});
+    case HomeKind::MusicHistory:return publicMusicHistory(backend,page);
     case HomeKind::Photos: return (last_={false,0,"Lokale image_next-Bildquellen"});
     case HomeKind::Series: return (last_={false,0,"Serien benötigen die kanonische Gruppenprojektion"});
     case HomeKind::New: route="/api/v1/recordings"+scope+"&view=new"+pagination;break;
@@ -1943,6 +1987,7 @@ CoreStatus CoreAdminClient::homePage(const std::string &backend,HomeKind kind,
     case HomeKind::MovieCollection:return (last_={false,0,"Filmreihen verwenden ausschließlich Public API v1"});
     case HomeKind::MusicAlbums: case HomeKind::MusicGenres: case HomeKind::MusicFavorites: case HomeKind::MusicPlaylists: case HomeKind::MusicGenreTracks:
         return (last_={false,0,"Lokaler MP3-Katalog"});
+    case HomeKind::MusicHistory:return publicMusicHistory(backend,page);
     case HomeKind::Photos:return (last_={false,0,"Lokale image_next-Bildquellen"});
     case HomeKind::Series:return (last_={false,0,"Serien verwenden ausschließlich Public API v1"});
     case HomeKind::New:route="/api/vdr/recordings/query?backend="+b+"&sort=startTime&order=desc"+pagination;break;

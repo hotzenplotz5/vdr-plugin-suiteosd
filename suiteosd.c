@@ -1103,7 +1103,9 @@ class NativeHomeCache {
     std::atomic<unsigned long> publicPrimeUncacheableProfile{0};
     bool publicPrimeRequested=true;
     std::atomic<bool> eventStop{false},recordingEvent{false},progressEvent{false},progressScopeEvent{false};
-    std::future<void> recordingStream,progressStream;
+    std::future<void> recordingStream,progressStream,musicHistoryStream;
+    std::atomic<bool> musicHistoryEvent{false},musicHistoryScopeEvent{false};
+    unsigned long musicHistoryRevision_=0,musicHistoryScopeRevision_=0;
     std::mutex reconnectMutex;
     std::condition_variable reconnectWake;
     unsigned long profileRevision=0,recordingRevision_=0,progressRevision_=0;
@@ -1118,9 +1120,11 @@ class NativeHomeCache {
         if(profileRevision!=requested){
             stopStreams();
             auto done=[](auto &f){return !f.valid()||f.wait_for(std::chrono::seconds(0))==std::future_status::ready;};
-            if(!done(recordingStream)||!done(progressStream))return;
+            if(!done(recordingStream)||!done(progressStream)||!done(musicHistoryStream))return;
             if(recordingStream.valid())recordingStream.get();
             if(progressStream.valid())progressStream.get();
+            if(musicHistoryStream.valid())musicHistoryStream.get();
+            musicHistoryEvent.store(false);musicHistoryScopeEvent.store(false);++musicHistoryRevision_;++musicHistoryScopeRevision_;
             profileRevision=requested;recordingEvent.store(false);progressEvent.store(false);progressScopeEvent.store(false);
             ++recordingRevision_;++progressRevision_;
             publicPrimeCancel.store(true);publicPrimeRequested=true;privateArtwork.clear();
@@ -1142,6 +1146,7 @@ class NativeHomeCache {
                         if(domain=="continueWatching"&&!eventStop.load()&&(!disconnected||http==200)){
                             progressScopeEvent.store(true);
                         }
+                        if(domain=="music"&&!eventStop.load()&&(!disconnected||http==200))musicHistoryScopeEvent.store(true);
                         disconnected=true;
                         if(http==401||http==403){if(lastDenied!=http)changed.store(true);lastDenied=http;}
                         else if(http==200)lastDenied=0;
@@ -1151,11 +1156,14 @@ class NativeHomeCache {
                 };
                 recordingStream=std::async(std::launch::async,[this,subscribe]{subscribe("recordings",recordingEvent);});
                 progressStream=std::async(std::launch::async,[this,subscribe]{subscribe("continueWatching",progressEvent);});
+                musicHistoryStream=std::async(std::launch::async,[this,subscribe]{subscribe("music",musicHistoryEvent);});
             }
         }
         if(recordingEvent.exchange(false)){++recordingRevision_;publicPrimeRequested=true;}
         if(progressScopeEvent.exchange(false)){++progressScopeRevision_;++progressRevision_;}
         if(progressEvent.exchange(false))++progressRevision_;
+        if(musicHistoryScopeEvent.exchange(false)){++musicHistoryScopeRevision_;++musicHistoryRevision_;}
+        if(musicHistoryEvent.exchange(false))++musicHistoryRevision_;
     }
     std::atomic<bool> nativeChanged{true};
     std::atomic<bool> recordingChanged{true};
@@ -1504,6 +1512,8 @@ public:
     unsigned long recordingRevision()const{return recordingRevision_;}
     unsigned long progressRevision()const{return progressRevision_;}
     unsigned long progressScopeRevision()const{return progressScopeRevision_;}
+    unsigned long musicHistoryRevision()const{return musicHistoryRevision_;}
+    unsigned long musicHistoryScopeRevision()const{return musicHistoryScopeRevision_;}
     void configureReplay(const cControl *control,const Recording &rec,const suiteosd::CoreSearchRecording &row){
         const auto key=reinterpret_cast<std::uintptr_t>(control);
         std::lock_guard<std::mutex> lock(replayEventMutex);
@@ -1679,6 +1689,7 @@ public:
         finishedReplayHistories.clear();
         if(recordingStream.valid())recordingStream.wait();
         if(progressStream.valid())progressStream.wait();
+        if(musicHistoryStream.valid())musicHistoryStream.wait();
         if(job.valid())job.wait();
         if(publicPrime.valid())publicPrime.wait();
         if(backgroundJob.valid())backgroundJob.wait();
@@ -1754,7 +1765,12 @@ private:
     };
     std::map<int,HomeRail> homeRails;
     unsigned long seenRecordingRevision=0,seenProgressRevision=0,seenProgressScopeRevision=0,seenHomeProfileRevision=0;
-    unsigned long seenMusicRevision=0;
+    unsigned long seenMusicRevision=0,seenMusicHistoryRevision=0,seenMusicHistoryScopeRevision=0,historyArtworkGeneration=0;
+    struct HistoryPlayReadback {suiteosd::CoreStatus status;suiteosd::MusicHomeCard music;};
+    suiteosd::DispatchFuture<HistoryPlayReadback> historyPlayJob;
+    std::shared_ptr<std::atomic<bool>> historyPlayCancel=std::make_shared<std::atomic<bool>>(false);
+    std::string historyPlayKey;
+    unsigned long historyPlayProfile=0,historyPlayScope=0,historyPlayRevision=0;
     std::set<int> homeDirtySections;
     struct HomeRead {
         unsigned long id=0;
@@ -7135,6 +7151,7 @@ private:
         case suiteosd::Navigation::kMusicGenres:return "Musik nach Genre";
         case suiteosd::Navigation::kMusicFavorites:return "Meine Favoriten";
         case suiteosd::Navigation::kMusicPlaylists:return "Meine Playlists";
+        case suiteosd::Navigation::kMusicHistory:return "Zuletzt gehört (lokal)";
         case suiteosd::Navigation::kPhotos:return "Bilder entdecken · Lokal";
         default:return "";
         }
@@ -7154,6 +7171,7 @@ private:
         case suiteosd::Navigation::kMusicGenres:return HomeKind::MusicGenres;
         case suiteosd::Navigation::kMusicFavorites:return HomeKind::MusicFavorites;
         case suiteosd::Navigation::kMusicPlaylists:return HomeKind::MusicPlaylists;
+        case suiteosd::Navigation::kMusicHistory:return HomeKind::MusicHistory;
         case suiteosd::Navigation::kPhotos:return HomeKind::Photos;
         default:return HomeKind::New;
         }
@@ -7611,9 +7629,14 @@ private:
     static std::string photoPosterKey(const suiteosd::CoreHomeCard &card){
         return card.kind==suiteosd::CoreHomeCard::Kind::Photo?suiteosd::PhotoHomeKey(card.photo):std::string{};
     }
+    static std::string historyPosterKey(const suiteosd::CoreHomeCard &card){
+        return card.kind==suiteosd::CoreHomeCard::Kind::MusicHistory&&card.historyTrackId>0?
+            "historymusic:art:"+std::to_string(card.historyTrackId):std::string{};
+    }
     static std::string cardPosterKey(const suiteosd::CoreHomeCard &card){
         if(card.kind==suiteosd::CoreHomeCard::Kind::Music)return musicPosterKey(card);
         if(card.kind==suiteosd::CoreHomeCard::Kind::Photo)return photoPosterKey(card);
+        if(card.kind==suiteosd::CoreHomeCard::Kind::MusicHistory)return historyPosterKey(card);
         return homePosterKey(card.recording);
     }
     static std::string homePosterIdentity(const suiteosd::CoreSearchRecording &row){
@@ -7687,6 +7710,39 @@ private:
                     homePosterJobs.emplace(key,suiteosd::dispatchAsync("photo_artwork_submit",[photo,key,generation,cancel,w,h]{
                         HomePosterRead result;result.key=key;result.generation=generation;
                         result.artStatus=suiteosd::ReadNativePhotoArtwork(photo,w,h,result.poster,*cancel);return result;
+                    },cancel));
+                }
+            }
+        }
+        if(homePosterJobs.size()<suiteosd::kHomePosterWorkers&&homeCollections.empty()&&
+            std::none_of(homePosterJobs.begin(),homePosterJobs.end(),[](const auto &v){return v.first.rfind("historymusic:art:",0)==0;})){
+            const int section=suiteosd::Navigation::kMusicHistory;
+            const auto it=homeRails.find(section);
+            if(section>=nav.firstVisibleSection&&section<nav.firstVisibleSection+HL::rows&&
+               it!=homeRails.end()&&it->second.status.ok&&it->second.attempted&&!it->second.loading&&!it->second.stale){
+                const auto &cards=it->second.page.cards;
+                const int first=nav.firstCard[section];
+                const int n=std::max(0,std::min(HL::visibleColumns(nav.ExpandedSidebar()),int(cards.size())-first));
+                const suiteosd::CoreHomeCard *candidate=nullptr;
+                suiteosd::HomeFocusedFirst(first,n,nav.card[section],[&](int i){
+                    const auto key=historyPosterKey(cards[i]);if(candidate||key.empty())return;
+                    const auto old=publicHomePosters.find(key);
+                    if(old==publicHomePosters.end()||old->second.revision!=seenMusicHistoryRevision)candidate=&cards[i];
+                });
+                if(candidate){
+                    const auto key=historyPosterKey(*candidate);const auto id=candidate->historyTrackId;
+                    const auto generation=historyArtworkGeneration,revision=seenMusicHistoryRevision;
+                    const std::string origin=gCoreUrl,profile=deviceProfilePath();const auto cancel=detailCancel;
+                    const int w=X(HL::posterW),h=Y(HL::posterW);
+                    homePosterJobs.emplace(key,suiteosd::dispatchAsync("music_history_artwork_submit",[key,id,generation,revision,origin,profile,cancel,w,h]{
+                        HomePosterRead result;result.key=key;result.generation=generation;result.revision=revision;
+                        suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential credential;
+                        if(cancel->load()||!suiteosd::loadDeviceProfile(profile,origin,credential)||!client.setDeviceCredential(credential)){
+                            result.artStatus={false,0,"Keine Geräteanmeldung"};return result;
+                        }
+                        std::string bytes;result.artStatus=client.publicMusicArtwork("default",id,bytes);
+                        if(result.artStatus.ok&&!bytes.empty()&&!cancel->load())result.poster=suiteosd::LoadArtworkBytes(bytes,w,h);
+                        return result;
                     },cancel));
                 }
             }
@@ -7862,6 +7918,14 @@ private:
         return changed;
     }
     std::string applyHomePoster(HomePosterRead result){
+        if(result.key.rfind("historymusic:art:",0)==0){
+            if(result.generation!=historyArtworkGeneration||result.revision!=seenMusicHistoryRevision)return {};
+            const auto key=result.key;
+            auto old=publicHomePosters.find(key);
+            if(old!=publicHomePosters.end()){forgetComposite(old->second.poster);publicHomePosters.insertOrAssign(key,std::move(result));}
+            else {if(publicHomePosters.size()>=homePosterCapacity())publicHomePosters.evictOldest([&](const auto &,const auto &entry){forgetComposite(entry.poster);});publicHomePosters.emplace(key,std::move(result));}
+            return key;
+        }
         if(result.key.rfind("music:",0)==0||result.key.rfind("photo:",0)==0){
             if(result.generation!=homePosterGeneration||(result.key.rfind("music:",0)==0&&result.revision!=seenMusicRevision))return {};
             const auto key=result.key;
@@ -7974,10 +8038,10 @@ private:
                 }
                 printFit(x+8,top+h+6,card.title,fontCinemaCard,kText,w-16);
                 printFit(x+8,top+h+30,card.subtitle,fontCinemaMeta,kMuted,w-16);
-            }else if(card.kind==suiteosd::CoreHomeCard::Kind::Music||card.kind==suiteosd::CoreHomeCard::Kind::MusicLibrary){
+            }else if(card.kind==suiteosd::CoreHomeCard::Kind::Music||card.kind==suiteosd::CoreHomeCard::Kind::MusicLibrary||card.kind==suiteosd::CoreHomeCard::Kind::MusicHistory){
                 const int side=HL::cardWidth,cardH=side+64;
                 cinemaPanel(x,top,side,cardH,HL::radius,focus&&index==selected?suiteosd::CinemaStyle::Focus:suiteosd::CinemaStyle::Poster);
-                const auto key=musicPosterKey(card);
+                const auto key=cardPosterKey(card);
                 const auto loaded=publicHomePosters.find(key);
                 if(!key.empty()&&loaded!=publicHomePosters.end()&&loaded->second.poster.valid()){
                     const auto &art=loaded->second.poster;
@@ -8188,6 +8252,37 @@ private:
         notice="MP3: Wiedergabeauftrag nicht angenommen";
         return osContinue;
     }
+    void cancelHistoryPlay(){
+        historyPlayCancel->store(true);nativeHome.retireDetail(std::move(historyPlayJob));historyPlayKey.clear();
+    }
+    void startHistoryPlay(const suiteosd::CoreHomeCard &card){
+        if(historyPlayJob.valid())return;
+        historyPlayCancel=std::make_shared<std::atomic<bool>>(false);
+        const auto cancel=historyPlayCancel;const std::string origin=gCoreUrl,profile=deviceProfilePath();
+        historyPlayKey=card.key;historyPlayProfile=gProfileRevision.load();
+        historyPlayScope=seenMusicHistoryScopeRevision;historyPlayRevision=seenMusicRevision;
+        notice="Lokalen Musiktitel prüfen …";
+        historyPlayJob=suiteosd::dispatchAsync("music_history_play_read",[card,origin,profile,cancel]{
+            HistoryPlayReadback r;suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential credential;
+            if(cancel->load()||!suiteosd::loadDeviceProfile(profile,origin,credential)||!client.setDeviceCredential(credential)){
+                r.status={false,0,"Keine Geräteanmeldung"};return r;
+            }
+            r.status=suiteosd::ReadNativeHistoryAction(client,card,r.music,*cancel);return r;
+        },cancel);
+    }
+    eOSState finishHistoryPlay(){
+        if(!historyPlayJob.valid()||historyPlayJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return osContinue;
+        auto r=historyPlayJob.get();const auto key=std::exchange(historyPlayKey,std::string{});
+        const auto *selected=focusedCoreCard();
+        if(historyPlayCancel->load()||historyPlayProfile!=gProfileRevision.load()||
+           historyPlayScope!=seenMusicHistoryScopeRevision||historyPlayRevision!=seenMusicRevision||
+           nav.sideFocused||nav.section!=suiteosd::Navigation::kMusicHistory||!homeCollections.empty()||
+           searchActive||photosActive||settingsActive||recordingsActive||timelineActive||recordingDetails||
+           homeProgrammeDetails||!selected||selected->key!=key){notice.clear();return osContinue;}
+        if(!r.status.ok){notice=suiteosd::HomeReadStatusText(r.status);draw();return osContinue;}
+        suiteosd::CoreHomeCard local;local.kind=suiteosd::CoreHomeCard::Kind::Music;local.music=std::move(r.music);
+        const auto state=activateMusicCard(local);if(state==osContinue)draw();return state;
+    }
     eOSState activateHomeRail(){
         const int s=nav.section;
         loadHomeRail(s);
@@ -8202,6 +8297,9 @@ private:
                 auto *owner=imageNext();
                 if(owner&&owner->Service(imagenext::kPlay,&request)&&request.started)return osEnd;
                 notice="Bild konnte nicht mit image_next geöffnet werden";return osContinue;
+            }
+            if(card.kind==suiteosd::CoreHomeCard::Kind::MusicHistory){
+                startHistoryPlay(card);return osContinue;
             }
             if(card.kind==suiteosd::CoreHomeCard::Kind::Music||card.kind==suiteosd::CoreHomeCard::Kind::MusicLibrary){
                 if(card.kind==suiteosd::CoreHomeCard::Kind::Music&&(rail.loading||rail.stale||!rail.attempted)){
@@ -8468,7 +8566,7 @@ private:
             if(homeMuteShown>=0)printFit(1265,858,homeMuteShown?"Mute: Ton aus":"Mute: Ton an",fontSmall,kMuted,310);
         }else if(!nav.sideFocused&&nav.section>=3){
             const auto *card=focusedCoreCard();
-            const bool play=card&&card->kind==suiteosd::CoreHomeCard::Kind::Music&&card->music.rail!=suiteosd::MusicHomeRail::Genres;
+            const bool play=card&&(card->kind==suiteosd::CoreHomeCard::Kind::MusicHistory||(card->kind==suiteosd::CoreHomeCard::Kind::Music&&card->music.rail!=suiteosd::MusicHomeRail::Genres));
             printFit(homeLeft()+14,858,play?"OK: Abspielen · Zurück":"OK / Info: Öffnen · Zurück",fontSmall,kMuted,650);
         }
     }
@@ -8656,7 +8754,7 @@ public:
         if(!osd)return false;
         const bool dashboard=!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
         const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
-        const bool pending=(timelineActive&&!timelineDetails&&!timelineGroupPicker&&timelineRefreshJob.valid())||detailGalleryJob.valid()||hierarchyEditJob.valid()||metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||seriesRepairJob.valid()||!homePosterJobs.empty()||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
+        const bool pending=(timelineActive&&!timelineDetails&&!timelineGroupPicker&&timelineRefreshJob.valid())||detailGalleryJob.valid()||hierarchyEditJob.valid()||metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||seriesRepairJob.valid()||historyPlayJob.valid()||!homePosterJobs.empty()||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
             ((dashboard||searchActive)&&searchJob.valid())||
             (searchActive&&(searchPublicArtJob.valid()||searchPublicPortraitJob.valid()||searchThumbJob.valid()))||
             (recordingDetail&&(detailJob.valid()||detailArtworkJob.valid()||portraitJob.valid()))||
@@ -8693,6 +8791,7 @@ public:
             suiteosd::homePerf.imageRequests.load()-startImageRequests,
             suiteosd::homePerf.apiRequests.load()-startApiRequests,cachePixelBytes());
         detailCancel->store(true);
+        cancelHistoryPlay();
         searchPublicCancel->store(true);
         clearSearchThumbnails();
         nativeHome.retireDetail(std::move(searchPublicArtJob));nativeHome.retireDetail(std::move(searchPublicPortraitJob));
@@ -8765,6 +8864,7 @@ public:
         seenProgressRevision=nativeHome.progressRevision();
         seenProgressScopeRevision=nativeHome.progressScopeRevision();
         seenMusicRevision=suiteosd::musicHomeRevision.load();
+        seenMusicHistoryRevision=nativeHome.musicHistoryRevision();seenMusicHistoryScopeRevision=nativeHome.musicHistoryScopeRevision();
         if(epgTimerReturn&&!epgTimerReturn->editorPending){
             restoreTimelineAfterEditor(std::move(epgTimerReturn));
         }else if (!gReplayPersonSearch.empty()) {
@@ -8784,6 +8884,10 @@ public:
     {
         const eKeys base = static_cast<eKeys>(key & ~k_Repeat);
         const auto keyReceived=PerfClock::now();
+        if(historyPlayJob.valid()&&base!=kNone&&!(key&k_Release)){
+            if(base==kOk)return osContinue;
+            cancelHistoryPlay();notice.clear();
+        }
         suiteosd::SlowScope slow("KEY",base==kNone?"suite_idle":"suite_key");
         const bool dpad=base==kUp||base==kDown||base==kLeft||base==kRight;
         if(base!=kNone){
@@ -8836,7 +8940,7 @@ public:
             suiteosd::homeTrace("recording_revision_readback");
             clearSearchThumbnails();
             ++detailGeneration;recordingDetailImages.clear();detailCastCache.clear();++detailCastSerial;detailPortraitDenied=false;cinematicComposites.clear();recordingMeta.clear();cancelGenreRead();
-            for(auto &entry:homeRails)if((!suiteosd::IsMusicHome(homeRailKind(entry.first))&&homeRailKind(entry.first)!=suiteosd::HomeKind::Photos)||profileChanged)invalidateHomeRail(entry.second,profileChanged);
+            for(auto &entry:homeRails)if((!suiteosd::IsMusicHome(homeRailKind(entry.first))&&homeRailKind(entry.first)!=suiteosd::HomeKind::Photos&&homeRailKind(entry.first)!=suiteosd::HomeKind::MusicHistory)||profileChanged)invalidateHomeRail(entry.second,profileChanged);
             ++homePosterRevision;
             if(!homeCollections.empty()){
                 auto &collection=homeCollections.back();
@@ -8876,11 +8980,29 @@ public:
                 if(it!=homeRails.end())invalidateHomeRail(it->second,profileChanged);
             }
         }
+        const bool historyScopeChanged=profileChanged||progressScopeChanged||seenMusicHistoryScopeRevision!=nativeHome.musicHistoryScopeRevision();
+        if(historyScopeChanged){
+            seenMusicHistoryScopeRevision=nativeHome.musicHistoryScopeRevision();
+            ++historyArtworkGeneration;cancelHistoryPlay();
+            const int section=suiteosd::Navigation::kMusicHistory;
+            homeRails.erase(section);homeDirtySections.insert(section);nav.card[section]=nav.firstCard[section]=0;
+            homeReadQueue.erase(std::remove_if(homeReadQueue.begin(),homeReadQueue.end(),
+                [section](const auto &req){return req.section==section;}),homeReadQueue.end());
+            publicHomePosters.eraseIf([&](const auto &key,const auto &entry){
+                if(key.rfind("historymusic:art:",0)!=0)return false;forgetComposite(entry.poster);return true;
+            });
+        }
+        if(seenMusicHistoryRevision!=nativeHome.musicHistoryRevision()){
+            seenMusicHistoryRevision=nativeHome.musicHistoryRevision();
+            auto it=homeRails.find(suiteosd::Navigation::kMusicHistory);
+            if(it!=homeRails.end())invalidateHomeRail(it->second,profileChanged);
+        }
+        if(base==kNone){const auto state=finishHistoryPlay();if(state!=osContinue)return state;}
         const bool normalHomeChanged=finishHomeRead(homeReadJob);
         const bool seriesHomeChanged=finishHomeRead(homeSeriesJob);
         const bool seriesRepairChanged=finishSeriesRepair();
         scheduleSeriesRepair();
-        const bool homeChanged=normalHomeChanged||seriesHomeChanged||seriesRepairChanged||progressScopeChanged;
+        const bool homeChanged=normalHomeChanged||seriesHomeChanged||seriesRepairChanged||progressScopeChanged||historyScopeChanged;
         const auto posterJobsBefore=homePosterJobs.size();
         const auto posterChanged=finishHomePosters();
         // Completion and visible pixel change are different facts. A stale,

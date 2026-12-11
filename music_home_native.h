@@ -1,6 +1,7 @@
 #pragma once
 #include "core_admin_client.h"
 #include "artwork_decode.h"
+#include "vendor/vdr-suite/MusicNativeMatch.h"
 #include <vdr/plugin.h>
 #include <array>
 #include <chrono>
@@ -72,6 +73,62 @@ inline CoreStatus ReadNativeMusicHome(HomeKind kind,const std::string &key,int o
     MP3CatalogReadCancelV1 stop{};stop.size=sizeof(stop);stop.requestId=q->requestId;
     owner->Service("MP3-CatalogReadCancel-v1",&stop);
     return {false,0,"Musikbibliothek: Abfrage abgebrochen"};
+}
+inline bool TakeHistoryRow(cPlugin *owner,uint64_t requestId,uint32_t kind,std::int64_t id,
+        MP3CatalogRowV1 &row,const std::atomic<bool> &cancel){
+    std::vector<MP3CatalogRowV1> rows(12);
+    MP3CatalogReadTakeV1 take{};take.size=sizeof(take);take.capacity=rows.size();
+    take.rows=rows.data();take.requestId=requestId;
+    while(!cancel.load()){
+        if(!owner->Service("MP3-CatalogReadTake-v1",&take)||take.ready==2)break;
+        if(take.ready==1){
+            const auto &r=take.result;
+            if(r.size!=sizeof(r)||r.status!=MP3_CATALOG_ACCEPTED||r.requestId!=requestId||
+               r.kind!=kind||r.count!=1||!r.rows||r.rows[0].id!=id)return false;
+            row=r.rows[0];return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    MP3CatalogReadCancelV1 stop{};stop.size=sizeof(stop);stop.requestId=requestId;
+    owner->Service("MP3-CatalogReadCancel-v1",&stop);return false;
+}
+inline CoreStatus ReadNativeHistoryAction(CoreAdminClient &client,const CoreHomeCard &card,
+        MusicHomeCard &out,const std::atomic<bool> &cancel){
+    CoreHomePage fresh;std::string proof;
+    auto st=client.publicMusicHistory("default",fresh,card.historyTrackId,&proof);
+    if(!st.ok)return st;
+    if(cancel.load())return {false,0,"Abgebrochen"};
+    const auto selected=std::find_if(fresh.cards.begin(),fresh.cards.end(),[&](const auto &c){
+        return c.key==card.key&&c.historyTrackId==card.historyTrackId&&c.historyAlbum==card.historyAlbum;
+    });
+    if(selected==fresh.cards.end()||proof.empty())return {false,0,"Kein aktueller lokaler Musiknachweis"};
+    auto *owner=cPluginManager::GetPlugin("mp3");
+    if(!owner)return {false,0,"MP3-Plugin nicht installiert"};
+    MP3CatalogQueryV1 q{};q.size=sizeof(q);q.kind=MP3_CATALOG_TRACK_BY_ID;q.limit=1;q.trackId=card.historyTrackId;
+    if(!owner->Service("MP3-CatalogSourceReadSubmit-v1",&q)||q.status!=MP3_CATALOG_ACCEPTED||!q.requestId)
+        return {false,0,"Lokale Musikquelle nicht verfügbar"};
+    MP3CatalogRowV1 row{};
+    if(!TakeHistoryRow(owner,q.requestId,q.kind,q.trackId,row,cancel))return {false,0,"Lokale Musikquelle nicht verfügbar"};
+    auto root=musicField(row.source),path=musicField(row.path),title=musicField(row.title),artist=musicField(row.artist),
+        album=musicField(row.album),albumArtist=musicField(row.albumArtist);
+    if(!(row.flags&MP3_CATALOG_LOCAL_SOURCE)||!root||!path||!title||!artist||!album||!albumArtist||
+       vdrsuite::musicaddon::MusicNativeMatch(row.id,*root,*path,*title,*artist,*album,*albumArtist)!=proof)
+        return {false,0,"Titel gehört nicht zum passenden lokalen Musikkatalog"};
+    out={};out.rail=MusicHomeRail::GenreTracks;out.id=row.id;out.title=*title;
+    if(!card.historyAlbum)return {true,0,"Lokaler Musiktitel"};
+    MP3CatalogHistoryBatchV1 batch{};batch.size=sizeof(batch);batch.count=1;batch.trackIds[0]=row.id;
+    if(cancel.load()||!owner->Service("MP3-CatalogHistoryReadSubmit-v1",&batch)||
+       batch.status!=MP3_CATALOG_ACCEPTED||!batch.requestId||
+       !TakeHistoryRow(owner,batch.requestId,MP3_CATALOG_TRACK_HISTORY_BATCH,row.id,row,cancel))
+        return {false,0,"Lokales Album nicht verfügbar"};
+    auto alias=musicField(row.source),name=musicField(row.album),effectiveArtist=musicField(row.albumArtist);
+    auto hex=[](const std::string &s){std::string h;constexpr char d[]="0123456789abcdef";
+        for(unsigned char c:s){h+=d[c>>4];h+=d[c&15];}return h;};
+    if(!(row.flags&MP3_CATALOG_ALBUM_SOURCE_ALIAS)||!alias||!name||!effectiveArtist||
+       "a1."+*alias+"."+hex(*name)+"."+hex(*effectiveArtist)!=card.historyAlbumId)
+        return {false,0,"Lokales Album stimmt nicht überein"};
+    out.rail=MusicHomeRail::Albums;out.sourceAlias=*alias;out.title=*name;out.albumArtist=*effectiveArtist;
+    return {true,0,"Lokales Musikalbum"};
 }
 inline CoreStatus ReadNativeMusicArtwork(int64_t trackId,int w,int h,Artwork &out,const std::atomic<bool> &cancel){
     auto *owner=cPluginManager::GetPlugin("mp3");
