@@ -44,3 +44,7 @@ Four local mp3 catalog rails are wired into the existing HomeRead queue, Home co
 Native runtime follow-up: compare the MP3 snapshot's library revision, not every scan-start event; retain valid visible data while refresh is pending; report a failed native play result only for the request admitted by this OSD. Native integration fixture and TV evidence still pending.
 
 Added separate `--music-only` native VDR fixture scenario (not physical audio playback) for exact album alias, genre track, favorite and playlist dispatch. CI evidence pending.
+
+## Native photo discovery
+
+The local TV projection uses only the configured image_next source list and its existing Browse/Thumbnail/Play ABI (owner `920af810e93025d51812b5968f0a336087abba19`). A bounded breadth-first reservoir sample follows the Web algorithm over native source indices and relative paths, with no Core source-ID/index assumption. This is equivalent local discovery, not the same remote Core image inventory; the rail explicitly says Lokal. The provider performs the original directory listing and path checks; a complete native folder listing may exceed the projection's per-folder entry budget. The existing bulk read worker keeps it off the OSD thread. Up to nine unique photos plus gallery shortcut, 4:3 image area, native thumbnail cache, exact native fullscreen play. Missing source/thumbnail errors retain the ordinary sidebar path. No new service ABI. Fixture and CI acceptance pending.

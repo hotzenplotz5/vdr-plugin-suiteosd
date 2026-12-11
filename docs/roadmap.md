@@ -11,8 +11,8 @@ Neue ausdrückliche Maintainer-Entscheidung: die Home-Rail-Ausnahme vom 07.12.20
 | HOME.MEDIA.0 | Ist-Rails, native Owner, tatsächliche Geräteverträge und lokale Identität nachweisen; Teilanalyse dokumentiert, Vertragslücken offen. |
 | HOME.MEDIA.1 | Vier native Music-Katalog-Rails in bestehender Lesequeue und MP3-Ereignissen angebunden; CI/Integration noch offen, persönliche Historie offen. |
 | HOME.MEDIA.2 | Vier quadratische Music-Rails, Genre-Titelprojektion und native Wiedergabeaufträge angebunden; Rückkehr-/TV-Abnahme offen. |
-| HOME.MEDIA.3 | Image-Sample und nachgewiesene Zuordnung zu konfigurierten lokalen image_next-Quellen; keine zweite Enumeration oder Dekodierung. |
-| HOME.MEDIA.4 | Landscape-Karten und gezielter Einstieg in vorhandene Galerie bzw. Player; Sidebar und Galerie unverändert. |
+| HOME.MEDIA.3 | Lokaler image_next-Sample über bestehende Browse-ABI; keine Core-ID/Index-Gleichsetzung. Quellen und native Pfade bleiben beim Owner. CI/TV offen. |
+| HOME.MEDIA.4 | Lokale 4:3-Bilder-Rail, vorhandener Galerieeinstieg und exakter nativer Play-Service angebunden; CI/TV offen. |
 | HOME.MEDIA.5 | Bestehende NativeHomeCache-/Worker-/SSE-/Artwork-Architektur, sichtbare Karten zuerst; keine zyklischen neuen Abfragen. |
 | HOME.MEDIA.6 | UNIT/CONTRACT, native Integration, BUILD 2.8.3/2.8.4, CI, PACKAGE und REAL-VDR/TV getrennt nachweisen; Referenz ZAP.5 unverändert. |
 

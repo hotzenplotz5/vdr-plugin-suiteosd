@@ -7,6 +7,7 @@
 #include <tuple>
 #include "detail_model.h"
 #include "music_home.h"
+#include "photo_home.h"
 
 namespace suiteosd {
 
@@ -128,7 +129,7 @@ struct CoreGlobalSearch {
 std::string matchNativeRecording(const CoreSearchRecording &recording, const std::string &proof,
                                  const std::vector<std::string> &nativeNames);
 
-enum class HomeKind { Continue, Recent, New, Genres, Genre, Folders, Root, Movies, Series, MovieCollection, MusicAlbums, MusicGenres, MusicFavorites, MusicPlaylists, MusicGenreTracks };
+enum class HomeKind { Continue, Recent, New, Genres, Genre, Folders, Root, Movies, Series, MovieCollection, MusicAlbums, MusicGenres, MusicFavorites, MusicPlaylists, MusicGenreTracks, Photos };
 inline bool IsMusicHome(HomeKind k){return k>=HomeKind::MusicAlbums&&k<=HomeKind::MusicGenreTracks;}
 // Server history and native VDR resume are distinct, explicitly labelled sources.
 inline bool IsPersonalHistory(HomeKind kind) {
@@ -154,10 +155,11 @@ struct CoreSeriesHierarchy {
     int season=0,episodeStart=0,episodeEnd=0,sortOrder=0,revision=0;
 };
 struct CoreHomeCard {
-    enum class Kind { Recording, Genre, Folder, Root, Series, Season, MovieCollection, Music, MusicLibrary };
+    enum class Kind { Recording, Genre, Folder, Root, Series, Season, MovieCollection, Music, MusicLibrary, Photo, PhotoLibrary };
     Kind kind = Kind::Recording;
     CoreSearchRecording recording;
     MusicHomeCard music{};
+    PhotoHomeCard photo{};
     std::string key, title, subtitle, posterUrl;
     std::int64_t count = 0, position = -1, duration = -1, displayOrder = -1;
     bool completed = false;
@@ -192,7 +194,7 @@ inline bool SameHomeCards(const std::vector<CoreHomeCard> &a,const std::vector<C
             return std::tie(c.kind,c.key,c.title,c.subtitle,c.posterUrl,c.count,c.position,c.duration,c.completed,
                 c.recording.id,c.recording.backendId,c.recording.nativeId,c.recording.title,c.recording.subtitle,
                 c.recording.startTime,c.recording.artworkUrl,c.recording.preferredArtworkId,c.recording.description,c.recording.canonicalTitle,
-                c.movieCollectionKey,c.movieCollectionTitle,c.music.rail,c.music.key,c.music.id,c.music.artworkTrackId,c.music.sourceAlias,c.music.albumArtist);
+                c.movieCollectionKey,c.movieCollectionTitle,c.music.rail,c.music.key,c.music.id,c.music.artworkTrackId,c.music.sourceAlias,c.music.albumArtist,c.photo.source,c.photo.sourceTitle,c.photo.path);
         };
         if(projection(x)!=projection(y)||!SameHomeCards(x.children,y.children))return false;
     }

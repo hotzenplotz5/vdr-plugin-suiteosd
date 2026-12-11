@@ -6,6 +6,7 @@
  */
 #include "navigation.h"
 #include "music_home_native.h"
+#include "photo_home_native.h"
 #include "zapcache_selection.h"
 #include "home_cache.h"
 #include "home_perf.h"
@@ -7134,6 +7135,7 @@ private:
         case suiteosd::Navigation::kMusicGenres:return "Musik nach Genre";
         case suiteosd::Navigation::kMusicFavorites:return "Meine Favoriten";
         case suiteosd::Navigation::kMusicPlaylists:return "Meine Playlists";
+        case suiteosd::Navigation::kPhotos:return "Bilder entdecken · Lokal";
         default:return "";
         }
     }
@@ -7152,6 +7154,7 @@ private:
         case suiteosd::Navigation::kMusicGenres:return HomeKind::MusicGenres;
         case suiteosd::Navigation::kMusicFavorites:return HomeKind::MusicFavorites;
         case suiteosd::Navigation::kMusicPlaylists:return HomeKind::MusicPlaylists;
+        case suiteosd::Navigation::kPhotos:return HomeKind::Photos;
         default:return HomeKind::New;
         }
     }
@@ -7232,7 +7235,7 @@ private:
         auto launch=[&](auto &job,bool series){
         if(job.valid())return;
         auto eligible=[&](const auto &req){
-            const bool bulk=req.kind==suiteosd::HomeKind::Series||
+            const bool bulk=req.kind==suiteosd::HomeKind::Series||req.kind==suiteosd::HomeKind::Photos||
                 (req.kind==suiteosd::HomeKind::Folders&&req.section>=0&&req.key.empty());
             return bulk==series;
         };
@@ -7252,6 +7255,9 @@ private:
         job=suiteosd::dispatchAsync("rail_submit",[request,cancel]{
             HomeReadback result;result.request=request;
             if(request.localHistory)return result;
+            if(request.kind==suiteosd::HomeKind::Photos){
+                result.status=suiteosd::ReadNativePhotoHome(result.page,*cancel);return result;
+            }
             if(suiteosd::IsMusicHome(request.kind)){
                 result.status=suiteosd::ReadNativeMusicHome(request.kind,request.key,request.offset,result.page,*cancel);
                 return result;
@@ -7602,6 +7608,14 @@ private:
         return card.kind==suiteosd::CoreHomeCard::Kind::Music&&card.music.artworkTrackId>0?
             "music:"+std::to_string(card.music.artworkTrackId):std::string{};
     }
+    static std::string photoPosterKey(const suiteosd::CoreHomeCard &card){
+        return card.kind==suiteosd::CoreHomeCard::Kind::Photo?suiteosd::PhotoHomeKey(card.photo):std::string{};
+    }
+    static std::string cardPosterKey(const suiteosd::CoreHomeCard &card){
+        if(card.kind==suiteosd::CoreHomeCard::Kind::Music)return musicPosterKey(card);
+        if(card.kind==suiteosd::CoreHomeCard::Kind::Photo)return photoPosterKey(card);
+        return homePosterKey(card.recording);
+    }
     static std::string homePosterIdentity(const suiteosd::CoreSearchRecording &row){
         // A series and its representative episode can be visible together.
         // Separate their cached pixels and in-flight reads.
@@ -7650,6 +7664,31 @@ private:
                     HomePosterRead result;result.key=key;result.generation=generation;result.revision=revision;
                     result.artStatus=suiteosd::ReadNativeMusicArtwork(id,w,h,result.poster,*cancel);return result;
                 },cancel));
+            }
+        }
+        if(homePosterJobs.size()<suiteosd::kHomePosterWorkers&&homeCollections.empty()&&
+            std::none_of(homePosterJobs.begin(),homePosterJobs.end(),[](const auto &v){return v.first.rfind("photo:",0)==0;})){
+            const int section=suiteosd::Navigation::kPhotos;
+            const auto it=homeRails.find(section);
+            if(section>=nav.firstVisibleSection&&section<nav.firstVisibleSection+HL::rows&&
+                it!=homeRails.end()&&it->second.status.ok&&it->second.attempted&&!it->second.loading&&!it->second.stale){
+                const auto &cards=it->second.page.cards;
+                const int first=nav.firstCard[section];
+                const int n=std::max(0,std::min(HL::visibleColumns(nav.ExpandedSidebar()),int(cards.size())-first));
+                const suiteosd::CoreHomeCard *candidate=nullptr;
+                suiteosd::HomeFocusedFirst(first,n,nav.card[section],[&](int i){
+                    const auto key=photoPosterKey(cards[i]);
+                    if(!candidate&&!key.empty()&&publicHomePosters.find(key)==publicHomePosters.end())candidate=&cards[i];
+                });
+                if(candidate){
+                    const auto photo=candidate->photo;const auto key=photoPosterKey(*candidate);
+                    const auto generation=homePosterGeneration;const auto cancel=detailCancel;
+                    const int w=X(HL::posterW),h=Y(HL::posterW*3/4);
+                    homePosterJobs.emplace(key,suiteosd::dispatchAsync("photo_artwork_submit",[photo,key,generation,cancel,w,h]{
+                        HomePosterRead result;result.key=key;result.generation=generation;
+                        result.artStatus=suiteosd::ReadNativePhotoArtwork(photo,w,h,result.poster,*cancel);return result;
+                    },cancel));
+                }
             }
         }
         while(homePosterJobs.size()<suiteosd::kHomePosterWorkers){
@@ -7823,8 +7862,8 @@ private:
         return changed;
     }
     std::string applyHomePoster(HomePosterRead result){
-        if(result.key.rfind("music:",0)==0){
-            if(result.generation!=homePosterGeneration||result.revision!=seenMusicRevision)return {};
+        if(result.key.rfind("music:",0)==0||result.key.rfind("photo:",0)==0){
+            if(result.generation!=homePosterGeneration||(result.key.rfind("music:",0)==0&&result.revision!=seenMusicRevision))return {};
             const auto key=result.key;
             auto old=publicHomePosters.find(key);
             if(old!=publicHomePosters.end()){
@@ -7921,7 +7960,21 @@ private:
                 continue;
             }
             const auto &card=rail.page.cards[index];
-            if(card.kind==suiteosd::CoreHomeCard::Kind::Music||card.kind==suiteosd::CoreHomeCard::Kind::MusicLibrary){
+            if(card.kind==suiteosd::CoreHomeCard::Kind::Photo||card.kind==suiteosd::CoreHomeCard::Kind::PhotoLibrary){
+                const int w=HL::cardWidth,h=w*3/4;
+                cinemaPanel(x,top,w,h+64,HL::radius,focus&&index==selected?suiteosd::CinemaStyle::Focus:suiteosd::CinemaStyle::Poster);
+                const auto key=photoPosterKey(card);const auto loaded=publicHomePosters.find(key);
+                if(!key.empty()&&loaded!=publicHomePosters.end()&&loaded->second.poster.valid()){
+                    const auto &art=loaded->second.poster;
+                    drawCinemaImage(art,X(x)+(X(w)-art.width)/2,Y(top)+(Y(h)-art.height)/2);
+                }else {
+                    auto glyph=suiteosd::CinematicSidebarGlyph(suiteosd::Navigation::kPicturesItem,std::max(1,X(48)));
+                    suiteosd::OpaqueArtwork(glyph,kSurface);
+                    drawCinemaImage(glyph,X(x+w/2)-glyph.width/2,Y(top+h/2)-glyph.height/2);
+                }
+                printFit(x+8,top+h+6,card.title,fontCinemaCard,kText,w-16);
+                printFit(x+8,top+h+30,card.subtitle,fontCinemaMeta,kMuted,w-16);
+            }else if(card.kind==suiteosd::CoreHomeCard::Kind::Music||card.kind==suiteosd::CoreHomeCard::Kind::MusicLibrary){
                 const int side=HL::cardWidth,cardH=side+64;
                 cinemaPanel(x,top,side,cardH,HL::radius,focus&&index==selected?suiteosd::CinemaStyle::Focus:suiteosd::CinemaStyle::Poster);
                 const auto key=musicPosterKey(card);
@@ -8143,6 +8196,13 @@ private:
             return osContinue;
         }else if(nav.card[s]<int(rail.page.cards.size())){
             const auto card=rail.page.cards[nav.card[s]];
+            if(card.kind==suiteosd::CoreHomeCard::Kind::PhotoLibrary){openPhotoGallery();return osContinue;}
+            if(card.kind==suiteosd::CoreHomeCard::Kind::Photo){
+                imagenext::Play request;request.source=card.photo.source;request.path=card.photo.path;
+                auto *owner=imageNext();
+                if(owner&&owner->Service(imagenext::kPlay,&request)&&request.started)return osEnd;
+                notice="Bild konnte nicht mit image_next geöffnet werden";return osContinue;
+            }
             if(card.kind==suiteosd::CoreHomeCard::Kind::Music||card.kind==suiteosd::CoreHomeCard::Kind::MusicLibrary){
                 if(card.kind==suiteosd::CoreHomeCard::Kind::Music&&(rail.loading||rail.stale||!rail.attempted)){
                     notice="Musikbibliothek wird aktualisiert";return osContinue;
@@ -8776,7 +8836,7 @@ public:
             suiteosd::homeTrace("recording_revision_readback");
             clearSearchThumbnails();
             ++detailGeneration;recordingDetailImages.clear();detailCastCache.clear();++detailCastSerial;detailPortraitDenied=false;cinematicComposites.clear();recordingMeta.clear();cancelGenreRead();
-            for(auto &entry:homeRails)if(!suiteosd::IsMusicHome(homeRailKind(entry.first))||profileChanged)invalidateHomeRail(entry.second,profileChanged);
+            for(auto &entry:homeRails)if((!suiteosd::IsMusicHome(homeRailKind(entry.first))&&homeRailKind(entry.first)!=suiteosd::HomeKind::Photos)||profileChanged)invalidateHomeRail(entry.second,profileChanged);
             ++homePosterRevision;
             if(!homeCollections.empty()){
                 auto &collection=homeCollections.back();
@@ -8923,7 +8983,7 @@ public:
                 bool changed=false;
                 const int first=nav.firstVisibleSection;
                 for(int section=first;section<first+HL::rows;++section){
-                    bool rail=homeDirtySections.count(section)||(logos&&section==0)||(recordings&&section>=3);
+                    bool rail=homeDirtySections.count(section)||(logos&&section==0)||(recordings&&section>=3&&section<suiteosd::Navigation::kMusicAlbums);
                     if(events&&(section==1||section==2)){
                         const auto &items=section==1?data.now:data.next;
                         const int begin=nav.firstCard[section];
@@ -8937,7 +8997,7 @@ public:
                         const auto &cards=it->second.page.cards;
                         const int start=nav.firstCard[section];
                         for(int i=start;i<start+HL::visibleColumns(nav.ExpandedSidebar())&&i<int(cards.size());++i)
-                            if(std::find(posterChanged.begin(),posterChanged.end(),cards[i].kind==suiteosd::CoreHomeCard::Kind::Music?musicPosterKey(cards[i]):homePosterKey(cards[i].recording))!=posterChanged.end()){
+                            if(std::find(posterChanged.begin(),posterChanged.end(),cardPosterKey(cards[i]))!=posterChanged.end()){
                                 rail=true;break;
                             }
                     }

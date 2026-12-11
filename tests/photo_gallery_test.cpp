@@ -1,4 +1,5 @@
 #include "../photo_gallery.h"
+#include "../photo_home.h"
 #include <cassert>
 #include <string>
 
@@ -63,5 +64,30 @@ int main()
     model.SetSources({});
     model.Move(0, 1);
     assert(model.selected == 0 && model.Count() == 0);
+    // Native source identity and sample bounds, independent of Core IDs.
+    std::mt19937 rng(17);
+    std::vector<suiteosd::PhotoHomeCard> sample;
+    unsigned reads=0;
+    auto browse=[&](imagenext::Browse &req){
+        ++reads;req.success=true;
+        if(req.source<0){req.sources={{4,"Fotos"},{8,"Archiv"},{4,"duplicate"}};return true;}
+        if(req.directory.empty()){
+            req.entries={{"Album","Album","",true},{"same.jpg","same.jpg","same.jpg",false},
+                {"duplicate","same.jpg","same.jpg",false}};
+        }else for(int i=0;i<20;++i){
+            const auto path="Album/"+std::to_string(i)+".jpg";
+            req.entries.push_back({path,path,path,false});
+        }
+        return true;
+    };
+    assert(suiteosd::SamplePhotoHome(browse,[]{return false;},rng,sample));
+    assert(sample.size()==9&&reads==5);
+    std::set<std::string> keys;
+    for(const auto &p:sample){
+        assert(p.source==4||p.source==8);
+        assert(!p.path.empty()&&keys.insert(suiteosd::PhotoHomeKey(p)).second);
+    }
+    assert(!suiteosd::SamplePhotoHome(browse,[]{return true;},rng,sample));
+    assert(sample.empty());
     return 0;
 }
