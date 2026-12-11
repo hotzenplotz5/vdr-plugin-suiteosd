@@ -308,9 +308,15 @@ int main()
 
     // The exact Web sprite cells and canonical genre IDs.
     assert(suiteosd::GenreHomeMotif("science-fiction").slug=="scifi");
-    assert(suiteosd::GenreHomeMotif("comedy").cell==4);
-    assert(suiteosd::GenreHomeMotif("unknown-fantasy","Fantasy").cell==2);
-    assert(suiteosd::GenreHomeMotif("crime").slug.empty());
+    assert(suiteosd::GenreHomeMotif("comedy").slug=="comedy");
+    assert(suiteosd::GenreHomeMotif("unknown-fantasy","Fantasy").slug=="fantasy");
+    assert(suiteosd::GenreHomeMotif("crime").slug=="crime");
+    assert(suiteosd::GenreHomeMotif("unknown","unknown").slug=="unclassified");
+    assert(suiteosd::MusicGenreHomeMotif("Dance Hall").slug=="dancehall");
+    assert(suiteosd::MusicGenreHomeMotif("Ska").slug=="ska");
+    assert(suiteosd::MusicGenreHomeMotif("Reggae").slug=="reggae");
+    assert(suiteosd::MusicGenreHomeMotif("unknown").slug=="generic");
+    assert(suiteosd::MusicGenreHomeMotif("Ska").music);
     suiteosd::Artwork sprite{6,4,std::vector<uint32_t>(24)};
     for(int y=0;y<4;++y)for(int x=0;x<6;++x)sprite.argb[y*6+x]=0xff000000u+uint32_t((y/2)*3+x/2+1);
     for(int i=0;i<6;++i){

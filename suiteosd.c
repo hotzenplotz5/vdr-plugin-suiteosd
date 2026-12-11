@@ -76,7 +76,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.52-dev";
+static const char *VERSION = "0.9.53-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -7635,10 +7635,14 @@ private:
             "historymusic:art:"+std::to_string(card.historyTrackId):std::string{};
     }
     static std::string genrePosterKey(const suiteosd::CoreHomeCard &card){
-        return card.kind==suiteosd::CoreHomeCard::Kind::Genre?"genreart:"+card.key:std::string{};
+        if(card.kind==suiteosd::CoreHomeCard::Kind::Genre)return "genreart:film:"+card.key;
+        if(card.kind==suiteosd::CoreHomeCard::Kind::Music&&card.music.rail==suiteosd::MusicHomeRail::Genres)
+            return "genreart:music:"+card.key;
+        return {};
     }
     static std::string cardPosterKey(const suiteosd::CoreHomeCard &card){
-        if(card.kind==suiteosd::CoreHomeCard::Kind::Genre)return genrePosterKey(card);
+        const auto genreKey=genrePosterKey(card);
+        if(!genreKey.empty())return genreKey;
         if(card.kind==suiteosd::CoreHomeCard::Kind::Music)return musicPosterKey(card);
         if(card.kind==suiteosd::CoreHomeCard::Kind::Photo)return photoPosterKey(card);
         if(card.kind==suiteosd::CoreHomeCard::Kind::MusicHistory)return historyPosterKey(card);
@@ -7666,7 +7670,7 @@ private:
         // Genre illustrations use the existing bounded poster queue and local
         // installed Web artwork; no file reads on the OSD thread.
         if(homePosterJobs.size()<suiteosd::kHomePosterWorkers&&homeCollections.empty()){
-            const int section=suiteosd::Navigation::kGenres;
+            for(const int section:{suiteosd::Navigation::kGenres,suiteosd::Navigation::kMusicGenres}){
             const auto it=homeRails.find(section);
             if(section>=nav.firstVisibleSection&&section<nav.firstVisibleSection+HL::rows&&
                it!=homeRails.end()&&it->second.status.ok){
@@ -7677,15 +7681,17 @@ private:
                     const auto &card=cards[i];const auto key=genrePosterKey(card);
                     if(key.empty()||homePosterJobs.size()>=suiteosd::kHomePosterWorkers||
                        homePosterJobs.count(key)||publicHomePosters.find(key)!=publicHomePosters.end())return;
-                    const auto asset=suiteosd::GenreHomeMotif(card.key,card.title);
+                    const bool music=card.kind==suiteosd::CoreHomeCard::Kind::Music;
+                    const auto asset=music?suiteosd::MusicGenreHomeMotif(card.title):suiteosd::GenreHomeMotif(card.key,card.title);
                     const auto generation=homePosterGeneration;const auto cancel=detailCancel;
-                    const int w=X(HL::posterW),h=Y(HL::posterH);
+                    const int w=X(HL::posterW),h=Y(music?HL::posterW:HL::posterH);
                     homePosterJobs.emplace(key,suiteosd::dispatchAsync("genre_artwork_submit",[asset,key,generation,cancel,w,h]{
                         HomePosterRead result;result.key=key;result.generation=generation;
                         if(!cancel->load())result.poster=suiteosd::ReadGenreHomeArtwork(asset,w,h);
                         result.artStatus={result.poster.valid(),0,"Lokales Genre-Artwork"};return result;
                     },cancel));
                 });
+            }
             }
         }
         // MP3's native artwork service has one outstanding request; share

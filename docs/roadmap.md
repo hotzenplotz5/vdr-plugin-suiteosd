@@ -677,3 +677,13 @@ Seven full-size cards hidden/icon state, six expanded; staged Left/Right/Back, n
 - Coalesce SSE hints for queued/active Home rail reads; no duplicate dependent genre/folder read when the selected identity is unchanged. Do not schedule poster work against an invalidated projection, even for an evicted card. Fresh authorized exact artwork references reuse existing unexpired private pixels in-place, independently refreshing canonical metadata; expired/no-store images still revalidate, since the Core artwork ID is reference-based, not a byte hash. Scope changes invalidate the working set. Render changed visible rails together rather than redrawing both on each readback. Native fixture checks cache reuse and canonical title recovery. CI and real TV performance pending.
 
 - Follow-up: keep the same single-flight behavior for open collection refreshes; a later exact-ID hit in a neighboring rail cancels an obsolete stale candidate. Native EPG/timer snapshot changes still update local data without repainting a purely public recording viewport. The native fixture holds the movie rail GET across two additional SSE hints and asserts exactly one replacement and no additional read when navigating within the unchanged rail. CI pending.
+
+## Shared genre artwork correction (11.12.2026)
+
+Home uses the individual Core film and music SVGs in the existing installed
+`channel-logos/vdr-suite-brand` directory, with canonical film IDs and
+presentation-only music tag aliases. The existing poster worker, focus,
+geometry and navigation are retained. The generic SVG is the unknown-genre
+fallback; missing assets degrade to the existing matte. Native decoding,
+build, package and physical TV acceptance are not yet verified. This change
+does not establish a fix for missing native album covers.

@@ -276,3 +276,13 @@ Der Ausschluss zusätzlicher Home-Rails ist revidiert. Die tatsächlich vorhande
 
 ## Home genre artwork (11.12.2026)
 Maintainer requests the existing Web genre motifs rather than text-only Home cards. The ten individual SVG files and six-cell sprite already installed by Core `mk/install.mk` are reused from `ChannelLogoRoots()/vdr-suite-brand`, matching `web/frontend/recordings2-folder-artwork.js` and canonical genre IDs at Core `8fc9d6b1b2714307224bf0359ddbf75886cf36df`. Missing/unsupported motifs retain a subdued coloured card; title/count, identity, selection and navigation are unchanged. Existing bounded Home poster jobs and cache decode off the OSD thread. MP3 cover reads retry temporary native owner BUSY in the existing worker; successful small covers are enlarged, absent and invalid cover bytes are distinguished. No Core, output, playback or provider changes. Unit fixtures added; real TV acceptance pending.
+
+## Shared genre artwork correction (11.12.2026)
+
+Home uses the individual Core film and music SVGs in the existing installed
+`channel-logos/vdr-suite-brand` directory, with canonical film IDs and
+presentation-only music tag aliases. The existing poster worker, focus,
+geometry and navigation are retained. The generic SVG is the unknown-genre
+fallback; missing assets degrade to the existing matte. Native decoding,
+build, package and physical TV acceptance are not yet verified. This change
+does not establish a fix for missing native album covers.

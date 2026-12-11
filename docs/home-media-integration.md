@@ -52,3 +52,13 @@ The local TV projection uses only the configured image_next source list and its 
 ## Personal music history
 
 The fifth Music rail projects the paired actor's existing local-listening history from Core, ordered as in Web (track then unique album, maximum 12 cards from nine tracks). Covers are fetched with the existing Device-authorized artwork route and isolated from native catalog pixels. Music SSE and account/profile invalidation discard old personal projections. No local playback history is invented from the native player's snapshot. Selection uses an asynchronous fresh history read and the exact native source match from Core commit 8fc9d6b1b2714307224bf0359ddbf75886cf36df; the local MP3 source row must match before main-thread play. Album selection additionally verifies the opaque album identity. Older Core versions can display history but cannot confirm the optional native action. This is catalog identity matching, not a host/content fingerprint. Both final rails are wired; physical TV and current CI acceptance remain pending.
+
+## Shared genre artwork correction (11.12.2026)
+
+Home uses the individual Core film and music SVGs in the existing installed
+`channel-logos/vdr-suite-brand` directory, with canonical film IDs and
+presentation-only music tag aliases. The existing poster worker, focus,
+geometry and navigation are retained. The generic SVG is the unknown-genre
+fallback; missing assets degrade to the existing matte. Native decoding,
+build, package and physical TV acceptance are not yet verified. This change
+does not establish a fix for missing native album covers.

@@ -1,3 +1,10 @@
+vdr-plugin-suiteosd (0.9.53~dev) unstable; urgency=medium
+
+  * Use individual shared film and music genre SVGs in Home.
+  * Keep native music tag identities and existing poster worker/cache.
+
+ -- VDR-Suite contributors <noreply@github.com>  Fri, 11 Dec 2026 09:00:00 +0100
+
 vdr-plugin-suiteosd (0.9.52~dev) unstable; urgency=medium
 
   * Reuse installed Web genre artwork in Home; crop the six genre sprite cells.
