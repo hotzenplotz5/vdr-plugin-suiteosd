@@ -7958,6 +7958,10 @@ private:
         }
         if(result.key.rfind("music:",0)==0||result.key.rfind("photo:",0)==0||result.key.rfind("genreart:",0)==0){
             if(result.generation!=homePosterGeneration||(result.key.rfind("music:",0)==0&&result.revision!=seenMusicRevision))return {};
+            if(result.key.rfind("music:",0)==0){
+                suiteosd::homeTrace(result.poster.valid()?"music_artwork_ready":"music_artwork_unavailable");
+                if(!result.artStatus.ok)dsyslog("suiteosd: native music artwork: %s",result.artStatus.message.c_str());
+            }
             const auto key=result.key;
             auto old=publicHomePosters.find(key);
             if(old!=publicHomePosters.end()){

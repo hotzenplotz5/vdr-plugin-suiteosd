@@ -11,7 +11,7 @@ class FixtureMp3 final : public cPlugin {
     MP3CatalogQueryV1 current{};
     uint64_t artwork=0;
     int64_t artworkTrack=0;
-    unsigned submitted=0,completed=0;
+    unsigned submitted=0,completed=0,artworkBusy=0,artworkDelivered=0;
     std::string played;
 public:
     const char *Version() override {return "0.1-test";}
@@ -62,13 +62,22 @@ public:
             return true;
         }
         if(name=="MP3-CatalogArtworkReadSubmit-v1"){
-            auto &q=*static_cast<MP3CatalogArtworkV1*>(data);q.requestId=artwork=++serial;
-            artworkTrack=q.trackId;q.status=MP3_CATALOG_ACCEPTED;return true;
+            auto &q=*static_cast<MP3CatalogArtworkV1*>(data);
+            // Shared native owner is transiently busy on the first album read.
+            if(q.trackId==701&&!artworkBusy){++artworkBusy;q.requestId=0;q.status=MP3_CATALOG_BUSY;return true;}
+            q.requestId=artwork=++serial;artworkTrack=q.trackId;q.status=MP3_CATALOG_ACCEPTED;return true;
         }
         if(name=="MP3-CatalogArtworkReadTake-v1"){
             auto &t=*static_cast<MP3CatalogArtworkReadTakeV1*>(data);
             t.ready=(t.requestId==artwork&&t.trackId==artworkTrack)?1:2;
-            t.status=MP3_CATALOG_ACCEPTED;t.bytes=0;artwork=0;return true;
+            t.status=MP3_CATALOG_ACCEPTED;t.bytes=0;
+            // Small valid RGB PNG; the production decoder and scaling path
+            // must deliver real artwork, not just an accepted request.
+            static const unsigned char png[]={0x89,0x50,0x4e,0x47,0xd,0xa,0x1a,0xa,0x0,0x0,0x0,0xd,0x49,0x48,0x44,0x52,0x0,0x0,0x0,0x2,0x0,0x0,0x0,0x2,0x8,0x2,0x0,0x0,0x0,0xfd,0xd4,0x9a,0x73,0x0,0x0,0x0,0x10,0x49,0x44,0x41,0x54,0x78,0x9c,0x63,0xb8,0xe3,0x26,0x7,0x44,0xc,0x10,0xa,0x0,0x26,0x6,0x5,0x1,0xce,0x36,0x4e,0x19,0x0,0x0,0x0,0x0,0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82};
+            if(t.ready==1&&t.trackId==701&&t.png&&t.capacity>=sizeof(png)){
+                std::memcpy(t.png,png,sizeof(png));t.bytes=sizeof(png);++artworkDelivered;
+            }
+            artwork=0;return true;
         }
         if(name=="MP3-CatalogArtworkReadCancel-v1"){artwork=0;return true;}
         if(name=="MP3-CatalogPlay-v1"){
@@ -90,7 +99,7 @@ public:
     cString SVDRPCommand(const char *cmd,const char *,int &code) override{
         if(std::strcmp(cmd,"STAT"))return nullptr;
         std::lock_guard<std::mutex> guard(lock);code=250;
-        return cString::sprintf("submitted=%u completed=%u played=%s",submitted,completed,played.c_str());
+        return cString::sprintf("submitted=%u completed=%u played=%s busy=%u artwork=%u",submitted,completed,played.c_str(),artworkBusy,artworkDelivered);
     }
 };
 VDRPLUGINCREATOR(FixtureMp3);

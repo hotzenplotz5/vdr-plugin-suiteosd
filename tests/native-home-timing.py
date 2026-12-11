@@ -770,7 +770,13 @@ def measure(mode):
                 start=cursor();key("Ok");stage("close_end",start)
                 code,rows=svdrp_reply("PLUG mp3 STAT")
                 assert code==250 and "played="+expected in rows[0],rows
-            select_music(12);key("Right");play("album")
+            start=cursor()
+            select_music(12)
+            stage("music_artwork_ready",start)
+            code,rows=svdrp_reply("PLUG mp3 STAT")
+            assert code==250 and "busy=1" in rows[0] and re.search(r"artwork=[1-9]",rows[0]),rows
+            print("NATIVE_MUSIC_ALBUM_ARTWORK PASS busy retry and decoded native cover",flush=True)
+            key("Right");play("album")
             select_music(13)
             start=cursor();key("Ok");stage("music_home_rail_ready",start);play("track:703")
             select_music(14);play("track:702")
