@@ -1,3 +1,11 @@
+vdr-plugin-suiteosd (0.9.52~dev) unstable; urgency=medium
+
+  * Reuse installed Web genre artwork in Home; crop the six genre sprite cells.
+  * Retry transient native MP3 cover contention on the existing worker and
+    enlarge small valid covers; distinguish absent and undecodable artwork.
+
+ -- VDR-Suite contributors <noreply@github.com>  Fri, 11 Dec 2026 08:00:00 +0100
+
 vdr-plugin-suiteosd (0.9.51~dev) unstable; urgency=medium
 
   * Avoid TVScraper missing-name null output crashes in native channel,

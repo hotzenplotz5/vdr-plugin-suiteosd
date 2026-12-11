@@ -1,6 +1,7 @@
 #include "../home_cache.h"
 #include <future>
 #include "../artwork_decode.h"
+#include "../genre_home_artwork.h"
 #include "../cinematic_home.h"
 #include "../home_layout.h"
 #include "../screenshot.h"
@@ -305,6 +306,21 @@ int main()
     fclose(f);
     assert(!suiteosd::LoadArtwork(invalidPath, 10, 10).valid());
 
+    // The exact Web sprite cells and canonical genre IDs.
+    assert(suiteosd::GenreHomeMotif("science-fiction").slug=="scifi");
+    assert(suiteosd::GenreHomeMotif("comedy").cell==4);
+    assert(suiteosd::GenreHomeMotif("unknown-fantasy","Fantasy").cell==2);
+    assert(suiteosd::GenreHomeMotif("crime").slug.empty());
+    suiteosd::Artwork sprite{6,4,std::vector<uint32_t>(24)};
+    for(int y=0;y<4;++y)for(int x=0;x<6;++x)sprite.argb[y*6+x]=0xff000000u+uint32_t((y/2)*3+x/2+1);
+    for(int i=0;i<6;++i){
+        auto cell=suiteosd::GenreSpriteCell(sprite,i);
+        assert(cell.width==2&&cell.height==2);
+        for(auto px:cell.argb)assert(px==0xff000000u+uint32_t(i+1));
+    }
+    assert(!suiteosd::GenreSpriteCell(sprite,6).valid());
+    const auto fallback=suiteosd::ReadGenreHomeArtwork(suiteosd::GenreHomeMotif("crime"),12,18,{});
+    assert(fallback.valid()&&fallback.width==12&&fallback.height==18);
     const std::string svgPath = "suiteosd-artwork-test.svg";
     f = fopen(svgPath.c_str(), "wb");
     assert(f);

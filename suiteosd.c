@@ -22,6 +22,7 @@
 #include "photo_gallery.h"
 #include "photo_carousel.h"
 #include "logo_locator.h"
+#include "genre_home_artwork.h"
 #include "artwork_decode.h"
 #include "screenshot.h"
 #include "cinematic_home.h"
@@ -75,7 +76,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.51-dev";
+static const char *VERSION = "0.9.52-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -7633,7 +7634,11 @@ private:
         return card.kind==suiteosd::CoreHomeCard::Kind::MusicHistory&&card.historyTrackId>0?
             "historymusic:art:"+std::to_string(card.historyTrackId):std::string{};
     }
+    static std::string genrePosterKey(const suiteosd::CoreHomeCard &card){
+        return card.kind==suiteosd::CoreHomeCard::Kind::Genre?"genreart:"+card.key:std::string{};
+    }
     static std::string cardPosterKey(const suiteosd::CoreHomeCard &card){
+        if(card.kind==suiteosd::CoreHomeCard::Kind::Genre)return genrePosterKey(card);
         if(card.kind==suiteosd::CoreHomeCard::Kind::Music)return musicPosterKey(card);
         if(card.kind==suiteosd::CoreHomeCard::Kind::Photo)return photoPosterKey(card);
         if(card.kind==suiteosd::CoreHomeCard::Kind::MusicHistory)return historyPosterKey(card);
@@ -7658,6 +7663,31 @@ private:
     void scheduleVisibleHomePoster(){
         if(searchActive||photosActive||settingsActive||recordingsActive||
            timelineActive||recordingDetails||homeProgrammeDetails)return;
+        // Genre illustrations use the existing bounded poster queue and local
+        // installed Web artwork; no file reads on the OSD thread.
+        if(homePosterJobs.size()<suiteosd::kHomePosterWorkers&&homeCollections.empty()){
+            const int section=suiteosd::Navigation::kGenres;
+            const auto it=homeRails.find(section);
+            if(section>=nav.firstVisibleSection&&section<nav.firstVisibleSection+HL::rows&&
+               it!=homeRails.end()&&it->second.status.ok){
+                const auto &cards=it->second.page.cards;
+                const int first=nav.firstCard[section];
+                const int n=std::max(0,std::min(HL::visibleColumns(nav.ExpandedSidebar()),int(cards.size())-first));
+                suiteosd::HomeFocusedFirst(first,n,nav.card[section],[&](int i){
+                    const auto &card=cards[i];const auto key=genrePosterKey(card);
+                    if(key.empty()||homePosterJobs.size()>=suiteosd::kHomePosterWorkers||
+                       homePosterJobs.count(key)||publicHomePosters.find(key)!=publicHomePosters.end())return;
+                    const auto asset=suiteosd::GenreHomeMotif(card.key,card.title);
+                    const auto generation=homePosterGeneration;const auto cancel=detailCancel;
+                    const int w=X(HL::posterW),h=Y(HL::posterH);
+                    homePosterJobs.emplace(key,suiteosd::dispatchAsync("genre_artwork_submit",[asset,key,generation,cancel,w,h]{
+                        HomePosterRead result;result.key=key;result.generation=generation;
+                        if(!cancel->load())result.poster=suiteosd::ReadGenreHomeArtwork(asset,w,h);
+                        result.artStatus={result.poster.valid(),0,"Lokales Genre-Artwork"};return result;
+                    },cancel));
+                });
+            }
+        }
         // MP3's native artwork service has one outstanding request; share
         // the existing Home worker budget and LRU with recording artwork.
         if(homePosterJobs.size()<suiteosd::kHomePosterWorkers&&std::none_of(homePosterJobs.begin(),homePosterJobs.end(),
@@ -7926,7 +7956,7 @@ private:
             else {if(publicHomePosters.size()>=homePosterCapacity())publicHomePosters.evictOldest([&](const auto &,const auto &entry){forgetComposite(entry.poster);});publicHomePosters.emplace(key,std::move(result));}
             return key;
         }
-        if(result.key.rfind("music:",0)==0||result.key.rfind("photo:",0)==0){
+        if(result.key.rfind("music:",0)==0||result.key.rfind("photo:",0)==0||result.key.rfind("genreart:",0)==0){
             if(result.generation!=homePosterGeneration||(result.key.rfind("music:",0)==0&&result.revision!=seenMusicRevision))return {};
             const auto key=result.key;
             auto old=publicHomePosters.find(key);
@@ -8053,6 +8083,10 @@ private:
                 }
                 printFit(x+8,top+side+6,card.title,fontCinemaCard,kText,side-16);
                 printFit(x+8,top+side+30,card.subtitle,fontCinemaMeta,kMuted,side-16);
+            }else if(card.kind==suiteosd::CoreHomeCard::Kind::Genre){
+                const auto loaded=publicHomePosters.find(genrePosterKey(card));
+                portraitCard(x,top,focus&&index==selected,loaded!=publicHomePosters.end()?&loaded->second.poster:nullptr);
+                portraitTitle(x,top,card.title,card.subtitle);
             }else if(card.kind==suiteosd::CoreHomeCard::Kind::Recording){
                 const auto *loaded=publicHomePoster(card.recording);
                 const auto *local=findRecording(loaded&&!loaded->nativeId.empty()?loaded->nativeId:card.recording.nativeId);
