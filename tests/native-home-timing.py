@@ -30,6 +30,7 @@ parser.add_argument("--recordings", type=int, default=0)
 parser.add_argument("--size", choices=("1280x720","1920x1080","3840x2160"),default="1280x720")
 parser.add_argument("--mode", choices=("both","fast","baseline"),default="both")
 parser.add_argument("--epg-only", action="store_true",help="Independent native EPG and conflict-owner diagnostic")
+parser.add_argument("--music-only", action="store_true",help="Independent native MP3 Home/genre/play dispatch diagnostic")
 parser.add_argument("--screenshots", type=Path,help="Independent native OSD PNG export directory")
 args = parser.parse_args()
 vdr, plugins, work = (p.resolve() for p in (args.vdr, args.plugins, args.work))
@@ -273,7 +274,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 trace_re=re.compile(r"HOME_TRACE mode=(\w+) id=(\d+) stage=(\w+) ns=(\d+)")
 def measure(mode):
-    folder=work/args.size/(mode+"-visual" if args.screenshots else mode+"-epg" if args.epg_only else mode)
+    folder=work/args.size/(mode+"-visual" if args.screenshots else mode+"-epg" if args.epg_only else mode+"-music" if args.music_only else mode)
     shots=args.screenshots.resolve()/args.size if args.screenshots else None
     if shots: shots.mkdir(parents=True,exist_ok=True)
     config=folder/"config"
@@ -334,6 +335,7 @@ def measure(mode):
              "--cachedir="+str(folder/"cache"),"--resdir="+str(folder/"resource"),"-E-",
              "-L",str(plugins),"-p",str(port),"-P","suiteosdtestoutput","-P","suiteosd"]
     if search_owner_fixture: command.extend(["-P","epgsearch"])
+    if args.music_only: command.extend(["-P","mp3"])
     env={**os.environ,"LC_ALL":"C.UTF-8","VDR_SUITEOSD_TIMING":mode,"SUITEOSD_TEST_SIZE":args.size}
     env.pop("SUITEOSD_SCREENSHOT_DIR",None)
     if shots:
@@ -747,6 +749,34 @@ def measure(mode):
         code, rows = svdrp_reply("PLUG suiteosdtestoutput SCRP")
         assert code == 250, rows
         print("NATIVE_SCRAPER_EPISODE_OUTPUTS PASS localized-name fallback and absent episode data",flush=True)
+        if args.music_only:
+            core.release.set();core.detail_artwork_release.set()
+            def select_music(section):
+                start=cursor()
+                assert svdrp("PLUG suiteosd MAIN")==250
+                stage("first_flush",start)
+                for _ in range(section): key("Down")
+                stage("music_home_rail_ready",start)
+                deadline=time.monotonic()+15
+                while True:
+                    code,rows=svdrp_reply("PLUG mp3 STAT")
+                    assert code==250,rows
+                    counts=re.search(r"submitted=(\d+) completed=(\d+)",rows[0])
+                    if counts and int(counts[1])==int(counts[2]):break
+                    assert time.monotonic()<deadline,rows
+                    time.sleep(.1)
+                time.sleep(.3)
+            def play(expected):
+                start=cursor();key("Ok");stage("close_end",start)
+                code,rows=svdrp_reply("PLUG mp3 STAT")
+                assert code==250 and "played="+expected in rows[0],rows
+            select_music(12);key("Right");play("album")
+            select_music(13)
+            start=cursor();key("Ok");stage("music_home_rail_ready",start);play("track:703")
+            select_music(14);play("track:702")
+            select_music(15);play("playlist:903")
+            print("NATIVE_MUSIC_HOME PASS album alias, genre-filtered track, favorite, playlist and VDR menu close",flush=True)
+            return
         if shots:
             capture_visuals()
             return
@@ -1222,5 +1252,5 @@ def measure(mode):
             except subprocess.TimeoutExpired: process.kill();process.wait()
         reader.join(timeout=5)
         core.shutdown();core.server_close()
-for mode in (("fast",) if args.epg_only or args.screenshots else ("baseline","fast") if args.mode=="both" else (args.mode,)):
+for mode in (("fast",) if args.epg_only or args.music_only or args.screenshots else ("baseline","fast") if args.mode=="both" else (args.mode,)):
     measure(mode)

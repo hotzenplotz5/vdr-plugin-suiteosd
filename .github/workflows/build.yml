@@ -199,12 +199,14 @@ jobs:
           cp libvdr-suiteosd.so "$RUNNER_TEMP/suiteosd-native-lib/libvdr-suiteosd.so.$api"
           g++ -std=c++17 -shared -fPIC -pthread -Iupstream/vdr/include -o "$RUNNER_TEMP/suiteosd-native-lib/libvdr-suiteosdtestoutput.so.$api" tests/native-home-output.c -lpng
           g++ -std=c++17 -shared -fPIC -pthread -Iupstream/vdr/include -o "$RUNNER_TEMP/suiteosd-native-lib/libvdr-epgsearch.so.$api" tests/native-epgsearch-owner.c
+          g++ -std=c++17 -shared -fPIC -pthread -Iupstream/vdr/include -o "$RUNNER_TEMP/suiteosd-native-lib/libvdr-mp3.so.$api" tests/native-mp3-owner.c
           status=0
           python3 tests/native-home-timing.py upstream/vdr "$RUNNER_TEMP/suiteosd-native-lib" "$RUNNER_TEMP/suiteosd-native-home" --recordings 1000 || status=1
           python3 tests/native-home-timing.py upstream/vdr "$RUNNER_TEMP/suiteosd-native-lib" "$RUNNER_TEMP/suiteosd-native-home" --recordings 1000 --mode fast --size 1920x1080 || status=1
           python3 tests/native-home-timing.py upstream/vdr "$RUNNER_TEMP/suiteosd-native-lib" "$RUNNER_TEMP/suiteosd-native-home" --recordings 1000 --mode fast --size 3840x2160 || status=1
           # Independent of the existing replay/Home timing diagnostics.
           python3 tests/native-home-timing.py upstream/vdr "$RUNNER_TEMP/suiteosd-native-lib" "$RUNNER_TEMP/suiteosd-native-home" --recordings 1 --epg-only || status=1
+          python3 tests/native-home-timing.py upstream/vdr "$RUNNER_TEMP/suiteosd-native-lib" "$RUNNER_TEMP/suiteosd-native-home" --recordings 1 --music-only || status=1
           exit "$status"
       - name: Native OSD visual screenshots (non-gating diagnostic)
         if: matrix.vdr == '2.8.4'
