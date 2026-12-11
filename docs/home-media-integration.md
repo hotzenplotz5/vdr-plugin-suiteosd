@@ -92,11 +92,14 @@ established; native runtime composition and physical TV acceptance remain distin
 
 ## Public genre asset access (11.12.2026)
 
-Real yaVDR: both legacy parent directories are root:root 0700, eight reads
+Real yaVDR: both legacy parent directories were root:root 0700, eight reads
 as vdr failed EACCES; the unchanged native decoder passed all 57 original
-individual SVGs as root. The Core installs the same originals under
-`/usr/share/vdr-suite-artwork/vdr-suite-brand` (public read-only assets).
-SuiteOSD searches this root after explicit environment overrides and before
-legacy defaults for genre artwork only. No change to private directory modes,
-network requests, artwork cache or normal channel-logo lookup. Real rail
-rendering after installing the candidate remains NOT_VERIFIED.
+individual SVGs as root. A temporary readable sibling path and symlink into
+the existing channel-logo search roots verified 7/7 film and music genre
+artworks on their first stable frames without a VDR restart (PID 334264).
+The durable fix belongs to Core packaging: install immutable assets under
+`/usr/share/vdr-suite/channel-logos/vdr-suite-brand` and repair only the
+three package-owned public directory modes to 0755. SuiteOSD retains its
+existing root lookup and requires no new API, cache or directory. The
+separate sibling-root candidate is superseded. The canonical host path
+repair and physical TV presentation remain to be verified separately.

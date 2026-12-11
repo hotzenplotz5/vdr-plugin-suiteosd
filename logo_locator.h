@@ -83,16 +83,13 @@ inline void AppendLogoVariants(std::vector<std::string> &names, const std::strin
     if (base == "rtlup") PushUnique(names, "rtl up");
 }
 
-inline std::vector<std::string> ChannelLogoRoots(bool publicArtwork = false)
+inline std::vector<std::string> ChannelLogoRoots()
 {
     std::vector<std::string> roots;
     for (const char *name : {"VDR_SUITE_CHANNEL_LOGO_ROOT", "VDR_SUITE_CHANNEL_LOGO_CACHE"}) {
         const char *value = std::getenv(name);
         if (value && *value) roots.emplace_back(value);
     }
-    // Only the static genre consumer needs the public artwork root.
-    // Explicit operator overrides keep their existing precedence.
-    if (publicArtwork) roots.emplace_back("/usr/share/vdr-suite-artwork");
     for (const char *path : {
             "/var/cache/vdr-suite/channel-logos",
             "/usr/share/vdr-suite/channel-logos",
