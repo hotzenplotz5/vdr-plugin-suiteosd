@@ -684,11 +684,15 @@ CoreAdminClient::Reply CoreAdminClient::request(
         double connect=0,firstByte=0;
         curl_easy_getinfo(curl,CURLINFO_CONNECT_TIME,&connect);
         curl_easy_getinfo(curl,CURLINFO_STARTTRANSFER_TIME,&firstByte);
-        syslog(LOG_INFO,"suiteosd: HOME_HTTP run=%llu id=%llu ns=%lld route=%s duration_us=%lld connect_us=%.0f ttfb_us=%.0f http=%ld curl=%d read_us=%lld preview_us=%lld queue_us=%lld",
+        syslog(LOG_INFO,"suiteosd: HOME_HTTP run=%llu id=%llu ns=%lld route=%s duration_us=%lld connect_us=%.0f ttfb_us=%.0f http=%ld curl=%d read_us=%lld preview_us=%lld queue_us=%lld core_receive_us=%lld core_handler_us=%lld history_lease_us=%lld history_cache_us=%lld history_binding_us=%lld history_project_us=%lld history_admission_us=%lld",
             homeTraceRun,dispatchId,static_cast<long long>(monotonicNs()),homeHttpRoute(path,image),elapsed,
             connect*1000000,firstByte*1000000,reply.http,int(code),
             serverTimingUs(receive.serverTiming,"artwork-read"),serverTimingUs(receive.serverTiming,"artwork-preview"),
-            serverTimingUs(receive.serverTiming,"artwork-queue"));
+            serverTimingUs(receive.serverTiming,"artwork-queue"),
+            serverTimingUs(receive.serverTiming,"core-receive"),serverTimingUs(receive.serverTiming,"core-handler"),
+            serverTimingUs(receive.serverTiming,"history-lease"),serverTimingUs(receive.serverTiming,"history-cache"),
+            serverTimingUs(receive.serverTiming,"history-binding"),serverTimingUs(receive.serverTiming,"history-project"),
+            serverTimingUs(receive.serverTiming,"history-admission"));
     }
     if(elapsed>=1000000){
         double connect=0,firstByte=0;

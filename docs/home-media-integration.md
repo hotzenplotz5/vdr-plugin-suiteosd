@@ -103,3 +103,16 @@ three package-owned public directory modes to 0755. SuiteOSD retains its
 existing root lookup and requires no new API, cache or directory. The
 separate sibling-root candidate is superseded. The canonical host path
 repair and physical TV presentation remain to be verified separately.
+
+## PERF.1 Core phase correlation (11.12.2026)
+
+The existing opt-in HOME_HTTP trace additionally consumes numeric Core
+`core-receive`, `core-handler`, `history-lease`, `history-cache`,
+`history-binding`, `history-project` and `history-admission` timings.
+Old servers report -1 (unknown); no new requests, credentials, raw URLs,
+workers or persistent polling. Core receive starts at accept and excludes
+kernel backlog; history admission is a subset of projection, while artwork
+read is a subset of handler. Do not double-count these durations. Real host
+comparison pending. Canonical genre assets passed 58/58 VDR reads and 7/7
+film/music slots at the first stable frame after removing the temporary link;
+VDR PID 334264 unchanged; physical TV presentation not observed.

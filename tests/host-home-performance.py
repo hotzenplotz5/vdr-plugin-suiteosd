@@ -69,6 +69,14 @@ def report(entries, run, start):
         durations = [int(f["duration_us"])/1000 for f in requests]
         print("HTTP route=%s n=%d median_ms=%.3f max_ms=%.3f" %
               (route, len(durations), statistics.median(durations), max(durations)))
+        for metric in ("core_receive_us", "core_handler_us", "history_lease_us",
+                       "history_cache_us", "history_binding_us",
+                       "history_project_us", "history_admission_us"):
+            values = [int(f[metric])/1000 for f in requests
+                      if int(f.get(metric, "-1")) >= 0]
+            if values:
+                print("  phase", metric, "n=%d median_ms=%.3f max_ms=%.3f" %
+                      (len(values), statistics.median(values), max(values)))
         for f in sorted(requests, key=lambda x: int(x["duration_us"]), reverse=True)[:3]:
             print("  request", f, "jobs", jobs.get(f["id"], []))
     for ident, job in sorted(jobs.items(), key=lambda x: int(x[0])):
