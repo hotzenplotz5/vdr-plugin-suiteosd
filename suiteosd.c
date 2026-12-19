@@ -78,7 +78,7 @@
 #include <string>
 #include <vector>
 
-static const char *VERSION = "0.9.70-dev";
+static const char *VERSION = "0.9.71-dev";
 static const char *DESCRIPTION = trNOOP("VDR Suite TV OSD");
 
 namespace suiteosd { void RegisterSuiteSkin(); }
@@ -1108,7 +1108,7 @@ class NativeHomeCache {
     Clock::time_point nextWeather{};
     unsigned long weatherRevision_=0;
     std::deque<Work> pending;
-    suiteosd::DispatchFuture<Result> job;
+    suiteosd::DispatchFuture<std::vector<Result>> job;
     std::vector<std::function<bool()>> retiredReads;
     std::future<void> publicPrime;
     std::atomic<bool> publicPrimeCancel{false};
@@ -1342,7 +1342,16 @@ class NativeHomeCache {
         });
     }
     std::string inFlight;
+    std::vector<std::string> inFlightLogos;
+    unsigned long inFlightGeneration=0;
     bool inFlightVisible=false;
+    bool hasInFlight(const std::string &key)const{
+        return inFlightGeneration==generation&&
+            (key==inFlight||std::find(inFlightLogos.begin(),inFlightLogos.end(),key)!=inFlightLogos.end());
+    }
+    void clearInFlight(){
+        inFlight.clear();inFlightLogos.clear();inFlightVisible=false;
+    }
     // Tracks only missing scraper artwork; true = attempted, false = refresh due.
     std::map<std::string,bool> missing;
     unsigned long generation=0;
@@ -1366,10 +1375,27 @@ class NativeHomeCache {
             if(!suiteosd::HomeFallbackNeedsRefresh(retry!=missing.end(),retry!=missing.end()&&retry->second))return it->second;
         }else ++misses;
         if(stopped)return it==artwork.end()?empty:it->second;
-        if(request.key==inFlight){inFlightVisible|=visible;return it==artwork.end()?empty:it->second;}
+        if(hasInFlight(request.key)){inFlightVisible|=visible;return it==artwork.end()?empty:it->second;}
         request.generation=generation;
         suiteosd::QueueNativeHomeWork(pending,std::move(request),visible,64);
         return it==artwork.end()?empty:it->second;
+    }
+    void launchClosedLogos(std::vector<Work> batch){
+        // All requests are owned copies from the existing native queue.
+        // Share the single native artwork slot; no VDR/plugin service or lock.
+        inFlightGeneration=generation;
+        for(const auto &work:batch)inFlightLogos.push_back(work.key);
+        job=suiteosd::dispatchAsync("native_logo_batch_submit",[batch=std::move(batch)]() mutable {
+            std::vector<Result> results;
+            results.reserve(batch.size());
+            for(auto &work:batch){
+                Result result;result.work=std::move(work);
+                const auto &w=result.work;
+                result.logo=suiteosd::LoadArtwork(suiteosd::FindChannelLogo(w.programme.channel,""),w.logoW,w.logoH);
+                results.push_back(std::move(result));
+            }
+            return results;
+        });
     }
     void launch(Work work){
         // Resolve VDR pointers and TVScraper on the existing VDR main thread.
@@ -1405,20 +1431,21 @@ class NativeHomeCache {
             auto fallback=artwork.find(work.key);
             work.retainFallback=missing.find(work.key)!=missing.end()&&fallback!=artwork.end()&&fallback->second.valid();
         }
-        inFlight=work.key;inFlightVisible=work.visible;
+        inFlight=work.key;inFlightGeneration=work.generation;inFlightVisible=work.visible;
         job=suiteosd::dispatchAsync("native_art_submit",[work=std::move(work),path=std::move(path),preview=std::move(preview)]() mutable {
-            Result result;result.work=std::move(work);
+            std::vector<Result> results(1);
+            auto &result=results.front();result.work=std::move(work);
             const auto &w=result.work;
             if(w.logoOnly){
                 result.logo=suiteosd::LoadArtwork(suiteosd::FindChannelLogo(w.programme.channel,""),w.logoW,w.logoH);
-                return result;
+                return results;
             }
             if(w.focus){
                 result.preview=std::move(preview);
                 result.preview.fanart=suiteosd::CoverHomePoster(
                     suiteosd::LoadArtwork(result.preview.metadata.fanartPath,std::min(1024,w.w*2),std::min(1024,w.h*2)),
                     w.w,w.h,0,suiteosd::webSurface);
-                return result;
+                return results;
             }
             result.poster=suiteosd::CoverHomePoster(suiteosd::LoadArtwork(path,std::min(1024,w.w*2),std::min(1024,w.h*2)),w.w,w.h,0,suiteosd::webCard);
             result.missing=!result.poster.valid();
@@ -1426,7 +1453,7 @@ class NativeHomeCache {
             result.logo=w.cachedLogo.valid()?w.cachedLogo:suiteosd::LoadArtwork(logoPath,w.logoW,w.logoH);
             // A refresh without real artwork cannot improve an existing
             // valid fallback; do not decode/composite its large logo again.
-            if(result.missing&&w.retainFallback)return result;
+            if(result.missing&&w.retainFallback)return results;
             if(result.missing&&result.logo.valid()){
                 const int fallbackW=std::max(1,w.w*2/3),fallbackH=std::max(1,w.h/4);
                 auto largeLogo=suiteosd::LoadArtwork(logoPath,fallbackW,fallbackH);
@@ -1437,7 +1464,7 @@ class NativeHomeCache {
             }else{
                 suiteosd::CinematicLogo(result.poster,result.logo,w.pad);
             }
-            return result;
+            return results;
         });
     }
     void apply(Result result){
@@ -1585,7 +1612,7 @@ public:
         if(stopped)return;
         Work w;w.focus=true;w.programme=p;w.key=focusProgrammeKey(p);
         if(focusPreviews.find(w.key)!=focusPreviews.end())return;
-        if(inFlight==w.key){inFlightVisible|=visible;return;}
+        if(hasInFlight(w.key)){inFlightVisible|=visible;return;}
         w.visible=visible;
         // Only the most recent settled focus needs preparing.
         pending.erase(std::remove_if(pending.begin(),pending.end(),[](const Work &v){return v.focus;}),pending.end());
@@ -1685,8 +1712,10 @@ public:
             [](auto &history){return history->flush();}),finishedReplayHistories.end());
         retiredReads.erase(std::remove_if(retiredReads.begin(),retiredReads.end(),[](auto &ready){return ready();}),retiredReads.end());
         if(job.valid()&&job.wait_for(std::chrono::seconds(0))==std::future_status::ready){
-            try{apply(job.get());++completed;}catch(const std::exception &){esyslog("suiteosd: native Home preparation failed");}
-            inFlight.clear();inFlightVisible=false;
+            try{
+                for(auto &result:job.get()){apply(std::move(result));++completed;}
+            }catch(const std::exception &){esyslog("suiteosd: native Home preparation failed");}
+            clearInFlight();
         }
         observeNativeChanges();
         try{prepareSnapshot();}catch(const std::exception &){snapshotRevision_=requestedSnapshotRevision;esyslog("suiteosd: snapshot preparation failed");}
@@ -1713,14 +1742,20 @@ public:
         if(publicPrime.valid()&&publicPrime.wait_for(std::chrono::seconds(0))==std::future_status::ready){
             try{publicPrime.get();}catch(const std::exception &){esyslog("suiteosd: public artwork preparation failed");}
         }
-        if(!menu&&!job.valid()&&pending.empty()){
+        // Public priming already owns a separate cancellable worker and its
+        // cache policy. Do not make it wait for unrelated native logo IO.
+        if(!menu){
             try{startPublicPrime();}catch(const std::exception &){esyslog("suiteosd: cannot launch public artwork preparation");}
         }
         if(!job.valid()&&!pending.empty()){
-            auto work=std::move(pending.front());pending.pop_front();
-            if(suiteosd::NativeHomeWorkAllowed(menu,work.logoOnly)){
-                try{launch(std::move(work));}catch(const std::exception &){inFlight.clear();inFlightVisible=false;esyslog("suiteosd: cannot launch native Home preparation");}
-            }
+            try{
+                if(!menu&&pending.front().logoOnly)
+                    launchClosedLogos(suiteosd::TakeClosedNativeLogoBatch(pending));
+                else{
+                    auto work=std::move(pending.front());pending.pop_front();
+                    if(suiteosd::NativeHomeWorkAllowed(menu,work.logoOnly))launch(std::move(work));
+                }
+            }catch(const std::exception &){clearInFlight();esyslog("suiteosd: cannot launch native Home preparation");}
         }
     }
     void stop(){

@@ -162,6 +162,32 @@ int main()
         assert(suiteosd::NativeHomeWorkAllowed(true,false));
         assert(suiteosd::NativeHomeWorkAllowed(true,true));
     }
+    // Closed-menu priming takes at most one bounded group of copied logo
+    // requests per idle dispatch. No event/focus work enters that worker.
+    {
+        struct Work {std::string key;bool visible;bool logoOnly;unsigned long generation;};
+        std::deque<Work> pending;
+        for(unsigned i=0;i<15;++i)
+            suiteosd::QueueNativeHomeWork(pending,Work{"logo-"+std::to_string(i),false,true,7},false,64);
+        auto first=suiteosd::TakeClosedNativeLogoBatch(pending);
+        assert(first.size()==15&&pending.empty());
+        for(unsigned i=0;i<first.size();++i)
+            assert(first[i].key=="logo-"+std::to_string(i)&&first[i].generation==7);
+        for(unsigned i=0;i<20;++i)
+            pending.push_back({"logo-"+std::to_string(i),false,true,8});
+        pending.push_back({"epg",true,false,8});
+        pending.push_back({"logo-last",false,true,8});
+        auto bounded=suiteosd::TakeClosedNativeLogoBatch(pending);
+        assert(bounded.size()==suiteosd::kClosedNativeLogoBatch&&bounded.back().key=="logo-15");
+        auto remainder=suiteosd::TakeClosedNativeLogoBatch(pending);
+        assert(remainder.size()==4&&remainder.front().key=="logo-16");
+        assert(pending.size()==2&&pending.front().key=="epg");
+        assert(suiteosd::TakeClosedNativeLogoBatch(pending).empty());
+        suiteosd::CloseNativeHomeWork(pending);
+        auto last=suiteosd::TakeClosedNativeLogoBatch(pending);
+        assert(last.size()==1&&last.front().key=="logo-last"&&pending.empty());
+        assert(suiteosd::TakeClosedNativeLogoBatch(pending).empty());
+    }
     assert(suiteosd::RetryNativeMusicPoster(false,"Musikbibliothek beschäftigt",0));
     assert(suiteosd::RetryNativeMusicPoster(false,"MP3-Artwork abgebrochen",0));
     assert(!suiteosd::RetryNativeMusicPoster(false,"Musikbibliothek beschäftigt",1));

@@ -183,3 +183,20 @@ GetScraperVideo dispatches, not all VDR/TVScraper service calls. No API,
 thread ownership, authorization or persistent-cache change. Queue policy
 regression assertions added to the existing artwork test; build, CI,
 physical TV and package acceptance remain NOT_VERIFIED.
+
+### PERF – closed Home cold-start dispatch (0.9.71-dev, 19.12.2026)
+
+The 19 December host trace (closed Home, run=0) shows 15 native preparation
+workers taking about 107 ms in total, but spending about 12.8 s combined
+between worker return and result readback. This is not a measurement of
+visible rail completion. Reuse the single native artwork worker to prepare
+up to 16 queued logos per idle dispatch; consume all results on the VDR
+thread using the existing generation and cache rules. No closed-Home native
+scraper dispatch is reintroduced. Visible programme and focus work remains
+single-item, and requests for in-flight logos are deduplicated. Start the
+existing independently cancellable public artwork prime without waiting for
+logo completion; its profile, manifest and cacheability rules are unchanged.
+The faster Webfrontend is a reference, not proof of cacheability for paired
+OSD devices. No new persistent cache, HTTP route, polling or worker slot.
+Compare the native_logo_batch_submit trace and actual visible cold/warm
+rail completion on the real host; hardware results remain NOT_VERIFIED.

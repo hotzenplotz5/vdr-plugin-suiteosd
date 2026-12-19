@@ -9,6 +9,7 @@
 #include <chrono>
 #include <mutex>
 #include <string>
+#include <vector>
 namespace suiteosd {
 // Small bounded concurrent working set; not a server-side request gate.
 inline constexpr std::size_t kHomePosterWorkers=4;
@@ -91,6 +92,19 @@ template<class Work> void CloseNativeHomeWork(std::deque<Work> &pending){
         return !NativeHomeWorkAllowed(false,w.logoOnly);
     }),pending.end());
     for(auto &w:pending)w.visible=false;
+}
+// Closed Home is serviced by VDR's idle hook. Decode a bounded group of
+// logo-only requests in one worker/readback instead of waiting for another
+// idle hook between every logo. Never pull a scraper request into this batch.
+inline constexpr std::size_t kClosedNativeLogoBatch=16;
+template<class Work> std::vector<Work> TakeClosedNativeLogoBatch(std::deque<Work> &pending){
+    std::vector<Work> batch;
+    batch.reserve(std::min(pending.size(),kClosedNativeLogoBatch));
+    while(batch.size()<kClosedNativeLogoBatch&&!pending.empty()&&pending.front().logoOnly){
+        batch.push_back(std::move(pending.front()));
+        pending.pop_front();
+    }
+    return batch;
 }
 // Reclassify queued portrait EPG work against the CURRENT viewport, not
 // against the view that originally requested it. Retain FIFO within each
