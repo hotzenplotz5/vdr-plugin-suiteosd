@@ -95,7 +95,10 @@ inline std::vector<std::string> ChannelLogoRoots()
             "/usr/share/vdr-suite/channel-logos",
             "/usr/share/vdr/plugins/skindesigner/skins/estuary4vdr/logos",
             "/usr/share/vdr/plugins/skindesigner/logos",
-            "/usr/share/vdr/channellogos"})
+            "/usr/share/vdr/channellogos",
+            // VDR's shared <resdir>/logos: skinflatplus' default and the
+            // target of distribution logo packages.
+            "/usr/share/vdr/logos"})
         roots.emplace_back(path);
     return roots;
 }
