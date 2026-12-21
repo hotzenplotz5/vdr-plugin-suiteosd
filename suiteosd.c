@@ -27,6 +27,7 @@
 #include "genre_home_artwork.h"
 #include "artwork_decode.h"
 #include "screenshot.h"
+#include "video_menu.h"
 #include "cinematic_home.h"
 #include "scraper_detail.h"
 #include "recording_detail_view.h"
@@ -9039,6 +9040,8 @@ private:
         homeMuteShown=device?int(device->IsMute()):-1;
         if(!notice.empty()){
             printFit(homeLeft()+14,858,notice,fontBody,kText,1420);
+        }else if(nav.sideFocused && nav.sideIndex == 3 && suitevideo::enabled){
+            printFit(homeLeft()+14,858,"OK: Aufnahmen · Gelb: Lokale Videos",fontBody,kText,1280);
         }else if(timerFocus){
             printFit(homeLeft()+14,858,"OK: Öffnen · Gelb: Timerkonflikte (epgsearch)",fontBody,kText,1280);
         }else if(p){
@@ -9757,6 +9760,10 @@ public:
             }else if(selectedHomeProgramme()){resetEpgDetail();homeProgrammeDetails=true;}
             draw();return osContinue;
         }
+        if(base==kYellow && nav.sideFocused && nav.sideIndex==3){
+            if(!(key&k_Repeat) && suitevideo::available(suitevideo::provider()) && suitevideo::open())return osEnd;
+            notice="Lokale Videowiedergabe nicht verfügbar";draw();return osContinue;
+        }
         if(base==kYellow&&nav.sideFocused&&(nav.sideIndex==4||nav.sideIndex==5)){
             if(queueEpgsearchMenu(NativeEpgsearchMenu::Conflicts))return osEnd;
             notice="Epgsearch-Konfliktmenü nicht verfügbar";draw();return osContinue;
@@ -10167,13 +10174,14 @@ public:
         }
         return false;
     }
-    void MainThreadHook() override {suiteosd::SlowScope slow("MENU","main_thread_hook");nativeHome.tick();}
-    void Stop() override {skinReadOwner=nullptr;nativeHome.stop();}
+    void MainThreadHook() override {suiteosd::SlowScope slow("MENU","main_thread_hook");nativeHome.tick();suitevideo::tick();}
+    void Stop() override {suitevideo::shutdown();skinReadOwner=nullptr;nativeHome.stop();}
     bool Start() override { skinReadOwner=&nativeHome;suiteosd::RegisterSuiteSkin(); return true; }
     const char *Version() override { return VERSION; }
     const char *Description() override { return tr(DESCRIPTION); }
     const char *MainMenuEntry() override { return tr("VDR Suite"); }
     cOsdObject *MainMenuAction() override {
+        if(std::exchange(suitevideo::queued,false))return new suitevideo::Browser(std::move(suitevideo::resume));
         if(epgTimerReturn&&epgTimerReturn->editorPending){
             epgTimerReturn->editorPending=false;
             if(auto *editor=openNativeEpgTimerEditor(*epgTimerReturn))return editor;
@@ -10201,6 +10209,7 @@ public:
             Skins.QueueMessage(mtInfo,"Epgsearch-Menü nicht verfügbar");
         }
         suiteosd::homeTraceRun=suiteosd::homeTraceEnabled()?++suiteosd::homeRunSerial:0;
+        suitevideo::enabled = suitevideo::available(suitevideo::provider());
         suiteosd::homeTrace("main_menu_action");return new cSuiteHome(nativeHome);
     }
     const char **SVDRPHelpPages() override {

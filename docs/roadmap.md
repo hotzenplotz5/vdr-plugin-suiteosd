@@ -739,3 +739,33 @@ Real TV photo from installed 0.9.69~dev confirms five-day native weather rail an
 - Native Home A/B diagnostic is non-gating and not fully PASS: 720p fast scenario fails waiting for initial_home_resolved during check_epg_schedule in tests/native-home-timing.py. Same assertion is present before the icon redesign in [CI #476](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/49276783971), also #477. Do not attribute it to the new icons or claim the general performance acceptance is complete.
 - Comparable fast D-pad diagnostic p95 (old #476 / new #478, not physical TV): 720p 6.679/7.365 ms (24 samples each), 1080p 18.020/17.888 ms (18 each), 2160p 73.770/74.249 ms (18 each). These are general Home samples, not weather-active benchmarks; limited variation is not evidence of equivalent weather performance. Weather-specific cold/warm, actual provider read counts, simultaneous rails and real-TV latency remain NOT_VERIFIED. No new runtime or CI gate.
 - No rebuild/reinstall for this documentation-only record. Main is not merged by this update; product candidate remains the installed and tested SHA.
+
+## MP.3 – lokale Videos (Entwicklungsbranch)
+
+Im Home-Menü den Fokus links auf **Aufnahmen** setzen. OK öffnet die
+VDR-Aufnahmen. Gelb öffnet die lokalen Videos, wenn beide nativen
+Dienste von vaapivideo vorhanden sind. Mit OK ein Verzeichnis wählen,
+mit OK oder Play ein Video starten und mit Zurück eine Ebene höher gehen.
+Nach dem Abspielen wird die Datei wieder ausgewählt, sofern die Quelle
+noch erreichbar ist und keine andere Bedienaktion Vorrang hat.
+
+SuiteOSD liest `videosources.conf` im von VDR gelieferten
+Plugin-Konfigurationsverzeichnis für suiteosd. Pro Zeile steht ein
+absoluter Pfad zu einem für den VDR-Benutzer lesbaren Videoordner.
+Nur vertrauenswürdige lokale Verzeichnisse freigeben. Änderungen werden
+beim nächsten Öffnen und vor dem Start berücksichtigt. Keine automatische
+Freigabe von /, keine Übernahme entfernter Backend-Pfade. Unterhalb
+der Quelle werden versteckte Einträge und symbolische Links ausgelassen.
+Der Browser ändert keine Mediendateien oder Berechtigungen.
+
+Die MIT-Schnittstelle in `mediaplayer-service.h` stammt aus
+[vaapivideo 435a6e2](https://github.com/hotzenplotz5/vdr-plugin-vaapivideo/blob/435a6e2e262f08d4f2e1f6995e48e72e20142f6e/src/mediaplayer-service.h).
+Keine Link-Abhängigkeit zum Ausgabeplugin. Der Start erfolgt im VDR-Hauptthread.
+Der Aufrufer beobachtet nur die eigene Wiedergabe-ID. Ein unbekannter oder
+veralteter Status öffnet kein Menü. Dateiauswahl und Wiedergabe betreffen
+ausschließlich lokale Videos. Der Import bleibt im Webfrontend.
+
+`make check-local-video` prüft Verzeichnisse und Statusübergänge mit einem
+simulierten Plugin. Am TV bleiben die Wiedergabe aus Live-TV, Pause, Stop,
+Dateiende, fehlerhafte Medien, Rückkehr zur Auswahl sowie die Bedienung mit
+einer älteren vaapivideo-Version zu prüfen.
