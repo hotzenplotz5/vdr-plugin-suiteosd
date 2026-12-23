@@ -1955,6 +1955,147 @@ private:
     std::filesystem::path videoRestoreSelection;
     int videoRestoreFirst=0;
 
+
+    struct VideoMetadataRead {
+        unsigned long generation=0;
+        std::string key;
+        suiteosd::CoreMovieResolution result;
+        bool ok=false;
+    };
+
+    suiteosd::DispatchFuture<VideoMetadataRead> videoMetadataJob;
+    std::map<std::string,VideoMetadataRead> videoMetadataCache;
+
+    std::string videoMetadataKey(
+        const suiteosd::VideoEntry &entry) const
+    {
+        return entry.metadata.title+"\n"+
+            std::to_string(entry.metadata.year);
+    }
+
+    void scheduleVideoMetadata()
+    {
+        if(!videosActive || videoLoading ||
+           videoEntries.empty() ||
+           videoMetadataJob.valid() ||
+           videoMetadataCache.size()>=256)
+            return;
+
+        int candidate=-1;
+
+        const auto consider=[&](int i){
+            if(candidate>=0 || i<0 ||
+               i>=int(videoEntries.size()))
+                return;
+
+            const auto &entry=videoEntries[i];
+
+            if(entry.directory ||
+               entry.metadata.title.empty() ||
+               videoMetadataCache.count(
+                   videoMetadataKey(entry)))
+                return;
+
+            candidate=i;
+        };
+
+        consider(videoSelected);
+
+        for(int i=videoFirst;
+            i<videoFirst+videoPageSize();++i)
+            consider(i);
+
+        if(candidate<0)
+            return;
+
+        const auto entry=videoEntries[candidate];
+        const auto key=videoMetadataKey(entry);
+        const auto generation=videoGeneration;
+
+        const std::string origin=gCoreUrl;
+        const std::string profile=deviceProfilePath();
+
+        videoMetadataJob=suiteosd::dispatchAsync(
+            "video_metadata_submit",
+            [entry,key,generation,origin,profile]{
+                VideoMetadataRead read;
+                read.key=key;
+                read.generation=generation;
+
+                try{
+                    suiteosd::CoreAdminClient client(origin);
+                    suiteosd::DeviceCredential saved;
+
+                    if(!suiteosd::loadDeviceProfile(
+                           profile,origin,saved) ||
+                       !client.setDeviceCredential(saved))
+                        return read;
+
+                    const auto status=client.publicResolveMovie(
+                        "default",
+                        entry.metadata.title,
+                        entry.metadata.year,
+                        read.result);
+
+                    read.ok=status.ok;
+
+                }catch(...){
+                    read.ok=false;
+                }
+
+                return read;
+            });
+    }
+
+    void pollVideoMetadata()
+    {
+        if(videoMetadataJob.valid() &&
+           videoMetadataJob.wait_for(
+               std::chrono::seconds(0))
+               ==std::future_status::ready){
+
+            try{
+                auto read=videoMetadataJob.get();
+
+                if(videosActive &&
+                   read.generation==videoGeneration){
+
+                    isyslog(
+                        "SUITEOSD_MPAPI VIDEO_METADATA status=%s",
+                        read.ok
+                            ?read.result.status.c_str()
+                            :"unavailable");
+
+                    const auto key=read.key;
+                    videoMetadataCache[key]=std::move(read);
+                    draw();
+                }
+            }catch(...){
+                esyslog(
+                    "SUITEOSD_MPAPI VIDEO_METADATA worker_failed");
+            }
+        }
+
+        scheduleVideoMetadata();
+    }
+
+    const suiteosd::CoreMetadataCandidate *resolvedVideo(
+        const suiteosd::VideoEntry &entry) const
+    {
+        if(entry.directory)
+            return nullptr;
+
+        const auto it=videoMetadataCache.find(
+            videoMetadataKey(entry));
+
+        if(it==videoMetadataCache.end() ||
+           !it->second.ok ||
+           it->second.result.status!="matched")
+            return nullptr;
+
+        return &it->second.result.movie;
+    }
+
     void startVideoRead()
     {
         if(videoReadJob.valid())
@@ -2065,6 +2206,7 @@ private:
     void refreshVideoEntries()
     {
         ++videoGeneration;
+        videoMetadataCache.clear();
         videoEntries.clear();
         videoLoading=true;
         videoReadPending=true;
@@ -2076,6 +2218,7 @@ private:
     void openVideoBrowser()
     {
         videosActive=true;
+        videoMetadataCache.clear();
         videoSelected=0;
         videoFirst=0;
         videoNotice.clear();
@@ -2172,6 +2315,12 @@ private:
                     entry.directory || metadata.title.empty()
                     ? entry.title : metadata.title;
 
+
+                if(const auto *movie=resolvedVideo(entry)){
+                    if(!movie->title.empty())
+                        displayTitle=movie->title;
+                }
+
                 std::string facts;
 
                 if(!entry.directory){
@@ -2220,6 +2369,12 @@ private:
                     entry.directory || metadata.title.empty()
                     ? entry.title : metadata.title;
 
+
+                if(const auto *movie=resolvedVideo(entry)){
+                    if(!movie->title.empty())
+                        displayTitle=movie->title;
+                }
+
                 std::string facts;
 
                 if(!entry.directory){
@@ -2266,6 +2421,7 @@ private:
     eOSState processVideoKey(eKeys key)
     {
         pollVideoEntries();
+        pollVideoMetadata();
 
         if(key&k_Release)
             return osContinue;
