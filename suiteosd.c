@@ -2166,6 +2166,24 @@ private:
                     break;
 
                 const auto &entry=videoEntries[index];
+                const auto &metadata=entry.metadata;
+
+                std::string displayTitle =
+                    entry.directory || metadata.title.empty()
+                    ? entry.title : metadata.title;
+
+                std::string facts;
+
+                if(!entry.directory){
+                    if(metadata.year > 0)
+                        facts=std::to_string(metadata.year);
+
+                    if(!metadata.language.empty()){
+                        if(!facts.empty())facts+=" · ";
+                        facts+=metadata.language;
+                    }
+                }
+
                 const int x=40+(cell%5)*306;
                 const int y=155+(cell/5)*294;
                 const bool selected=index==videoSelected;
@@ -2181,11 +2199,11 @@ private:
                     fontLarge,
                     selected?kFocus:kMuted,238);
 
-                printFit(x+18,y+215,entry.title,
+                printFit(x+18,y+215,displayTitle,
                     fontBody,kText,254);
 
                 printFit(x+18,y+248,
-                    entry.directory?"Öffnen":"Abspielen",
+                    entry.directory?"Öffnen":(facts.empty()?"Abspielen":facts),
                     fontSmall,kMuted,254);
             }
         }else{
@@ -2196,6 +2214,24 @@ private:
                 break;
 
             const auto &entry=videoEntries[index];
+                const auto &metadata=entry.metadata;
+
+                std::string displayTitle =
+                    entry.directory || metadata.title.empty()
+                    ? entry.title : metadata.title;
+
+                std::string facts;
+
+                if(!entry.directory){
+                    if(metadata.year > 0)
+                        facts=std::to_string(metadata.year);
+
+                    if(!metadata.language.empty()){
+                        if(!facts.empty())facts+=" · ";
+                        facts+=metadata.language;
+                    }
+                }
+
             const int y=155+row*60;
             const bool selected=index==videoSelected;
 
@@ -2206,8 +2242,12 @@ private:
                 entry.directory?"[Ordner]":"[Video]",
                 fontSmall,kMuted,130);
 
-            printFit(210,y+10,entry.title,
-                fontBody,kText,1310);
+
+            printFit(1260,y+12,facts,
+                fontSmall,kMuted,270);
+
+            printFit(210,y+10,displayTitle,
+                fontBody,kText,1020);
         }
 
         }
