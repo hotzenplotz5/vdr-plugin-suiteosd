@@ -1887,6 +1887,7 @@ struct VideoBrowserReturn {
     std::filesystem::path directory;
     std::filesystem::path selected;
     int first=0;
+    bool grid=true;
 };
 
 // Accessed exclusively from the VDR main thread.
@@ -1914,7 +1915,7 @@ private:
 
     int videoPageSize() const
     {
-        return videoGrid ? 10 : 10;
+        return 10;
     }
 
     void normalizeVideoSelection()
@@ -2333,6 +2334,7 @@ private:
             return;
 
         openVideoBrowser();
+        videoGrid=saved.grid;
 
         // Walk only through validated browser entries.
         const auto relative=saved.directory.lexically_relative(
@@ -2365,7 +2367,9 @@ private:
 
         nav.sideIndex=suiteosd::Navigation::kVideosItem;
 
-        isyslog("SUITEOSD_MPAPI VIDEO_BROWSER_RESTORED");
+        isyslog(
+            "SUITEOSD_MPAPI VIDEO_BROWSER_RESTORED view=%s",
+            videoGrid?"grid":"list");
     }
 
 
@@ -2748,12 +2752,13 @@ private:
                     if(videoPlaybackRequest &&
                        videoPlaybackRequest(request)){
                         videoBrowserReturn={};
-                videoBrowserReturn.pending=true;
+                        videoBrowserReturn.pending=true;
                         videoBrowserReturn.source=videoDirectory();
                         videoBrowserReturn.directory=
                             videoBrowser.Current();
                         videoBrowserReturn.selected=entry.path;
                         videoBrowserReturn.first=videoFirst;
+                        videoBrowserReturn.grid=videoGrid;
 
                         isyslog("SUITEOSD_MPAPI VIDEO_BROWSER_SAVED");
                         return osEnd;
