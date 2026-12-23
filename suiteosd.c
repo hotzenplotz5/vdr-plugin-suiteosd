@@ -1975,12 +1975,48 @@ private:
             std::to_string(entry.metadata.year);
     }
 
+    static constexpr size_t kVideoMetadataCacheLimit=24;
+
+    bool makeVideoMetadataCacheRoom()
+    {
+        if(videoMetadataCache.size()<
+           kVideoMetadataCacheLimit)
+            return true;
+
+        std::set<std::string> visible;
+
+        for(int i=videoFirst;
+            i<videoFirst+videoPageSize() &&
+            i<int(videoEntries.size());++i){
+
+            if(i>=0 && !videoEntries[i].directory)
+                visible.insert(
+                    videoMetadataKey(videoEntries[i]));
+        }
+
+        if(videoSelected>=0 &&
+           videoSelected<int(videoEntries.size()) &&
+           !videoEntries[videoSelected].directory)
+            visible.insert(
+                videoMetadataKey(videoEntries[videoSelected]));
+
+        for(auto it=videoMetadataCache.begin();
+            it!=videoMetadataCache.end();++it){
+
+            if(!visible.count(it->first)){
+                videoMetadataCache.erase(it);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     void scheduleVideoMetadata()
     {
         if(!videosActive || videoLoading ||
            videoEntries.empty() ||
-           videoMetadataJob.valid() ||
-           videoMetadataCache.size()>=24)
+           videoMetadataJob.valid())
             return;
 
         int candidate=-1;
@@ -2008,6 +2044,9 @@ private:
             consider(i);
 
         if(candidate<0)
+            return;
+
+        if(!makeVideoMetadataCacheRoom())
             return;
 
         const auto entry=videoEntries[candidate];
@@ -2047,6 +2086,7 @@ private:
                        read.result.status=="matched" &&
                        !read.result.movie.posterReference.empty()){
 
+                        try{
                         std::string bytes;
 
                         const auto artworkStatus=
@@ -2060,6 +2100,9 @@ private:
                         if(artworkStatus.ok){
                             read.poster=suiteosd::LoadArtworkBytes(
                                 bytes,posterWidth,posterHeight);
+                        }
+                        }catch(...){
+                            read.poster={};
                         }
                     }
 
