@@ -1208,6 +1208,7 @@ bool parseMetadataCandidate(json_object *item,CoreMetadataCandidate &next,const 
     next.title=stringOf(item,"title");next.originalTitle=stringOf(item,"originalTitle");
     next.overview=stringOf(item,"overview");next.releaseDate=stringOf(item,"releaseDate");
     next.posterReference=stringOf(item,"posterReference");
+    next.backdropReference=stringOf(item,"backdropReference");
     const auto season=integerOf(item,"seasonNumber",0),episode=integerOf(item,"episodeNumber",0);
     if(season<0||season>std::numeric_limits<int>::max()||episode<0||episode>std::numeric_limits<int>::max())return false;
     next.season=int(season);next.episode=int(episode);

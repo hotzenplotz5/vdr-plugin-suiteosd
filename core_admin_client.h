@@ -73,6 +73,7 @@ struct CoreSearchRecording {
 struct CoreMetadataCandidate {
     std::string kind,providerId,externalNamespace,externalId,parentExternalId;
     std::string title,originalTitle,overview,releaseDate,posterReference;
+    std::string backdropReference;
     int season=0,episode=0;
 };
 struct CoreMovieResolution {

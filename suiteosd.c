@@ -623,7 +623,7 @@ std::vector<suiteosd::TimelineEvent> ReadChannelSchedule(int number, time_t toda
 const std::array<const char *, suiteosd::Navigation::kSidebarItems> kSidebar = {{
     "Home", "Live-TV", "EPG", "Aufnahmen", "Timer",
     "Suchtimer", "HbbTV", "Teletext", "Bilder",
-    "Einstellungen", "Musik", "Suche", "VDR-Menü", "Videos"
+    "Einstellungen", "Musik", "Suche", "VDR-Menü", "Videothek"
 }};
 
 
@@ -2016,6 +2016,7 @@ private:
 
 
     struct VideoMetadataRead {
+        std::chrono::steady_clock::time_point cachedAt{};
         unsigned long generation=0;
         std::string key;
         suiteosd::CoreMovieResolution result;
@@ -2024,7 +2025,13 @@ private:
         bool ok=false;
     };
 
-    suiteosd::DispatchFuture<VideoMetadataRead> videoMetadataJob;
+    struct VideoMetadataTask {
+        std::string key;
+        unsigned long generation=0;
+        suiteosd::DispatchFuture<VideoMetadataRead> job;
+    };
+
+    std::array<VideoMetadataTask,3> videoMetadataJobs;
     std::map<std::string,VideoMetadataRead> videoMetadataCache;
 
     std::string videoMetadataKey(
@@ -2071,12 +2078,338 @@ private:
         return false;
     }
 
+
+
+
+    static void scaleVideoBackdrop(
+        suiteosd::Artwork &art,int w,int h)
+    {
+        if(!art.valid() || w<=0 || h<=0 ||
+           w>3840 || h>2160)
+            return;
+
+        const int sw=art.width;
+        const int sh=art.height;
+
+        if(sw==w && sh==h)
+            return;
+
+        const double scale=std::max(
+            double(w)/sw,double(h)/sh);
+
+        const double ox=(sw-w/scale)*0.5;
+        const double oy=(sh-h/scale)*0.5;
+
+        suiteosd::Artwork out;
+        out.width=w;
+        out.height=h;
+        out.argb.resize(size_t(w)*h);
+
+        for(int y=0;y<h;++y){
+            const double fy=std::clamp(
+                oy+(y+0.5)/scale-0.5,
+                0.0,double(sh-1));
+
+            const int y0=int(fy);
+            const int y1=std::min(y0+1,sh-1);
+            const double dy=fy-y0;
+
+            for(int x=0;x<w;++x){
+                const double fx=std::clamp(
+                    ox+(x+0.5)/scale-0.5,
+                    0.0,double(sw-1));
+
+                const int x0=int(fx);
+                const int x1=std::min(x0+1,sw-1);
+                const double dx=fx-x0;
+
+                const uint32_t a=
+                    art.argb[size_t(y0)*sw+x0];
+                const uint32_t b=
+                    art.argb[size_t(y0)*sw+x1];
+                const uint32_t c=
+                    art.argb[size_t(y1)*sw+x0];
+                const uint32_t d=
+                    art.argb[size_t(y1)*sw+x1];
+
+                uint32_t pixel=0xff000000u;
+
+                for(int shift : {0,8,16}){
+                    const double top=
+                        ((a>>shift)&255)*(1-dx)+
+                        ((b>>shift)&255)*dx;
+
+                    const double bottom=
+                        ((c>>shift)&255)*(1-dx)+
+                        ((d>>shift)&255)*dx;
+
+                    pixel|=uint32_t(
+                        top*(1-dy)+bottom*dy+0.5
+                    )<<shift;
+                }
+
+                out.argb[size_t(y)*w+x]=pixel;
+            }
+        }
+
+        art=std::move(out);
+    }
+
+    static void prepareVideoBackdrop(suiteosd::Artwork &art)
+    {
+        if(!art.valid())
+            return;
+
+        for(int y=0;y<art.height;++y){
+            for(int x=0;x<art.width;++x){
+                auto &pixel=art.argb[
+                    size_t(y)*art.width+x];
+
+                const double horizontal=
+                    double(x)/std::max(1,art.width-1);
+
+                const double vertical=
+                    double(y)/std::max(1,art.height-1);
+
+                const double light=
+                    (0.12+0.65*horizontal)*
+                    (1.0-0.45*vertical);
+
+                const unsigned r=unsigned(
+                    ((pixel>>16)&255u)*light);
+
+                const unsigned g=unsigned(
+                    ((pixel>>8)&255u)*light);
+
+                const unsigned b=unsigned(
+                    (pixel&255u)*light);
+
+                pixel=0xff000000u |
+                    (r<<16) | (g<<8) | b;
+            }
+        }
+    }
+
+    static tColor videoAccent(
+        const suiteosd::Artwork *poster)
+    {
+        if(!poster || !poster->valid())
+            return 0xffdddddd;
+
+        unsigned long long red=0,green=0,blue=0;
+        unsigned long long weight=0;
+
+        for(size_t i=0;i<poster->argb.size();i+=97){
+            const auto pixel=poster->argb[i];
+
+            const unsigned r=(pixel>>16)&255u;
+            const unsigned g=(pixel>>8)&255u;
+            const unsigned b=pixel&255u;
+
+            const unsigned hi=std::max({r,g,b});
+            const unsigned lo=std::min({r,g,b});
+
+            if(hi<65 || hi-lo<24)
+                continue;
+
+            const unsigned w=hi-lo;
+
+            red+=r*w;
+            green+=g*w;
+            blue+=b*w;
+            weight+=w;
+        }
+
+        if(!weight)
+            return 0xffdddddd;
+
+        const unsigned r=unsigned(red/weight);
+        const unsigned g=unsigned(green/weight);
+        const unsigned b=unsigned(blue/weight);
+
+        return 0xff000000u |
+            (((r+255u)/2)<<16) |
+            (((g+255u)/2)<<8) |
+            ((b+255u)/2);
+    }
+
+    struct VideoBackdropRead {
+        unsigned long generation=0;
+        std::string key;
+        suiteosd::Artwork image;
+        int http=0;
+    };
+
+    suiteosd::DispatchFuture<VideoBackdropRead> videoBackdropJob;
+    VideoBackdropRead videoBackdrop;
+
+    void scheduleVideoBackdrop()
+    {
+        if(!videosActive || !videoDetails ||
+           videoLoading || videoBackdropJob.valid() ||
+           videoSelected<0 ||
+           videoSelected>=int(videoEntries.size()))
+            return;
+
+        const auto &entry=videoEntries[videoSelected];
+
+        if(entry.directory)
+            return;
+
+        const auto key=videoMetadataKey(entry);
+
+        const auto it=videoMetadataCache.find(key);
+
+        if(it==videoMetadataCache.end() ||
+           !it->second.ok ||
+           it->second.result.status!="matched")
+            return;
+
+        auto movie=it->second.result.movie;
+
+        if(movie.backdropReference.empty())
+            return;
+
+        if(videoBackdrop.generation==videoGeneration &&
+           videoBackdrop.key==key)
+            return;
+
+        // Reuse the authenticated candidate-image endpoint,
+        // exactly as the Webfrontend does for backdrop artwork.
+        movie.posterReference=movie.backdropReference;
+
+        const auto generation=videoGeneration;
+        const std::string origin=gCoreUrl;
+        const std::string profile=deviceProfilePath();
+
+        const int backdropWidth=
+            std::clamp(X(1600),1,3840);
+        const int backdropHeight=
+            std::clamp(Y(900),1,2160);
+
+        videoBackdropJob=suiteosd::dispatchAsync(
+            "video_backdrop_submit",
+            [movie,key,generation,origin,profile,
+             backdropWidth,backdropHeight]{
+                VideoBackdropRead read;
+                read.key=key;
+                read.generation=generation;
+
+                try{
+                    suiteosd::CoreAdminClient client(origin);
+                    suiteosd::DeviceCredential saved;
+
+                    if(!suiteosd::loadDeviceProfile(
+                           profile,origin,saved) ||
+                       !client.setDeviceCredential(saved))
+                        return read;
+
+                    std::string bytes;
+
+                    const auto status=
+                        client.publicMovieCandidateArtwork(
+                            "default",movie,bytes);
+
+                    read.http=status.http;
+
+                    if(status.ok){
+                        read.image=suiteosd::LoadArtworkBytes(
+                            bytes,1024,576);
+                        scaleVideoBackdrop(
+                            read.image,
+                            backdropWidth,
+                            backdropHeight);
+
+                        prepareVideoBackdrop(read.image);
+                    }
+
+                }catch(...){
+                    read.image={};
+                }
+
+                return read;
+            });
+    }
+
+    void pollVideoBackdrop()
+    {
+        if(videoBackdropJob.valid() &&
+           videoBackdropJob.wait_for(
+               std::chrono::seconds(0))
+               ==std::future_status::ready){
+
+            try{
+                auto read=videoBackdropJob.get();
+
+                if(videosActive &&
+                   read.generation==videoGeneration &&
+                   videoSelected>=0 &&
+                   videoSelected<int(videoEntries.size()) &&
+                   read.key==videoMetadataKey(
+                       videoEntries[videoSelected])){
+
+                    isyslog(
+                        "SUITEOSD_MPAPI VIDEO_BACKDROP http=%d decoded=%d",
+                        read.http,
+                        read.image.valid()?1:0);
+
+                    videoBackdrop=std::move(read);
+
+                    if(videoDetails)
+                        draw();
+                }
+            }catch(...){
+                isyslog(
+                    "SUITEOSD_MPAPI VIDEO_BACKDROP failed");
+            }
+        }
+
+        scheduleVideoBackdrop();
+    }
+
+    const suiteosd::Artwork *currentVideoBackdrop() const
+    {
+        if(!videosActive || !videoDetails ||
+           videoSelected<0 ||
+           videoSelected>=int(videoEntries.size()) ||
+           videoBackdrop.generation!=videoGeneration ||
+           videoBackdrop.key!=videoMetadataKey(
+               videoEntries[videoSelected]) ||
+           !videoBackdrop.image.valid())
+            return nullptr;
+
+        return &videoBackdrop.image;
+    }
+
+    static bool videoMetadataFresh(
+        const VideoMetadataRead &read)
+    {
+        const auto age=
+            std::chrono::steady_clock::now()-
+            read.cachedAt;
+
+        if(!read.ok)
+            return age<std::chrono::seconds(30);
+
+        if(read.result.status!="matched")
+            return age<std::chrono::minutes(5);
+
+        if(!read.result.movie.posterReference.empty() &&
+           !read.poster.valid())
+            return age<std::chrono::seconds(30);
+
+        return age<std::chrono::minutes(30);
+    }
+
     void scheduleVideoMetadata()
     {
         if(!videosActive || videoLoading ||
-           videoEntries.empty() ||
-           videoMetadataJob.valid())
+           videoEntries.empty())
             return;
+
+        for(auto &task:videoMetadataJobs){
+        if(task.job.valid())
+            continue;
 
         int candidate=-1;
 
@@ -2088,10 +2421,26 @@ private:
             const auto &entry=videoEntries[i];
 
             if(entry.directory ||
-               entry.metadata.title.empty() ||
-               videoMetadataCache.count(
-                   videoMetadataKey(entry)))
+               entry.metadata.title.empty())
                 return;
+
+            const auto key=videoMetadataKey(entry);
+
+            for(const auto &pending:videoMetadataJobs){
+                if(pending.job.valid() &&
+                   pending.key==key &&
+                   pending.generation==videoGeneration)
+                    return;
+            }
+
+            const auto cached=videoMetadataCache.find(key);
+
+            if(cached!=videoMetadataCache.end()){
+                if(videoMetadataFresh(cached->second))
+                    return;
+
+                videoMetadataCache.erase(cached);
+            }
 
             candidate=i;
         };
@@ -2117,7 +2466,10 @@ private:
         const int posterWidth=std::clamp(X(350),1,768);
         const int posterHeight=std::clamp(Y(525),1,768);
 
-        videoMetadataJob=suiteosd::dispatchAsync(
+        task.key=key;
+        task.generation=generation;
+
+        task.job=suiteosd::dispatchAsync(
             "video_metadata_submit",
             [entry,key,generation,origin,profile,posterWidth,posterHeight]{
                 VideoMetadataRead read;
@@ -2171,17 +2523,21 @@ private:
 
                 return read;
             });
+        }
     }
 
     void pollVideoMetadata()
     {
-        if(videoMetadataJob.valid() &&
-           videoMetadataJob.wait_for(
+        bool changed=false;
+
+        for(auto &task:videoMetadataJobs){
+        if(task.job.valid() &&
+           task.job.wait_for(
                std::chrono::seconds(0))
                ==std::future_status::ready){
 
             try{
-                auto read=videoMetadataJob.get();
+                auto read=task.job.get();
 
                 if(videosActive &&
                    read.generation==videoGeneration){
@@ -2198,14 +2554,24 @@ private:
                         read.poster.valid()?1:0);
 
                     const auto key=read.key;
-                    videoMetadataCache[key]=std::move(read);
-                    draw();
+                    read.cachedAt=
+                        std::chrono::steady_clock::now();
+
+                    if(makeVideoMetadataCacheRoom()){
+                        videoMetadataCache[key]=std::move(read);
+                        changed=true;
+                    }
                 }
             }catch(...){
                 esyslog(
                     "SUITEOSD_MPAPI VIDEO_METADATA worker_failed");
             }
         }
+
+        }
+
+        if(changed)
+            draw();
 
         scheduleVideoMetadata();
     }
@@ -2353,7 +2719,6 @@ private:
     void refreshVideoEntries()
     {
         ++videoGeneration;
-        videoMetadataCache.clear();
         videoEntries.clear();
         videoLoading=true;
         videoReadPending=true;
@@ -2367,7 +2732,6 @@ private:
         videosActive=true;
         videoDetails=false;
         videoDetailOffset=0;
-        videoMetadataCache.clear();
         videoSelected=0;
         videoFirst=0;
         videoNotice.clear();
@@ -2442,7 +2806,7 @@ private:
         const auto *movie=resolvedVideo(entry);
         const auto *poster=videoPoster(entry);
 
-        fill(0,0,1599,899,kBackground);
+        fill(0,0,1600,900,kBackground);
         fill(0,0,1599,78,kSurface);
 
         printFit(52,22,"VDR Suite",
@@ -2458,16 +2822,38 @@ private:
                     ?entry.title
                     :entry.metadata.title;
 
-        panel(52,120,350,525,true,kSurface);
+
+        const tColor cinemaText=0xfff5f5f5;
+        const tColor cinemaMuted=0xffcccccc;
+        const tColor cinemaAccent=videoAccent(poster);
+
+        fill(0,0,1600,900,0xff141414);
+
+        if(const auto *backdrop=currentVideoBackdrop()){
+            homePicture(*backdrop,0,0,1600,900);
+        }
+
+        fill(0,0,1600,88,0xff181818);
+        fill(0,88,1600,90,cinemaAccent);
+
+        printFit(52,22,"VDR Suite",
+            fontCinemaBrand,cinemaAccent,240);
+
+        printFit(315,22,"Filmdetails",
+            fontCinemaBrand,cinemaText,900);
+
+        fill(49,117,405,648,cinemaAccent);
+        fill(52,120,402,645,0xff171717);
+
 
         if(poster)
-            homePicture(*poster,52,120,350,525);
+            drawVideoPoster(*poster,52,120,350,525);
         else
             printFit(82,350,"Kein Cover",
-                fontLarge,kMuted,290);
+                fontLarge,cinemaMuted,290);
 
         printFit(450,125,title,
-            fontLarge,kText,1090);
+            fontLarge,cinemaText,1090);
 
         std::string facts;
 
@@ -2482,18 +2868,18 @@ private:
         }
 
         printFit(450,195,facts,
-            fontBody,kMuted,1090);
+            fontBody,cinemaMuted,1090);
 
         if(movie && !movie->originalTitle.empty() &&
            movie->originalTitle!=title){
 
             printFit(450,245,
                 "Originaltitel: "+movie->originalTitle,
-                fontSmall,kMuted,1090);
+                fontSmall,cinemaMuted,1090);
         }
 
         printFit(450,300,"Inhalt",
-            fontLarge,kFocus,1090);
+            fontLarge,cinemaAccent,1090);
 
         const std::string overview=
             movie&&!movie->overview.empty()
@@ -2533,24 +2919,23 @@ private:
                 break;
 
             printFit(450,360+i*38,
-                lines[index],fontBody,kText,1090);
+                lines[index],fontBody,cinemaText,1090);
         }
 
         if(int(lines.size())>visibleLines)
             printFit(450,680,
                 "Weitere Beschreibung: Hoch / Runter",
-                fontSmall,kMuted,1090);
+                fontSmall,cinemaMuted,1090);
 
-        printFit(52,740,entry.path.filename().string(),
-            fontSmall,kMuted,1496);
+
 
         if(!videoNotice.empty())
             printFit(52,775,videoNotice,
-                fontSmall,kFocus,1496);
+                fontSmall,cinemaAccent,1496);
 
         printFit(52,830,
             "OK: Abspielen    Zurück: Videothek",
-            fontBody,kText,1496);
+            fontBody,cinemaText,1496);
     }
 
     void drawVideoBrowser()
@@ -2560,13 +2945,13 @@ private:
             return;
         }
 
-        fill(0,0,1599,899,kBackground);
+        fill(0,0,1600,900,kBackground);
         fill(0,0,1599,78,kSurface);
 
         printFit(52,22,"VDR Suite",
             fontCinemaBrand,kText,220);
 
-        printFit(315,22,"Videos",
+        printFit(315,22,"Videothek",
             fontCinemaBrand,kFocus,900);
 
         printFit(52,103,videoBrowser.Current().string(),
@@ -2701,17 +3086,32 @@ private:
             printFit(52,770,videoNotice,
                 fontSmall,kFocus,1496);
 
+        fill(0,805,1600,900,0xff111111);
+
         printFit(52,830,
-            videoGrid
-                ?"OK: Öffnen / Abspielen    Info: Details    Blau: Liste    Zurück"
-                :"OK: Öffnen / Abspielen    Info: Details    Blau: Kacheln    Zurück",
-            fontBody,kText,1496);
+            "OK: Öffnen / Abspielen",
+            fontBody,0xffeeeeee,420);
+
+        printFit(495,830,
+            "Info: Details",
+            fontBody,0xffeeeeee,280);
+
+        fill(800,836,846,856,0xff2878dc);
+
+        printFit(862,830,
+            videoGrid?"Liste":"Kacheln",
+            fontBody,0xffeeeeee,270);
+
+        printFit(1240,830,
+            "Zurück",
+            fontBody,0xffeeeeee,290);
     }
 
     eOSState processVideoKey(eKeys key)
     {
         pollVideoEntries();
         pollVideoMetadata();
+        pollVideoBackdrop();
 
         if(key&k_Release)
             return osContinue;
@@ -2746,6 +3146,7 @@ private:
             videoDetails=true;
             videoDetailOffset=0;
             videoNotice.clear();
+            scheduleVideoBackdrop();
             draw();
             return osContinue;
         }
@@ -2801,6 +3202,35 @@ private:
                 if(videoBrowser.PlaybackPath(entry,uri)){
                     SuiteMediaPlayerV1 request;
                     request.command=1;
+
+                    std::string playbackTitle=
+                        entry.metadata.title.empty()
+                        ? entry.title
+                        : entry.metadata.title;
+
+                    if(const auto *movie=resolvedVideo(entry)){
+                        if(!movie->title.empty())
+                            playbackTitle=movie->title;
+                    }
+
+                    size_t titleLength=std::min(
+                        playbackTitle.size(),
+                        request.title.size()-1);
+
+                    // UTF-8 nicht mitten im Zeichen abschneiden.
+                    while(titleLength>0 &&
+                          titleLength<playbackTitle.size() &&
+                          (static_cast<unsigned char>(
+                              playbackTitle[titleLength]
+                          )&0xc0)==0x80)
+                        --titleLength;
+
+                    std::memcpy(
+                        request.title.data(),
+                        playbackTitle.data(),
+                        titleLength);
+
+                    request.title[titleLength]=0;
 
                     std::memcpy(request.uri.data(),
                         uri.c_str(),uri.size()+1);
@@ -4056,7 +4486,7 @@ private:
         const auto *e = timelineSelectedEvent();
         if (!e || timeline.channel >= int(timeline.channels.size()))
             return;
-        fill(0,0,1599,899,epgBackground);
+        fill(0,0,1600,900,epgBackground);
         epgHeader(timelineTimerConfirm?"Timer anlegen":"Sendungsdetails");
         epgPanel(149,101,1418,717);
         drawChannelLogo(timeline.channels[timeline.channel],173,121,110,66);
@@ -4111,7 +4541,7 @@ private:
         return buf;
     }
     void drawChannelSchedule(){
-        fill(0,0,1599,899,epgBackground);
+        fill(0,0,1600,900,epgBackground);
         epgHeader("Senderprogramm");
         if(timeline.channel>=0&&timeline.channel<int(timeline.channels.size()))
             drawZapStatus(timeline.channels[timeline.channel].number,1080,25,400);
@@ -4183,7 +4613,7 @@ private:
     }
     void drawTimelineGroups()
     {
-        fill(0,0,1599,899,epgBackground);
+        fill(0,0,1600,900,epgBackground);
         epgHeader("Sendergruppen");
         epgPanel(149,100,540,65);
         print(170,117,"VDR-Sendergruppen",fontLarge,kText,500);
@@ -4234,7 +4664,7 @@ private:
         if(timelineGroupPicker){drawTimelineGroups();return;}
         if(timelineDetails){drawTimelineDetails();drawSidebar();return;}
         if(channelScheduleActive()){drawChannelSchedule();return;}
-        fill(0,0,1599,899,epgBackground);
+        fill(0,0,1600,900,epgBackground);
         drawTimelineHeader();
         if (timeline.view == suiteosd::Timeline::View::Horizontal)
             drawTimelineHorizontal();
@@ -5441,7 +5871,7 @@ private:
         if(!detail.loading)detailCastNav.Reconcile(int(detail.people.size()));
         requestRecordingArtwork(rec);
         requestRecordingPortrait(rec,image);
-        fill(0,0,1599,899,kBackground);
+        fill(0,0,1600,900,kBackground);
         fill(0,0,1599,78,kSurface);
         print(35,22,"VDR Suite",fontLarge,kText,226);
         print(284,24,image.status.empty()?"AUFNAHMEN / DETAILS":image.status,fontBody,kMuted,1100);
@@ -5571,7 +6001,7 @@ private:
 
     void drawGenreEditor()
     {
-        fill(0,0,1599,899,kBackground);fill(0,0,1599,78,kSurface);
+        fill(0,0,1600,900,kBackground);fill(0,0,1599,78,kSurface);
         print(35,22,"VDR Suite",fontLarge,kText,226);
         print(284,24,"AUFNAHMEN / GENRE",fontBody,kMuted,1100);
         print(90,115,genreEditRecording.baseName,fontTitle,kText,1420);
@@ -5739,7 +6169,7 @@ private:
 
     void drawMetadataEditor()
     {
-        fill(0,0,1599,899,kBackground);fill(0,0,1599,78,kSurface);
+        fill(0,0,1600,900,kBackground);fill(0,0,1599,78,kSurface);
         print(35,22,"VDR Suite",fontLarge,kText,226);
         print(284,24,"AUFNAHMEN / METADATEN",fontBody,kMuted,1100);
         print(90,105,metadataEditRecording.baseName,fontTitle,kText,1420);
@@ -5953,7 +6383,7 @@ private:
 
     void drawHierarchyEditor()
     {
-        fill(0,0,1599,899,kBackground);fill(0,0,1599,78,kSurface);
+        fill(0,0,1600,900,kBackground);fill(0,0,1599,78,kSurface);
         print(35,22,"VDR Suite",fontLarge,kText,226);
         print(284,24,"AUFNAHMEN / SERIENZUORDNUNG",fontBody,kMuted,1100);
         print(90,105,hierarchyEditRecording.baseName,fontTitle,kText,1420);
@@ -6107,7 +6537,7 @@ private:
 
     void drawDetailGallery()
     {
-        fill(0,0,1599,899,kBackground);fill(0,0,1599,78,kSurface);
+        fill(0,0,1600,900,kBackground);fill(0,0,1599,78,kSurface);
         print(35,22,"VDR Suite",fontLarge,kText,226);
         print(284,24,"AUFNAHMEN / BILDER",fontBody,kMuted,1100);
         print(90,105,detailGalleryTitle,fontTitle,kText,1420);
@@ -6246,7 +6676,7 @@ private:
 
     void drawRecordingBrowser()
     {
-        fill(0,0,1599,899,epgBackground);
+        fill(0,0,1600,900,epgBackground);
         epgHeader("Aufnahmen");
         printFit(1010,23,std::to_string(data.recordings.size())+" Aufnahmen",fontBody,epgMeta,290);
 
@@ -8122,7 +8552,7 @@ private:
             if (!searchNotice.empty()) print(58, 784, searchNotice, fontSmall, kFocus, 1480);
             return;
         }
-        fill(0,0,1599,899,epgBackground);
+        fill(0,0,1600,900,epgBackground);
         epgHeader(searchNav.page==SearchPage::Event?"Sendungsdetails":
             searchNav.person?"Aufnahmen & EPG zur Person":"Suche");
         if (searchNav.page == SearchPage::Query) {
@@ -9601,7 +10031,7 @@ private:
     }
     void drawWeatherDetails(){
         restoreLivePreview();
-        fill(0,0,1599,899,kBackground);drawHeader();
+        fill(0,0,1600,900,kBackground);drawHeader();
         const auto &w=nativeHome.weather();
         printFit(48,88,"Wetter"+(w.config.city.empty()?std::string{}:" · "+w.config.city),fontTitle,kText,1400);
         if(w.stale||w.config.refreshPending)printFit(48,150,"Letzter verfügbarer Stand",fontSmall,kMuted,1400);
