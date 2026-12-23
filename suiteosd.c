@@ -1904,6 +1904,8 @@ private:
 
     bool videosActive=false;
     bool videoGrid=true;
+    bool videoDetails=false;
+    int videoDetailOffset=0;
 
     int videoColumns() const
     {
@@ -2306,6 +2308,8 @@ private:
     void openVideoBrowser()
     {
         videosActive=true;
+        videoDetails=false;
+        videoDetailOffset=0;
         videoMetadataCache.clear();
         videoSelected=0;
         videoFirst=0;
@@ -2364,8 +2368,138 @@ private:
         isyslog("SUITEOSD_MPAPI VIDEO_BROWSER_RESTORED");
     }
 
+
+    void drawVideoDetails()
+    {
+        if(videoEntries.empty() ||
+           videoSelected<0 ||
+           videoSelected>=int(videoEntries.size())){
+            videoDetails=false;
+            return;
+        }
+
+        const auto &entry=videoEntries[videoSelected];
+        const auto *movie=resolvedVideo(entry);
+        const auto *poster=videoPoster(entry);
+
+        fill(0,0,1599,899,kBackground);
+        fill(0,0,1599,78,kSurface);
+
+        printFit(52,22,"VDR Suite",
+            fontCinemaBrand,kText,220);
+
+        printFit(315,22,"Filmdetails",
+            fontCinemaBrand,kFocus,900);
+
+        const std::string title=
+            movie&&!movie->title.empty()
+                ?movie->title
+                :entry.metadata.title.empty()
+                    ?entry.title
+                    :entry.metadata.title;
+
+        panel(52,120,350,525,true,kSurface);
+
+        if(poster)
+            homePicture(*poster,52,120,350,525);
+        else
+            printFit(82,350,"Kein Cover",
+                fontLarge,kMuted,290);
+
+        printFit(450,125,title,
+            fontLarge,kText,1090);
+
+        std::string facts;
+
+        if(movie && movie->releaseDate.size()>=4)
+            facts=movie->releaseDate.substr(0,4);
+        else if(entry.metadata.year>0)
+            facts=std::to_string(entry.metadata.year);
+
+        if(!entry.metadata.language.empty()){
+            if(!facts.empty())facts+=" · ";
+            facts+=entry.metadata.language;
+        }
+
+        printFit(450,195,facts,
+            fontBody,kMuted,1090);
+
+        if(movie && !movie->originalTitle.empty() &&
+           movie->originalTitle!=title){
+
+            printFit(450,245,
+                "Originaltitel: "+movie->originalTitle,
+                fontSmall,kMuted,1090);
+        }
+
+        printFit(450,300,"Inhalt",
+            fontLarge,kFocus,1090);
+
+        const std::string overview=
+            movie&&!movie->overview.empty()
+                ?movie->overview
+                :"Keine Inhaltsbeschreibung verfügbar.";
+
+        std::vector<std::string> lines;
+        std::string line,word;
+        std::istringstream input(overview);
+
+        while(input>>word){
+            const auto next=line.empty()
+                ?word:line+" "+word;
+
+            if(!line.empty() &&
+               fontBody->Width(next.c_str())>X(1070)){
+                lines.push_back(line);
+                line=word;
+            }else{
+                line=next;
+            }
+        }
+
+        if(!line.empty())
+            lines.push_back(line);
+
+        constexpr int visibleLines=8;
+
+        videoDetailOffset=std::clamp(
+            videoDetailOffset,0,
+            std::max(0,int(lines.size())-visibleLines));
+
+        for(int i=0;i<visibleLines;++i){
+            const int index=videoDetailOffset+i;
+
+            if(index>=int(lines.size()))
+                break;
+
+            printFit(450,360+i*38,
+                lines[index],fontBody,kText,1090);
+        }
+
+        if(int(lines.size())>visibleLines)
+            printFit(450,680,
+                "Weitere Beschreibung: Hoch / Runter",
+                fontSmall,kMuted,1090);
+
+        printFit(52,740,entry.path.filename().string(),
+            fontSmall,kMuted,1496);
+
+        if(!videoNotice.empty())
+            printFit(52,775,videoNotice,
+                fontSmall,kFocus,1496);
+
+        printFit(52,830,
+            "OK: Abspielen    Zurück: Videothek",
+            fontBody,kText,1496);
+    }
+
     void drawVideoBrowser()
     {
+        if(videoDetails && !videoEntries.empty()){
+            drawVideoDetails();
+            return;
+        }
+
         fill(0,0,1599,899,kBackground);
         fill(0,0,1599,78,kSurface);
 
@@ -2506,8 +2640,8 @@ private:
 
         printFit(52,830,
             videoGrid
-                ?"OK: Öffnen / Abspielen    Blau: Liste    Zurück"
-                :"OK: Öffnen / Abspielen    Blau: Kacheln    Zurück",
+                ?"OK: Öffnen / Abspielen    Info: Details    Blau: Liste    Zurück"
+                :"OK: Öffnen / Abspielen    Info: Details    Blau: Kacheln    Zurück",
             fontBody,kText,1496);
     }
 
@@ -2521,6 +2655,37 @@ private:
 
         const auto base=static_cast<eKeys>(
             key & ~k_Repeat);
+
+        if(videoDetails){
+            if(base==kBack || base==kInfo){
+                videoDetails=false;
+                videoDetailOffset=0;
+                draw();
+                return osContinue;
+            }
+
+            if(base==kUp || base==kDown){
+                videoDetailOffset=std::max(
+                    0,videoDetailOffset+
+                        (base==kUp?-1:1));
+                draw();
+                return osContinue;
+            }
+
+            if(base!=kOk)
+                return osContinue;
+        }
+
+        if(base==kInfo && !videoLoading &&
+           !videoEntries.empty() &&
+           !videoEntries[videoSelected].directory){
+
+            videoDetails=true;
+            videoDetailOffset=0;
+            videoNotice.clear();
+            draw();
+            return osContinue;
+        }
 
         if(base==kBack){
             if(videoBrowser.Back()){
