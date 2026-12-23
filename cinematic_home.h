@@ -191,6 +191,7 @@ inline Artwork CinematicSidebarGlyph(int id,int size) {
     case 10: circle(7,18,3);circle(18,15,3);line(10,18,10,5);line(21,15,21,2);line(10,5,21,2);line(10,9,21,6);break;
     case 11: circle(9,9,7);line(14,14,22,22);break;
     case 12: rect(3,3,21,21);for(int y:{8,12,16})line(7,y,17,y);break;
+    case 13: rect(2,4,22,20);line(9,8,16,12);line(16,12,9,16);line(9,16,9,8);break;
     default: list();break;
     }
     if(size<=0)return {};
