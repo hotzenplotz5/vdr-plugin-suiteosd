@@ -1,3 +1,6 @@
+#include "mediaplayer-service-v1.h"
+#include "video_browser.h"
+#include <vdr/player.h>
 /*
  * VDR Suite OSD – first native Home screen.
  *
@@ -104,6 +107,51 @@ char gCoreUrl[256] = "http://127.0.0.1:18080";
 char gDeviceName[129] = "VDR Suite OSD";
 std::mutex screenshotConfigMutex;
 char gScreenshotDir[512]="/srv/pictures/screenshots";
+
+std::mutex videoDirectoryMutex;
+char gVideoDirectory[4096]="/srv/videos/Medien";
+
+std::string videoDirectory()
+{
+    std::lock_guard<std::mutex> lock(videoDirectoryMutex);
+    return gVideoDirectory;
+}
+
+bool setVideoDirectory(const char *value)
+{
+    if(!value)
+        return false;
+
+    const std::string path(value);
+
+    if(path.size() >= sizeof(gVideoDirectory))
+        return false;
+
+    // Empty disables the media source.
+    if(!path.empty()){
+        const std::filesystem::path candidate(path);
+
+        if(!candidate.is_absolute() ||
+           candidate.lexically_normal() == "/")
+            return false;
+
+        for(const auto &part : candidate)
+            if(part == "..")
+                return false;
+
+        if(path.find_first_of("\r\n") != std::string::npos)
+            return false;
+    }
+
+    std::lock_guard<std::mutex> lock(videoDirectoryMutex);
+
+    std::snprintf(gVideoDirectory,
+        sizeof(gVideoDirectory), "%s", value);
+
+    return true;
+}
+
+
 std::string screenshotDirectory(){
     std::lock_guard<std::mutex> lock(screenshotConfigMutex);
     return gScreenshotDir;
@@ -575,7 +623,7 @@ std::vector<suiteosd::TimelineEvent> ReadChannelSchedule(int number, time_t toda
 const std::array<const char *, suiteosd::Navigation::kSidebarItems> kSidebar = {{
     "Home", "Live-TV", "EPG", "Aufnahmen", "Timer",
     "Suchtimer", "HbbTV", "Teletext", "Bilder",
-    "Einstellungen", "Musik", "Suche", "VDR-Menü"
+    "Einstellungen", "Musik", "Suche", "VDR-Menü", "Videos"
 }};
 
 
@@ -1754,6 +1802,96 @@ template<class T> void retireRecordingDetail(NativeHomeCache *cache,suiteosd::Di
     if(cache)cache->retireDetail(std::move(job));
 }
 
+// Main-thread bridge to the plugin's playback request queue.
+std::function<bool(const SuiteMediaPlayerV1 &)> videoPlaybackRequest;
+
+// Single managed worker for video directory reads.
+// Tasks own their input and never retain OSD pointers.
+class VideoReadWorker {
+    std::mutex mutex_;
+    std::condition_variable ready_;
+    std::deque<std::function<void()>> jobs_;
+    bool stopping_=false;
+    std::thread thread_;
+
+    void run()
+    {
+        for(;;){
+            std::function<void()> job;
+
+            {
+                std::unique_lock<std::mutex> lock(mutex_);
+
+                ready_.wait(lock,[this](){
+                    return stopping_ || !jobs_.empty();
+                });
+
+                if(stopping_)
+                    return;
+
+                job=std::move(jobs_.front());
+                jobs_.pop_front();
+            }
+
+            job();
+        }
+    }
+
+public:
+    VideoReadWorker():thread_([this](){run();}){}
+
+    ~VideoReadWorker()
+    {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stopping_=true;
+            jobs_.clear();
+        }
+
+        ready_.notify_all();
+
+        if(thread_.joinable())
+            thread_.join();
+    }
+
+    bool submit(std::function<void()> job)
+    {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+
+            if(stopping_)
+                return false;
+
+            // Keep at most one waiting request.
+            // A newer browser supersedes abandoned reads.
+            jobs_.clear();
+            jobs_.push_back(std::move(job));
+        }
+
+        ready_.notify_one();
+        return true;
+    }
+};
+
+VideoReadWorker &videoReadWorker()
+{
+    static VideoReadWorker worker;
+    return worker;
+}
+
+struct VideoBrowserReturn {
+    uint32_t session=0;
+    bool completed=false;
+    bool pending=false;
+    std::string source;
+    std::filesystem::path directory;
+    std::filesystem::path selected;
+    int first=0;
+};
+
+// Accessed exclusively from the VDR main thread.
+VideoBrowserReturn videoBrowserReturn;
+
 class cSuiteHome final : public cOsdObject {
 private:
     NativeHomeCache &nativeHome;
@@ -1763,6 +1901,349 @@ private:
     cFont *fontBody = nullptr;
     cFont *fontSmall = nullptr;
     suiteosd::Navigation nav;
+
+    bool videosActive=false;
+    suiteosd::VideoBrowser videoBrowser;
+    std::vector<suiteosd::VideoEntry> videoEntries;
+    int videoSelected=0;
+    int videoFirst=0;
+    std::string videoNotice;
+
+    struct VideoReadback {
+        std::vector<suiteosd::VideoEntry> entries;
+        unsigned long generation=0;
+        bool failed=false;
+    };
+
+    std::future<VideoReadback> videoReadJob;
+    unsigned long videoGeneration=0;
+    bool videoLoading=false;
+    bool videoReadPending=false;
+    std::filesystem::path videoRestoreSelection;
+    int videoRestoreFirst=0;
+
+    void startVideoRead()
+    {
+        if(videoReadJob.valid())
+            return;
+
+        const auto browser=videoBrowser;
+        const auto generation=videoGeneration;
+
+        videoReadPending=false;
+
+        // The worker owns a browser copy and never accesses
+        // the OSD or the VDR playback device.
+        auto task=std::make_shared<
+            std::packaged_task<VideoReadback()>>(
+            [browser,generation](){
+                VideoReadback result;
+                result.generation=generation;
+
+                try{
+                    result.entries=browser.Entries();
+                }catch(...){
+                    result.failed=true;
+                }
+
+                return result;
+            });
+
+        videoReadJob=task->get_future();
+
+        if(!videoReadWorker().submit([task](){(*task)();})){
+            videoReadJob={};
+            videoLoading=false;
+            videoNotice="Videoabfrage nicht verfügbar";
+        }
+    }
+
+    void pollVideoEntries()
+    {
+        if(!videoReadJob.valid())
+            return;
+
+        if(videoReadJob.wait_for(
+            std::chrono::seconds(0))
+            !=std::future_status::ready)
+            return;
+
+        VideoReadback result;
+
+        try{
+            result=videoReadJob.get();
+        }catch(const std::exception &){
+            videoLoading=false;
+
+            if(videoReadPending && videosActive){
+                videoLoading=true;
+                startVideoRead();
+            }else if(videosActive){
+                videoNotice="Videoabfrage abgebrochen";
+                draw();
+            }
+
+            return;
+        }
+
+        if(result.generation==videoGeneration &&
+           videosActive){
+
+            videoEntries=std::move(result.entries);
+            videoLoading=false;
+
+            if(result.failed)
+                videoNotice="Verzeichnis konnte nicht gelesen werden";
+
+            videoSelected=0;
+            videoFirst=0;
+
+            if(!videoRestoreSelection.empty()){
+                const auto found=std::find_if(
+                    videoEntries.begin(),videoEntries.end(),
+                    [&](const suiteosd::VideoEntry &entry){
+                        return entry.path==videoRestoreSelection;
+                    });
+
+                if(found!=videoEntries.end()){
+                    videoSelected=int(std::distance(
+                        videoEntries.begin(),found));
+
+                    videoFirst=std::clamp(
+                        videoRestoreFirst,0,
+                        std::max(0,int(videoEntries.size())-10));
+
+                    if(videoSelected<videoFirst)
+                        videoFirst=videoSelected;
+
+                    if(videoSelected>=videoFirst+10)
+                        videoFirst=videoSelected-9;
+                }
+
+                videoRestoreSelection.clear();
+            }
+
+            isyslog("SUITEOSD_MPAPI VIDEO_READ_COMPLETE entries=%zu",
+                videoEntries.size());
+
+            draw();
+        }
+
+        if(videoReadPending && videosActive)
+            startVideoRead();
+    }
+
+    void refreshVideoEntries()
+    {
+        ++videoGeneration;
+        videoEntries.clear();
+        videoLoading=true;
+        videoReadPending=true;
+
+        if(!videoReadJob.valid())
+            startVideoRead();
+    }
+
+    void openVideoBrowser()
+    {
+        videosActive=true;
+        videoSelected=0;
+        videoFirst=0;
+        videoNotice.clear();
+
+        videoBrowser=suiteosd::VideoBrowser{};
+        videoRestoreSelection.clear();
+        if(!videoBrowser.Open(videoDirectory()))
+            videoNotice="Videoverzeichnis nicht verfügbar";
+
+        refreshVideoEntries();
+    }
+
+    void restoreVideoBrowser()
+    {
+        const auto saved=videoBrowserReturn;
+        videoBrowserReturn={};
+
+        if(!saved.pending ||
+           saved.source!=videoDirectory())
+            return;
+
+        openVideoBrowser();
+
+        // Walk only through validated browser entries.
+        const auto relative=saved.directory.lexically_relative(
+            videoBrowser.Current());
+
+        for(const auto &part:relative){
+            if(part==".")
+                continue;
+
+            if(part=="..")
+                break;
+
+            const auto entries=videoBrowser.Entries();
+
+            const auto found=std::find_if(
+                entries.begin(),entries.end(),
+                [&](const suiteosd::VideoEntry &entry){
+                    return entry.directory &&
+                           entry.path.filename()==part;
+                });
+
+            if(found==entries.end() ||
+               !videoBrowser.Enter(*found))
+                break;
+        }
+
+        videoRestoreSelection=saved.selected;
+        videoRestoreFirst=saved.first;
+        refreshVideoEntries();
+
+        nav.sideIndex=suiteosd::Navigation::kVideosItem;
+
+        isyslog("SUITEOSD_MPAPI VIDEO_BROWSER_RESTORED");
+    }
+
+    void drawVideoBrowser()
+    {
+        fill(0,0,1599,899,kBackground);
+        fill(0,0,1599,78,kSurface);
+
+        printFit(52,22,"VDR Suite",
+            fontCinemaBrand,kText,220);
+
+        printFit(315,22,"Videos",
+            fontCinemaBrand,kFocus,900);
+
+        printFit(52,103,videoBrowser.Current().string(),
+            fontBody,kMuted,1496);
+
+        if(videoLoading){
+            printFit(52,220,"Videos werden geladen ...",
+                fontLarge,kText,1496);
+        }else if(videoEntries.empty()){
+            printFit(52,220,
+                videoNotice.empty()
+                    ?"Keine Videos oder Ordner vorhanden"
+                    :videoNotice,
+                fontLarge,kText,1496);
+        }
+
+        for(int row=0;row<10;++row){
+            const int index=videoFirst+row;
+
+            if(index>=int(videoEntries.size()))
+                break;
+
+            const auto &entry=videoEntries[index];
+            const int y=155+row*60;
+            const bool selected=index==videoSelected;
+
+            panel(40,y,1520,54,true,
+                selected?kHighlight:kSurface);
+
+            printFit(62,y+12,
+                entry.directory?"[Ordner]":"[Video]",
+                fontSmall,kMuted,130);
+
+            printFit(210,y+10,entry.title,
+                fontBody,kText,1310);
+        }
+
+        if(!videoNotice.empty())
+            printFit(52,770,videoNotice,
+                fontSmall,kFocus,1496);
+
+        printFit(52,830,
+            "OK: Öffnen / Abspielen    Zurück: Ordner / Home",
+            fontBody,kText,1496);
+    }
+
+    eOSState processVideoKey(eKeys key)
+    {
+        pollVideoEntries();
+
+        if(key&k_Release)
+            return osContinue;
+
+        const auto base=static_cast<eKeys>(
+            key & ~k_Repeat);
+
+        if(base==kBack){
+            if(videoBrowser.Back()){
+                videoSelected=0;
+                videoFirst=0;
+                videoNotice.clear();
+                refreshVideoEntries();
+            }else{
+                videosActive=false;
+                ++videoGeneration;
+                videoLoading=false;
+                videoReadPending=false;
+                videoRestoreSelection.clear();
+                nav.sideFocused=true;
+                nav.sideIndex=
+                    suiteosd::Navigation::kVideosItem;
+            }
+        }else if(base==kUp||base==kDown){
+            videoSelected+=base==kUp?-1:1;
+            videoSelected=std::clamp(videoSelected,0,
+                std::max(0,int(videoEntries.size())-1));
+
+            if(videoSelected<videoFirst)
+                videoFirst=videoSelected;
+
+            if(videoSelected>=videoFirst+10)
+                videoFirst=videoSelected-9;
+
+        }else if(base==kOk&&!videoLoading&&
+                 !videoEntries.empty()){
+            const auto entry=videoEntries[videoSelected];
+
+            if(entry.directory){
+                if(videoBrowser.Enter(entry)){
+                    videoSelected=0;
+                    videoFirst=0;
+                    videoNotice.clear();
+                    refreshVideoEntries();
+                }
+            }else{
+                std::string uri;
+
+                if(videoBrowser.PlaybackPath(entry,uri)){
+                    SuiteMediaPlayerV1 request;
+                    request.command=1;
+
+                    std::memcpy(request.uri.data(),
+                        uri.c_str(),uri.size()+1);
+
+                    std::memcpy(request.returnPlugin.data(),
+                        "suiteosd",sizeof("suiteosd"));
+
+                    if(videoPlaybackRequest &&
+                       videoPlaybackRequest(request)){
+                        videoBrowserReturn={};
+                videoBrowserReturn.pending=true;
+                        videoBrowserReturn.source=videoDirectory();
+                        videoBrowserReturn.directory=
+                            videoBrowser.Current();
+                        videoBrowserReturn.selected=entry.path;
+                        videoBrowserReturn.first=videoFirst;
+
+                        isyslog("SUITEOSD_MPAPI VIDEO_BROWSER_SAVED");
+                        return osEnd;
+                    }
+                }
+
+                videoNotice="Wiedergabe nicht verfügbar";
+            }
+        }else{
+            return osContinue;
+        }
+
+        draw();
+        return osContinue;
+    }
     unsigned long seenWeatherRevision=0;
     bool weatherDetails=false;
     int weatherHourPage=0;
@@ -9065,6 +9546,12 @@ private:
         destroyHomeAnimation(); // mode transitions never retain a temporary strip
         suiteosd::PerfStage render("draw_begin","draw_end");
         ++fullDraws;
+        if(videosActive){
+            restoreLivePreview();
+            drawVideoBrowser();
+            flushHomeOsd();
+            return;
+        }
         if(weatherDetails){drawWeatherDetails();flushHomeOsd();return;}
         if(detailGalleryActive){
             restoreLivePreview();drawDetailGallery();flushHomeOsd();return;
@@ -9182,6 +9669,8 @@ private:
             eKeys nativeKey = kNone;
             switch (nav.sideIndex) {
             case suiteosd::Navigation::kWeatherItem:weatherDetails=true;weatherHourPage=0;return osContinue;
+            case suiteosd::Navigation::kVideosItem:
+                openVideoBrowser();return osContinue;
             case 1: return osEnd;       // Live-TV: return to current broadcast
             case 2: openTimeline(); break; // Native VDR schedule, Suite Web timeline design
             case 3: openRecordingBrowser(); return osContinue; // Native Suite recording grid
@@ -9237,8 +9726,17 @@ private:
     }
 
 public:
-    explicit cSuiteHome(NativeHomeCache &cache):nativeHome(cache){suiteosd::homeTrace("menu_enter");nativeHome.opened();}
+    explicit cSuiteHome(NativeHomeCache &cache):nativeHome(cache){
+        suiteosd::homeTrace("menu_enter");
+        nativeHome.opened();
+        if(videoBrowserReturn.pending &&
+           videoBrowserReturn.completed &&
+           videoBrowserReturn.session!=0)
+            restoreVideoBrowser();
+    }
     bool NeedsFastResponse() override {
+        if(videosActive)
+            return videoLoading;
         if(homeAnimation.strip||heroZap.pending()||(heroVideoVisible()&&heroFrameGate.Fast(cDevice::CurrentChannel(),suiteosd::HeroFrameGate::Clock::now())))return true;
         if(cOsdObject::NeedsFastResponse())return true; // existing ImageNext animation
         if(!osd)return false;
@@ -9375,6 +9873,7 @@ public:
     eOSState ProcessKey(eKeys key) override
     {
         const eKeys base = static_cast<eKeys>(key & ~k_Repeat);
+        if(videosActive)return processVideoKey(key);
         const bool weatherChanged=seenWeatherRevision!=nativeHome.weatherRevision();
         if(weatherChanged){seenWeatherRevision=nativeHome.weatherRevision();syncWeatherNavigation();}
         if(weatherDetails){
@@ -9885,6 +10384,7 @@ private:
     char coreUrl[256] = {};
     char deviceName[129] = {};
     char screenshotDir[512] = {};
+    char videoDir[4096] = {};
     suiteosd::CoreAdminClient pairingClient{gCoreUrl};
     suiteosd::DevicePairing pairing;
     // Issued credential is retained only in memory until the private vault
@@ -10060,6 +10560,15 @@ protected:
         SetupStore("DeviceName", gDeviceName);
         setScreenshotDirectory(screenshotDir);
         SetupStore("ScreenshotDir",screenshotDir);
+
+        if(setVideoDirectory(videoDir)){
+            SetupStore("VideoDirectory",videoDir);
+        }else{
+            esyslog("suiteosd: invalid video directory");
+            Skins.QueueMessage(mtWarning,
+                "Ungültiges Videoverzeichnis");
+        }
+
     }
 public:
     cMenuSuiteOsdSetup(void)
@@ -10068,6 +10577,10 @@ public:
         std::snprintf(coreUrl, sizeof(coreUrl), "%s", gCoreUrl);
         std::snprintf(deviceName, sizeof(deviceName), "%s", gDeviceName);
         std::snprintf(screenshotDir,sizeof(screenshotDir),"%s",screenshotDirectory().c_str());
+        std::snprintf(videoDir,sizeof(videoDir),"%s",
+            videoDirectory().c_str());
+
+
         SetSection("VDR Suite-OSD");
         Add(new cMenuEditBoolItem("Live-TV-Vorschau in Home und Aufnahmen", &livePreview));
         static const char * const views[] = {"Raster", "Karussell"};
@@ -10078,6 +10591,8 @@ public:
         Add(new cMenuEditStrItem("VDR-Suite Core URL", coreUrl, sizeof(coreUrl)));
         Add(new cMenuEditStrItem("Gerätename", deviceName, sizeof(deviceName)));
         Add(new cMenuEditStrItem("Screenshot-Verzeichnis",screenshotDir,sizeof(screenshotDir)));
+        Add(new cMenuEditStrItem("Videoverzeichnis",
+            videoDir,sizeof(videoDir)));
         verifyOnOpen=restoreDevice(pairingClient);
         visiblePairingStatus=verifyOnOpen?"Geräteberechtigung gespeichert":"Nicht gekoppelt";
         Add(stateItem = new cOsdItem(visiblePairingStatus.c_str(),osUnknown,false));
@@ -10139,9 +10654,188 @@ public:
 };
 
 class cPluginSuiteOsd final : public cPlugin {
+    SuiteMediaPlayerV1 mediaEvent{};
+    std::mutex mediaEventMutex;
+    unsigned long mediaEventCount=0;
+    uint32_t mediaOwnedSession=0;
+    std::array<char,4096> mediaExpectedUri{};
+    uint32_t mediaPreviousSession=0;
+    bool mediaAwaitingSession=false;
+    std::chrono::steady_clock::time_point mediaSessionDeadline{};
+
+    std::mutex mediaRequestMutex;
+    bool mediaRequestPending=false;
+    SuiteMediaPlayerV1 mediaRequest{};
+
+    bool queueMediaPlayerRequest(
+        const SuiteMediaPlayerV1 &request)
+    {
+        std::lock_guard<std::mutex> lock(mediaRequestMutex);
+
+        if(mediaRequestPending)
+            return false;
+
+        mediaRequest=request;
+        mediaRequestPending=true;
+        return true;
+    }
+
+    void dispatchMediaPlayerRequest()
+    {
+        SuiteMediaPlayerV1 request;
+
+        {
+            std::lock_guard<std::mutex> lock(mediaRequestMutex);
+
+            if(!mediaRequestPending)
+                return;
+
+            request=mediaRequest;
+            mediaRequestPending=false;
+        }
+
+        if(request.command==1){
+            SuiteMediaPlayerV1 status;
+
+            if(!suiteosd::MediaPlayerCall(status) ||
+               status.result!=0 || status.state!=0){
+                videoBrowserReturn={};
+                esyslog("SUITEOSD_MPAPI PLAY_REJECTED provider_busy_or_unavailable");
+                return;
+            }
+
+            bool busy=false;
+            {
+                cMutexLock lock;
+                bool lockedOtherwise=false;
+                busy=cControl::Control(
+                    lock,false,&lockedOtherwise)!=nullptr ||
+                    lockedOtherwise;
+            }
+
+            if(busy){
+                videoBrowserReturn={};
+            esyslog("SUITEOSD_MPAPI PLAY_REJECTED existing_replay");
+                return;
+            }
+        }
+
+        if(request.command==2){
+            SuiteMediaPlayerV1 status;
+
+            if(!suiteosd::MediaPlayerCall(status) ||
+               status.result!=0)
+                return;
+
+            {
+                std::lock_guard<std::mutex> lock(mediaEventMutex);
+
+                if(!mediaOwnedSession ||
+                   status.session!=mediaOwnedSession ||
+                   status.state==0){
+                    isyslog("SUITEOSD_MPAPI STOP_REJECTED foreign_or_inactive_session");
+                    return;
+                }
+            }
+        }
+
+        if(request.command==1){
+            SuiteMediaPlayerV1 status;
+
+            if(!suiteosd::MediaPlayerCall(status) ||
+               status.result!=0 || status.state!=0){
+                videoBrowserReturn={};
+                return;
+            }
+
+            std::lock_guard<std::mutex> lock(mediaEventMutex);
+
+            if(mediaAwaitingSession)
+                return;
+
+            mediaExpectedUri=request.uri;
+            mediaPreviousSession=status.session;
+            mediaOwnedSession=0;
+            mediaAwaitingSession=true;
+            mediaSessionDeadline=
+                std::chrono::steady_clock::now()+
+                std::chrono::seconds(15);
+        }
+
+        const bool handled=suiteosd::MediaPlayerCall(request);
+
+        if(request.command==1 &&
+           (!handled || request.result!=0)){
+            std::lock_guard<std::mutex> lock(mediaEventMutex);
+            mediaAwaitingSession=false;
+            mediaOwnedSession=0;
+            mediaExpectedUri.fill(0);
+            videoBrowserReturn={};
+        }
+
+        isyslog(
+            "SUITEOSD_MPAPI DISPATCH command=%u handled=%d result=%u",
+            request.command,handled?1:0,request.result);
+
+        if(!handled || request.result!=0)
+            Skins.QueueMessage(
+                mtWarning,"MediaPlayer: Auftrag fehlgeschlagen");
+    }
+
+
     NativeHomeCache nativeHome;
 public:
     bool Service(const char *id,void *data) override {
+        if(id&&std::strcmp(id,"MediaPlayer-Event-v1.0")==0){
+            if(data){
+                uint32_t size=0;
+                std::memcpy(&size,data,sizeof(size));
+                if(size!=sizeof(SuiteMediaPlayerV1))
+                    return false;
+                std::lock_guard<std::mutex> lock(mediaEventMutex);
+                std::memcpy(&mediaEvent,data,sizeof(mediaEvent));
+                ++mediaEventCount;
+
+                if(mediaAwaitingSession &&
+                   mediaEvent.session!=0 &&
+                   mediaEvent.session!=mediaPreviousSession &&
+                   mediaEvent.state!=0 &&
+                   mediaEvent.uri[0]!='\\0' &&
+                   mediaEvent.uri==mediaExpectedUri){
+
+                    mediaOwnedSession=mediaEvent.session;
+
+                    if(videoBrowserReturn.pending){
+                        videoBrowserReturn.session=mediaOwnedSession;
+                        videoBrowserReturn.completed=false;
+                    }
+                    mediaExpectedUri.fill(0);
+                    mediaAwaitingSession=false;
+
+                    isyslog(
+                        "SUITEOSD_MPAPI SESSION_ACQUIRED session=%u",
+                        mediaOwnedSession);
+                }
+
+                if(mediaOwnedSession &&
+                   mediaEvent.session==mediaOwnedSession &&
+                   mediaEvent.state==0){
+
+                    isyslog(
+                        "SUITEOSD_MPAPI SESSION_ENDED session=%u",
+                        mediaOwnedSession);
+
+                    if(videoBrowserReturn.pending &&
+                       videoBrowserReturn.session==mediaOwnedSession){
+                        videoBrowserReturn.completed=true;
+                    }
+
+                    mediaOwnedSession=0;
+                }
+            }
+            return true;
+        }
+
         if(id&&std::strcmp(id,"MP3-Event-v1")==0){
             if(data){
                 const auto &event=*static_cast<const MP3EventV1*>(data);
@@ -10167,7 +10861,21 @@ public:
         }
         return false;
     }
-    void MainThreadHook() override {suiteosd::SlowScope slow("MENU","main_thread_hook");nativeHome.tick();}
+    void MainThreadHook() override {
+        {
+            std::lock_guard<std::mutex> lock(mediaEventMutex);
+            if(mediaAwaitingSession &&
+               std::chrono::steady_clock::now()>=mediaSessionDeadline){
+                mediaAwaitingSession=false;
+                mediaExpectedUri.fill(0);
+                videoBrowserReturn={};
+                isyslog("SUITEOSD_MPAPI SESSION_TIMEOUT");
+            }
+        }
+        dispatchMediaPlayerRequest();
+        suiteosd::SlowScope slow("MENU","main_thread_hook");
+        nativeHome.tick();
+    }
     void Stop() override {skinReadOwner=nullptr;nativeHome.stop();}
     bool Start() override { skinReadOwner=&nativeHome;suiteosd::RegisterSuiteSkin(); return true; }
     const char *Version() override { return VERSION; }
@@ -10201,14 +10909,38 @@ public:
             Skins.QueueMessage(mtInfo,"Epgsearch-Menü nicht verfügbar");
         }
         suiteosd::homeTraceRun=suiteosd::homeTraceEnabled()?++suiteosd::homeRunSerial:0;
+        isyslog("SUITEOSD_MPAPI HOME_OPEN");
+        videoPlaybackRequest=[this](const SuiteMediaPlayerV1 &request){
+            return queueMediaPlayerRequest(request);
+        };
         suiteosd::homeTrace("main_menu_action");return new cSuiteHome(nativeHome);
     }
     const char **SVDRPHelpPages() override {
-        static const char *pages[]={"SNAP\n    Speichert das aktuelle VDR-Bild als PNG im konfigurierten Screenshot-Verzeichnis.",
+        static const char *pages[]={
+            "MPSTATUS\n    Status des nativen MediaPlayers.",
+            "SNAP\n    Speichert das aktuelle VDR-Bild als PNG im konfigurierten Screenshot-Verzeichnis.",
             "PERF [ON|OFF|STATUS]\n    Aktiviert/deaktiviert detaillierte Home-Messung ohne Neustart.",nullptr};
         return pages;
     }
     cString SVDRPCommand(const char *command,const char *option,int &code) override {
+
+        if(strcasecmp(command,"MPSTATUS")==0){
+            SuiteMediaPlayerV1 request;
+            if(!suiteosd::MediaPlayerCall(request)){
+                code=550;
+                return "MediaPlayer-Service nicht verfuegbar";
+            }
+            std::lock_guard<std::mutex> lock(mediaEventMutex);
+            code=request.result==0?250:550;
+            return cString::sprintf(
+                "RESULT=%u STATE=%u KIND=%u SESSION=%u "
+                "POSITION_MS=%d DURATION_MS=%d EVENTS=%lu OWNED_SESSION=%u PENDING=%u",
+                request.result,request.state,request.kind,
+                request.session,request.positionMs,
+                request.durationMs,mediaEventCount,
+                mediaOwnedSession,
+                mediaAwaitingSession?1u:0u);
+        }
         if(strcasecmp(command,"PERF")==0){
             if(option&&*option&&strcasecmp(option,"STATUS")!=0){
                 if(strcasecmp(option,"ON")==0)suiteosd::homeTraceOverride.store(1,std::memory_order_relaxed);
@@ -10226,6 +10958,9 @@ public:
     bool SetupParse(const char *Name, const char *Value) override
     {
         if(std::strcmp(Name,"ScreenshotDir")==0){setScreenshotDirectory(Value);return true;}
+        if(std::strcmp(Name,"VideoDirectory")==0){
+            return setVideoDirectory(Value);
+        }
         if(std::strcmp(Name,"WeatherSidebar")==0){gWeatherSidebar=std::atoi(Value)!=0;return true;}
         if(std::strcmp(Name,"WeatherRail")==0){gWeatherRail=std::atoi(Value)!=0;return true;}
         if (std::strcmp(Name, "LivePreview") == 0) {

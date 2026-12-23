@@ -199,10 +199,20 @@ int main()
     assert(n.sideFocused);
     n.Move(Direction::Up, 6, 4);
     assert(n.sideIndex == 0);
-    // Every icon remains focusable; the last entry is global search.
+    // Every icon remains focusable; Videos is the last entry.
     n.Move(Direction::Down, 6, 4);
     for (int i = 0; i < 20; ++i) n.Move(Direction::Down, 6, 4);
     assert(n.sideIndex == Navigation::kSidebarItems - 1);
+    assert(n.sideIndex == Navigation::kVideosItem);
+
+    // Videos must activate its own module.
+    auto videoNavigation = n;
+    assert(videoNavigation.Move(Direction::Select, 6, 4)
+           == Activation::Module);
+    assert(videoNavigation.sideIndex == Navigation::kVideosItem);
+    assert(!videoNavigation.sideFocused);
+
+    n.Move(Direction::Up, 6, 4);
     assert(n.sideIndex == Navigation::kClassicMenuItem);
     n.Move(Direction::Up, 6, 4);
     assert(n.sideIndex == Navigation::kSearchItem);

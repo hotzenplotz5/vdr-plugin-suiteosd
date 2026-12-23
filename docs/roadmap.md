@@ -739,3 +739,19 @@ Real TV photo from installed 0.9.69~dev confirms five-day native weather rail an
 - Native Home A/B diagnostic is non-gating and not fully PASS: 720p fast scenario fails waiting for initial_home_resolved during check_epg_schedule in tests/native-home-timing.py. Same assertion is present before the icon redesign in [CI #476](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/49276783971), also #477. Do not attribute it to the new icons or claim the general performance acceptance is complete.
 - Comparable fast D-pad diagnostic p95 (old #476 / new #478, not physical TV): 720p 6.679/7.365 ms (24 samples each), 1080p 18.020/17.888 ms (18 each), 2160p 73.770/74.249 ms (18 each). These are general Home samples, not weather-active benchmarks; limited variation is not evidence of equivalent weather performance. Weather-specific cold/warm, actual provider read counts, simultaneous rails and real-TV latency remain NOT_VERIFIED. No new runtime or CI gate.
 - No rebuild/reinstall for this documentation-only record. Main is not merged by this update; product candidate remains the installed and tested SHA.
+
+
+## MP.14 – Optional upstream MediaPlayer API extension
+
+Optional follow-up after the initial native
+MediaPlayer integration. Not a release blocker.
+
+- [ ] MP.14.1 Request correlation identifier
+- [ ] MP.14.2 Playback termination reason
+- [ ] MP.14.3 Session-bound control commands
+- [ ] MP.14.4 Backward-compatible optional service API
+- [ ] MP.14.5 Upstream coordination, PR and tests
+- [ ] MP.14.6 SuiteOSD integration with v1.0 fallback
+
+Preserve the existing upstream v1.0 ABI.
+Prefer upstream integration over fork divergence.
