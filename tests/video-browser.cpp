@@ -9,6 +9,69 @@ int main(int argc, char **argv)
 {
     assert(argc == 2);
 
+    struct MetadataCase {
+        const char *filename;
+        const char *title;
+        const char *language;
+        int year;
+    };
+
+    const MetadataCase cases[] = {
+        {
+            "DE┃ District 9 - 2009.mp4",
+            "District 9", "DE", 2009
+        },
+        {
+            "DE┃ Hansel & Gretel_ Witch Hunters (2013).mp4",
+            "Hansel & Gretel  Witch Hunters",
+            "DE", 2013
+        },
+        {
+            "DE┃ The Hunchback, Soul of Paris - 2026.mp4",
+            "The Hunchback, Soul of Paris",
+            "DE", 2026
+        },
+        {
+            "DE┃ The Witches of Eastwick - 1987.mp4",
+            "The Witches of Eastwick",
+            "DE", 1987
+        },
+        {
+            "DE┃ Wild at Heart - 1990.mp4",
+            "Wild at Heart", "DE", 1990
+        },
+        {
+            "FR┃ Titanic (1997).mp4",
+            "Titanic", "FR", 1997
+        },
+        {
+            "2001 A Space Odyssey.mp4",
+            "2001 A Space Odyssey", "", 0
+        },
+        {
+            "Film.MKV",
+            "Film", "", 0
+        }
+    };
+
+    for(const auto &item : cases) {
+        const auto metadata =
+            ParseVideoMetadata(item.filename);
+
+        assert(metadata.title == item.title);
+        assert(metadata.language == item.language);
+        assert(metadata.year == item.year);
+
+        std::cout << "METADATA=PASS "
+                  << metadata.title << " | "
+                  << metadata.year << " | "
+                  << metadata.language << "\n";
+    }
+
+    std::cout << "METADATA_PARSER=PASS\n";
+
+
+
     const video_fs::path root = argv[1];
 
     video_fs::create_directories(root / "Filme");

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <regex>
 #include <string>
 #include <vector>
 
@@ -11,10 +12,86 @@ namespace suiteosd {
 
 namespace video_fs = std::filesystem;
 
+
+struct VideoMetadata {
+    std::string title;
+    std::string language;
+    int year = 0;
+};
+
+inline VideoMetadata ParseVideoMetadata(
+    const video_fs::path &path)
+{
+    VideoMetadata result;
+    result.title = path.stem().string();
+
+    auto trim = [](std::string &value) {
+        const auto first =
+            value.find_first_not_of(" \t\r\n");
+
+        if(first == std::string::npos) {
+            value.clear();
+            return;
+        }
+
+        const auto last =
+            value.find_last_not_of(" \t\r\n");
+
+        value = value.substr(first, last-first+1);
+    };
+
+    trim(result.title);
+
+    static const std::regex languagePattern(
+        R"(^([A-Z]{2,3})[ \t]*┃[ \t]*)"
+    );
+
+    static const std::regex yearPattern(
+        R"([ \t]+(?:\(([12][0-9]{3})\)|-[ \t]*([12][0-9]{3}))$)"
+    );
+
+    std::smatch match;
+
+    if(std::regex_search(
+            result.title, match, languagePattern)) {
+        result.language = match[1].str();
+        result.title.erase(0, match.length());
+    }
+
+    if(std::regex_search(
+            result.title, match, yearPattern)) {
+
+        const auto yearText = match[1].matched
+            ? match[1].str()
+            : match[2].str();
+
+        const int year = std::stoi(yearText);
+
+        if(year >= 1888 && year <= 2100) {
+            result.year = year;
+            result.title.erase(match.position());
+        }
+    }
+
+    std::replace(
+        result.title.begin(),
+        result.title.end(),
+        '_', ' '
+    );
+
+    trim(result.title);
+
+    if(result.title.empty())
+        result.title = path.stem().string();
+
+    return result;
+}
+
 struct VideoEntry {
     video_fs::path path;
     std::string title;
     bool directory;
+    VideoMetadata metadata{};
 };
 
 inline bool IsVideoFile(const video_fs::path &path)
@@ -156,7 +233,13 @@ public:
                 if(dir ||
                    (video_fs::is_regular_file(st) &&
                     IsVideoFile(path))) {
-                    result.push_back({path, name, dir});
+                    VideoEntry entry{path, name, dir};
+
+                    if(!dir)
+                        entry.metadata =
+                            ParseVideoMetadata(path);
+
+                    result.push_back(entry);
                 }
             }
 
