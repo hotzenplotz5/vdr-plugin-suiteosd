@@ -1301,8 +1301,8 @@ CoreStatus CoreAdminClient::publicMovieCandidateArtwork(
 
     auto r=request(
         "GET",
-        "/api/backends/"+backend+
-        "/settings/series-artwork/candidate-image"
+        "/api/v1/backends/"+backend+
+        "/metadata/artwork"
         "?externalNamespace=movie&externalId="+
         queryEncode(id)+
         "&posterReference="+queryEncode(poster),
