@@ -1908,14 +1908,70 @@ private:
     bool videoDetails=false;
     int videoDetailOffset=0;
 
+
+    // Fit decoded video artwork into its display area without
+    // changing the cached image or its aspect ratio.
+    void drawVideoPoster(const suiteosd::Artwork &source,
+                         int x,int y,int w,int h)
+    {
+        if(source.width<=0 || source.height<=0 ||
+           source.argb.size()!=
+               size_t(source.width)*size_t(source.height))
+            return;
+
+        const int maxWidth=std::max(1,X(w));
+        const int maxHeight=std::max(1,Y(h));
+
+        if(source.width<=maxWidth &&
+           source.height<=maxHeight){
+            homePicture(source,x,y,w,h);
+            return;
+        }
+
+        const double scale=std::min(
+            double(maxWidth)/source.width,
+            double(maxHeight)/source.height);
+
+        suiteosd::Artwork fitted;
+
+        fitted.width=std::max(
+            1,int(source.width*scale));
+
+        fitted.height=std::max(
+            1,int(source.height*scale));
+
+        fitted.argb.resize(
+            size_t(fitted.width)*fitted.height);
+
+        for(int dy=0;dy<fitted.height;++dy){
+            const int sy=std::min(
+                source.height-1,
+                int(int64_t(dy)*source.height/fitted.height));
+
+            for(int dx=0;dx<fitted.width;++dx){
+                const int sx=std::min(
+                    source.width-1,
+                    int(int64_t(dx)*source.width/fitted.width));
+
+                fitted.argb[
+                    size_t(dy)*fitted.width+dx
+                ]=source.argb[
+                    size_t(sy)*source.width+sx
+                ];
+            }
+        }
+
+        homePicture(fitted,x,y,w,h);
+    }
+
     int videoColumns() const
     {
-        return videoGrid ? 5 : 1;
+        return videoGrid ? 6 : 1;
     }
 
     int videoPageSize() const
     {
-        return 10;
+        return videoGrid ? 6 : 10;
     }
 
     void normalizeVideoSelection()
@@ -2058,8 +2114,8 @@ private:
 
         const std::string origin=gCoreUrl;
         const std::string profile=deviceProfilePath();
-        const int posterWidth=std::clamp(X(266),1,512);
-        const int posterHeight=std::clamp(Y(187),1,512);
+        const int posterWidth=std::clamp(X(350),1,768);
+        const int posterHeight=std::clamp(Y(525),1,768);
 
         videoMetadataJob=suiteosd::dispatchAsync(
             "video_metadata_submit",
@@ -2559,32 +2615,35 @@ private:
                     }
                 }
 
-                const int x=40+(cell%5)*306;
-                const int y=155+(cell/5)*294;
+
+                const int x=40+cell*254;
+                const int y=155;
                 const bool selected=index==videoSelected;
 
-                panel(x,y,290,278,true,
+                panel(x,y,238,440,selected,
                     selected?kHighlight:kSurface);
 
-                fill(x+12,y+12,x+277,y+198,
+                fill(x+9,y+9,x+228,y+338,
                     kBackground);
 
                 if(const auto *poster=videoPoster(entry)){
-                    homePicture(*poster,
-                        x+12,y+12,266,187);
+                    drawVideoPoster(*poster,
+                        x+9,y+9,220,330);
                 }else{
-                    printFit(x+26,y+78,
-                        entry.directory?"Ordner":"Video",
+                    printFit(x+20,y+150,
+                        entry.directory?"Ordner":"Film",
                         fontLarge,
-                        selected?kFocus:kMuted,238);
+                        selected?kFocus:kMuted,198);
                 }
 
-                printFit(x+18,y+215,displayTitle,
-                    fontBody,kText,254);
+                printFit(x+12,y+354,displayTitle,
+                    fontBody,kText,214);
 
-                printFit(x+18,y+248,
-                    entry.directory?"Öffnen":(facts.empty()?"Abspielen":facts),
-                    fontSmall,kMuted,254);
+                printFit(x+12,y+397,
+                    entry.directory?"Öffnen":
+                        (facts.empty()?"Abspielen":facts),
+                    fontSmall,kMuted,214);
+
             }
         }else{
         for(int row=0;row<10;++row){
