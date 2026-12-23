@@ -1903,6 +1903,39 @@ private:
     suiteosd::Navigation nav;
 
     bool videosActive=false;
+    bool videoGrid=true;
+
+    int videoColumns() const
+    {
+        return videoGrid ? 5 : 1;
+    }
+
+    int videoPageSize() const
+    {
+        return videoGrid ? 10 : 10;
+    }
+
+    void normalizeVideoSelection()
+    {
+        videoSelected=std::clamp(
+            videoSelected,0,
+            std::max(0,int(videoEntries.size())-1));
+
+        const int columns=videoColumns();
+        const int page=videoPageSize();
+
+        videoFirst=std::max(0,videoFirst);
+        videoFirst=(videoFirst/columns)*columns;
+
+        if(videoSelected<videoFirst)
+            videoFirst=(videoSelected/columns)*columns;
+
+        if(videoSelected>=videoFirst+page)
+            videoFirst=
+                (videoSelected/columns)*columns-page+columns;
+
+        videoFirst=std::max(0,videoFirst);
+    }
     suiteosd::VideoBrowser videoBrowser;
     std::vector<suiteosd::VideoEntry> videoEntries;
     int videoSelected=0;
@@ -2013,11 +2046,7 @@ private:
                         videoRestoreFirst,0,
                         std::max(0,int(videoEntries.size())-10));
 
-                    if(videoSelected<videoFirst)
-                        videoFirst=videoSelected;
-
-                    if(videoSelected>=videoFirst+10)
-                        videoFirst=videoSelected-9;
+                    normalizeVideoSelection();
                 }
 
                 videoRestoreSelection.clear();
@@ -2129,6 +2158,37 @@ private:
                 fontLarge,kText,1496);
         }
 
+        if(videoGrid){
+            for(int cell=0;cell<videoPageSize();++cell){
+                const int index=videoFirst+cell;
+
+                if(index>=int(videoEntries.size()))
+                    break;
+
+                const auto &entry=videoEntries[index];
+                const int x=40+(cell%5)*306;
+                const int y=155+(cell/5)*294;
+                const bool selected=index==videoSelected;
+
+                panel(x,y,290,278,true,
+                    selected?kHighlight:kSurface);
+
+                fill(x+12,y+12,x+277,y+198,
+                    kBackground);
+
+                printFit(x+26,y+78,
+                    entry.directory?"Ordner":"Video",
+                    fontLarge,
+                    selected?kFocus:kMuted,238);
+
+                printFit(x+18,y+215,entry.title,
+                    fontBody,kText,254);
+
+                printFit(x+18,y+248,
+                    entry.directory?"Öffnen":"Abspielen",
+                    fontSmall,kMuted,254);
+            }
+        }else{
         for(int row=0;row<10;++row){
             const int index=videoFirst+row;
 
@@ -2150,12 +2210,16 @@ private:
                 fontBody,kText,1310);
         }
 
+        }
+
         if(!videoNotice.empty())
             printFit(52,770,videoNotice,
                 fontSmall,kFocus,1496);
 
         printFit(52,830,
-            "OK: Öffnen / Abspielen    Zurück: Ordner / Home",
+            videoGrid
+                ?"OK: Öffnen / Abspielen    Blau: Liste    Zurück"
+                :"OK: Öffnen / Abspielen    Blau: Kacheln    Zurück",
             fontBody,kText,1496);
     }
 
@@ -2185,16 +2249,23 @@ private:
                 nav.sideIndex=
                     suiteosd::Navigation::kVideosItem;
             }
-        }else if(base==kUp||base==kDown){
-            videoSelected+=base==kUp?-1:1;
-            videoSelected=std::clamp(videoSelected,0,
-                std::max(0,int(videoEntries.size())-1));
+        }else if(base==kBlue){
+            videoGrid=!videoGrid;
+            normalizeVideoSelection();
 
-            if(videoSelected<videoFirst)
-                videoFirst=videoSelected;
+        }else if(base==kUp||base==kDown||
+                 (videoGrid&&(base==kLeft||base==kRight))){
 
-            if(videoSelected>=videoFirst+10)
-                videoFirst=videoSelected-9;
+            if(base==kUp)
+                videoSelected-=videoColumns();
+            else if(base==kDown)
+                videoSelected+=videoColumns();
+            else if(base==kLeft)
+                --videoSelected;
+            else if(base==kRight)
+                ++videoSelected;
+
+            normalizeVideoSelection();
 
         }else if(base==kOk&&!videoLoading&&
                  !videoEntries.empty()){
@@ -10800,7 +10871,7 @@ public:
                    mediaEvent.session!=0 &&
                    mediaEvent.session!=mediaPreviousSession &&
                    mediaEvent.state!=0 &&
-                   mediaEvent.uri[0]!='\\0' &&
+                   mediaEvent.uri[0]!='\0' &&
                    mediaEvent.uri==mediaExpectedUri){
 
                     mediaOwnedSession=mediaEvent.session;
