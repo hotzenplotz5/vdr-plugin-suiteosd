@@ -1960,6 +1960,8 @@ private:
         unsigned long generation=0;
         std::string key;
         suiteosd::CoreMovieResolution result;
+        suiteosd::Artwork poster;
+        int artworkHttp=0;
         bool ok=false;
     };
 
@@ -1978,7 +1980,7 @@ private:
         if(!videosActive || videoLoading ||
            videoEntries.empty() ||
            videoMetadataJob.valid() ||
-           videoMetadataCache.size()>=256)
+           videoMetadataCache.size()>=24)
             return;
 
         int candidate=-1;
@@ -2014,10 +2016,12 @@ private:
 
         const std::string origin=gCoreUrl;
         const std::string profile=deviceProfilePath();
+        const int posterWidth=std::clamp(X(266),1,512);
+        const int posterHeight=std::clamp(Y(187),1,512);
 
         videoMetadataJob=suiteosd::dispatchAsync(
             "video_metadata_submit",
-            [entry,key,generation,origin,profile]{
+            [entry,key,generation,origin,profile,posterWidth,posterHeight]{
                 VideoMetadataRead read;
                 read.key=key;
                 read.generation=generation;
@@ -2038,6 +2042,26 @@ private:
                         read.result);
 
                     read.ok=status.ok;
+
+                    if(read.ok &&
+                       read.result.status=="matched" &&
+                       !read.result.movie.posterReference.empty()){
+
+                        std::string bytes;
+
+                        const auto artworkStatus=
+                            client.publicMovieCandidateArtwork(
+                                "default",
+                                read.result.movie,
+                                bytes);
+
+                        read.artworkHttp=artworkStatus.http;
+
+                        if(artworkStatus.ok){
+                            read.poster=suiteosd::LoadArtworkBytes(
+                                bytes,posterWidth,posterHeight);
+                        }
+                    }
 
                 }catch(...){
                     read.ok=false;
@@ -2065,6 +2089,11 @@ private:
                         read.ok
                             ?read.result.status.c_str()
                             :"unavailable");
+
+                    isyslog(
+                        "SUITEOSD_MPAPI VIDEO_ARTWORK http=%d decoded=%d",
+                        read.artworkHttp,
+                        read.poster.valid()?1:0);
 
                     const auto key=read.key;
                     videoMetadataCache[key]=std::move(read);
@@ -2094,6 +2123,22 @@ private:
             return nullptr;
 
         return &it->second.result.movie;
+    }
+
+    const suiteosd::Artwork *videoPoster(
+        const suiteosd::VideoEntry &entry) const
+    {
+        if(entry.directory)
+            return nullptr;
+
+        const auto it=videoMetadataCache.find(
+            videoMetadataKey(entry));
+
+        if(it==videoMetadataCache.end() ||
+           !it->second.poster.valid())
+            return nullptr;
+
+        return &it->second.poster;
     }
 
     void startVideoRead()
@@ -2343,10 +2388,15 @@ private:
                 fill(x+12,y+12,x+277,y+198,
                     kBackground);
 
-                printFit(x+26,y+78,
-                    entry.directory?"Ordner":"Video",
-                    fontLarge,
-                    selected?kFocus:kMuted,238);
+                if(const auto *poster=videoPoster(entry)){
+                    homePicture(*poster,
+                        x+12,y+12,266,187);
+                }else{
+                    printFit(x+26,y+78,
+                        entry.directory?"Ordner":"Video",
+                        fontLarge,
+                        selected?kFocus:kMuted,238);
+                }
 
                 printFit(x+18,y+215,displayTitle,
                     fontBody,kText,254);
