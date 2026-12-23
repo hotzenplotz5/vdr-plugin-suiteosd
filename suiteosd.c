@@ -10334,8 +10334,9 @@ private:
         const bool tv=timelineActive||searchActive||recordingsActive;
         if(tv){
             fill(18,90,right,816,epgSurface);
-            for(int i=0;i<int(kSidebar.size());++i){
-                const int y=98+i*suiteosd::Navigation::kSidebarStep;
+            for(int position=0;position<int(kSidebar.size());++position){
+            const int i=suiteosd::Navigation::SidebarItemAt(position);
+                const int y=98+position*suiteosd::Navigation::kSidebarStep;
                 const bool active=nav.sideFocused?nav.sideIndex==i:
                     i==(searchActive?suiteosd::Navigation::kSearchItem:timelineActive?2:3);
                 if(active)epgPanel(31,y,right-51,48,true,epgSurface);
@@ -10348,8 +10349,9 @@ private:
             return;
         }
         panel(18,90,right-18,726,false,kSurface);
-        for (int i = 0; i < int(kSidebar.size()); ++i) {
-            const int y = 98 + i * suiteosd::Navigation::kSidebarStep;
+        for(int position=0;position<int(kSidebar.size());++position){
+            const int i=suiteosd::Navigation::SidebarItemAt(position);
+            const int y = 98 + position*suiteosd::Navigation::kSidebarStep;
             const bool selected = nav.sideFocused && nav.sideIndex == i;
             if(selected){
                 panel(31,y,right-51,48,true,kHighlight);
@@ -10382,8 +10384,9 @@ private:
             }
             if(nav.ExpandedSidebar())printFit(57,111,weather.config.city.empty()?"Wetter":weather.config.city,fontCinemaMeta,kMuted,right-64);
         }
-        for(int i=0;i<int(kSidebar.size());++i){
-            const int y=112+(nav.weatherSidebar?50:0)+i*suiteosd::Navigation::kSidebarStep;
+        for(int position=0;position<int(kSidebar.size());++position){
+            const int i=suiteosd::Navigation::SidebarItemAt(position);
+            const int y=112+(nav.weatherSidebar?50:0)+position*suiteosd::Navigation::kSidebarStep;
             const bool selected=nav.sideFocused&&nav.sideIndex==i;
             const bool active=selected||(!nav.sideFocused&&i==0);
             const suiteosd::CinemaPatch *frame=nullptr;

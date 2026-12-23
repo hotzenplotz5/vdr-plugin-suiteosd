@@ -20,6 +20,16 @@ struct Navigation {
     static constexpr int kWeather=18, kWeatherItem=14;
     static constexpr int kSidebarItems = 14;
     static constexpr int kVideosItem = 13;
+    static constexpr int SidebarItemAt(int position)
+    {
+        return position == 4 ? kVideosItem :
+               position > 4 ? position - 1 : position;
+    }
+    static constexpr int SidebarPosition(int item)
+    {
+        return item == kVideosItem ? 4 :
+               item >= 4 ? item + 1 : item;
+    }
     static constexpr int kClassicMenuItem = 12;
     static constexpr int kSearchItem = 11;
     static constexpr int kMusicItem = 10;
@@ -65,9 +75,9 @@ struct Navigation {
         }
         if (sideFocused) {
             if (key == Direction::Up)
-                sideIndex = sideIndex==kWeatherItem?kWeatherItem:sideIndex==0&&weatherSidebar&&allowWeatherSidebar?kWeatherItem:std::max(0, sideIndex - 1);
+                sideIndex = sideIndex==kWeatherItem?kWeatherItem:sideIndex==0&&weatherSidebar&&allowWeatherSidebar?kWeatherItem:SidebarItemAt(std::max(0, SidebarPosition(sideIndex) - 1));
             else if (key == Direction::Down)
-                sideIndex = sideIndex==kWeatherItem?0:std::min(kSidebarItems - 1, sideIndex + 1);
+                sideIndex = sideIndex==kWeatherItem?0:SidebarItemAt(std::min(kSidebarItems - 1, SidebarPosition(sideIndex) + 1));
             else if (key == Direction::Left)
                 sideExpanded = true;
             else if (key == Direction::Right) {
