@@ -292,6 +292,11 @@ public:
                                   int limit, int offset, CoreGlobalSearch &results,
                                   bool requirePersonProjection=true);
     CoreStatus publicManualMetadata(const CoreSearchRecording &row,CoreManualMetadata &state);
+    CoreStatus publicMovieCandidateArtwork(
+        const std::string &backend,
+        const CoreMetadataCandidate &movie,
+        std::string &bytes);
+
     CoreStatus publicResolveMovie(
         const std::string &backend,
         const std::string &title,

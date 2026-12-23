@@ -1264,6 +1264,62 @@ CoreStatus CoreAdminClient::publicManualMetadata(const CoreSearchRecording &row,
     state=std::move(next);return last_;
 }
 
+
+CoreStatus CoreAdminClient::publicMovieCandidateArtwork(
+        const std::string &backend,
+        const CoreMetadataCandidate &movie,
+        std::string &bytes)
+{
+    bytes.clear();
+
+    const auto &id=movie.externalId;
+    const auto &poster=movie.posterReference;
+
+    if(!hasDeviceCredential() ||
+       !safeId(backend) ||
+       movie.kind!="movie" ||
+       movie.externalNamespace!="movie" ||
+       id.empty() || id.size()>16 ||
+       poster.size()<6 || poster.size()>256 ||
+       poster.front()!='/' ||
+       poster.find("..")!=std::string::npos)
+        return last_={false,0,"Ungültige Film-Artwork-Identität"};
+
+    for(const unsigned char c:id)
+        if(c<'0' || c>'9')
+            return last_={false,0,"Ungültige Film-ID"};
+
+    for(size_t i=1;i<poster.size();++i){
+        const unsigned char c=poster[i];
+
+        if(!((c>='a' && c<='z') ||
+             (c>='A' && c<='Z') ||
+             (c>='0' && c<='9') ||
+             c=='_' || c=='-' || c=='.'))
+            return last_={false,0,"Ungültige Posterreferenz"};
+    }
+
+    auto r=request(
+        "GET",
+        "/api/backends/"+backend+
+        "/settings/series-artwork/candidate-image"
+        "?externalNamespace=movie&externalId="+
+        queryEncode(id)+
+        "&posterReference="+queryEncode(poster),
+        "","","","","",false,true);
+
+    const auto st=status(r);
+
+    if(!st.ok)
+        return st;
+
+    if(r.body.empty() || r.body.size()>8*1024*1024)
+        return last_={false,r.http,"Ungültige Artwork-Größe"};
+
+    bytes=std::move(r.body);
+    return st;
+}
+
 CoreStatus CoreAdminClient::publicResolveMovie(
         const std::string &backend,
         const std::string &title,
