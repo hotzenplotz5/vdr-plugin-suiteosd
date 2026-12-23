@@ -1263,6 +1263,62 @@ CoreStatus CoreAdminClient::publicManualMetadata(const CoreSearchRecording &row,
     }
     state=std::move(next);return last_;
 }
+
+CoreStatus CoreAdminClient::publicResolveMovie(
+        const std::string &backend,
+        const std::string &title,
+        int year,
+        CoreMovieResolution &result)
+{
+    result = {};
+
+    if(!safeId(backend) || title.empty() ||
+       title.size() > 512 ||
+       (year != 0 && (year < 1888 || year > 2100)))
+        return (last_={false,0,"Ungültige Filmidentität"});
+
+    const auto body = year > 0
+        ? encodeBody(
+            {{"title",title},{"kind","movie"}},
+            {},{{"year",year}})
+        : encodeBody(
+            {{"title",title},{"kind","movie"}},
+            {},{});
+
+    const auto reply = request(
+        "POST",
+        "/api/v1/backends/"+backend+"/metadata/resolve",
+        body);
+
+    if(!status(reply).ok)
+        return last_;
+
+    const auto root = parse(reply.body);
+    CoreMovieResolution next;
+    next.status = stringOf(root.get(),"status");
+
+    if(next.status == "matched"){
+        if(stringOf(root.get(),"mediaType") != "movie" ||
+           !parseMetadataCandidate(
+               field(root.get(),"movie"),
+               next.movie,"kind") ||
+           next.movie.kind != "movie")
+            return (last_={
+                false,reply.http,
+                "Ungültige Film-Metadaten"
+            });
+    }else if(next.status != "not_found" &&
+             next.status != "ambiguous"){
+        return (last_={
+            false,reply.http,
+            "Ungültiges Resolver-Ergebnis"
+        });
+    }
+
+    result = std::move(next);
+    return last_;
+}
+
 CoreStatus CoreAdminClient::publicMetadataCandidates(const std::string &backend,const std::string &query,
         const std::string &kind,CoreMetadataPage &page){
     if(!safeId(backend)||(kind!="movie"&&kind!="series")||query.empty())

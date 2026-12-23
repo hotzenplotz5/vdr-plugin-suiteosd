@@ -75,6 +75,11 @@ struct CoreMetadataCandidate {
     std::string title,originalTitle,overview,releaseDate,posterReference;
     int season=0,episode=0;
 };
+struct CoreMovieResolution {
+    std::string status;
+    CoreMetadataCandidate movie;
+};
+
 struct CoreMetadataPage {
     std::vector<CoreMetadataCandidate> candidates;
     bool truncated=false;
@@ -287,6 +292,11 @@ public:
                                   int limit, int offset, CoreGlobalSearch &results,
                                   bool requirePersonProjection=true);
     CoreStatus publicManualMetadata(const CoreSearchRecording &row,CoreManualMetadata &state);
+    CoreStatus publicResolveMovie(
+        const std::string &backend,
+        const std::string &title,
+        int year,
+        CoreMovieResolution &result);
     CoreStatus publicMetadataCandidates(const std::string &backend,const std::string &query,
                                        const std::string &kind,CoreMetadataPage &page);
     CoreStatus publicMetadataSeriesLevel(const std::string &backend,const CoreMetadataCandidate &series,
