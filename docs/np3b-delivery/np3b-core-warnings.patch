@@ -1,0 +1,59 @@
+diff --git a/api/rest/tests/test_public_recording_collection.cpp b/api/rest/tests/test_public_recording_collection.cpp
+--- a/api/rest/tests/test_public_recording_collection.cpp
++++ b/api/rest/tests/test_public_recording_collection.cpp
+@@ -261,7 +261,7 @@
+     assert(newly.body.find("backendNativeId") == std::string::npos);
+     assert(newly.body.find("releaseDate") == std::string::npos);
+     assert(newly.body.find("movieCollection") == std::string::npos);
+-    for (const std::string& query : {"view=movies", "view=new&movieReleaseYearFrom=2022",
++    for (const std::string query : {"view=movies", "view=new&movieReleaseYearFrom=2022",
+                                     "view=movies&movieReleaseYearFrom=2026&movieReleaseYearTo=2022"}) {
+         ApiResponse invalidHome;
+         assert(runtime.tryHandleGet("/api/v1/recordings?backendId=backend-a&" + query,
+@@ -295,7 +295,7 @@
+         "/api/v1/recordings?backendId=backend-a&view=folders&limit=1&nativeMatch=1",
+         "actor:tv", "browse-proof-group", "", provenGroups, "", "", {"backend-a"}));
+     assert(provenGroups.statusCode == 200 && provenGroups.body == folders.body);
+-    for (const std::string& query : {
++    for (const std::string query : {
+         "nativeMatch=1", "view=new&nativeMatch=0", "view=new&nativeMatch=true",
+         "view=new&nativeMatch=", "view=new&nativeMatch=1&nativeMatch=1"}) {
+         ApiResponse bad;
+@@ -355,7 +355,7 @@
+         {"backend-b"}));
+     assert(wrongScope.statusCode == 409);
+ 
+-    for (const std::string& invalid : {
++    for (const std::string invalid : {
+              "limit=0", "limit=101", "sort=startTime",
+              "order=desc", "offset=5", "backendId=backend-b"})
+     {
+@@ -498,14 +498,14 @@
+         "/api/v1/search?backendId=backend-a&query=Hobbit&limit=50&from=1791565200&until=1791572400",
+         "actor:tv", "combined-wide", "", wideCombined, "", "", {"backend-a"}));
+     assert(wideCombined.statusCode == 200 && combinedLookups == 2);
+-    for (const std::string& invalid : {"limit=51", "from=abc", "from=1&from=2", "until=1234567890123"}) {
++    for (const std::string invalid : {"limit=51", "from=abc", "from=1&from=2", "until=1234567890123"}) {
+         ApiResponse response;
+         assert(runtime.tryHandleGet(
+             "/api/v1/search?backendId=backend-a&query=Hobbit&" + invalid,
+             "actor:tv", "invalid-combined", "", response, "", "", {"backend-a"}));
+         assert(response.statusCode == 400 && combinedLookups == 2);
+     }
+-    for (const std::string& invalid : {
++    for (const std::string invalid : {
+         "backendId=backend-a&query=Hobbit&from=1791565200",
+         "backendId=backend-a&query=%GG",
+         "backendId=backend-a&query=a",
+diff --git a/core/security/tests/test_public_recording_collection_security.cpp b/core/security/tests/test_public_recording_collection_security.cpp
+--- a/core/security/tests/test_public_recording_collection_security.cpp
++++ b/core/security/tests/test_public_recording_collection_security.cpp
+@@ -270,7 +270,7 @@
+     }
+ 
+     // Public-v1 Genre collections use the same recordings.view authorization.
+-    for (const std::string& target : {
++    for (const std::string target : {
+         "/api/v1/genres?backendId=backend-a&limit=30",
+         "/api/v1/genres/recordings?backendId=backend-a&genreId=crime&limit=30"
+     })

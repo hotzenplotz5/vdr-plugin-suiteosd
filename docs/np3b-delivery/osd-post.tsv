@@ -1,0 +1,6 @@
+48bde19e9bfc55777a4a7ad208c7d4079edeb11e	core_admin_client.h
+543a6188ff3362e05a9338f5e4df0d3a3f6700d2	core_admin_client.c
+0cfdc4d08f2926b348bb7a3eb5f67c112b1fe4d3	suiteosd.c
+2acc79df50eb90e1f2e861d175d70a09e6896306	home_cache.h
+0f30f263f0a27ccfe2f96cc46b3ac8ef1f20c2c6	tests/core_admin_http_test.cpp
+a4661c23bd0d72cd7a257a4c990032c1617c4e6d	docs/roadmap-native-performance-parity.md
