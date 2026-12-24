@@ -2243,6 +2243,159 @@ private:
     suiteosd::DispatchFuture<VideoBackdropRead> videoBackdropJob;
     VideoBackdropRead videoBackdrop;
 
+    struct VideoCastPortrait {
+        suiteosd::CoreMovieCastMember member;
+        suiteosd::Artwork image;
+    };
+
+    struct VideoCastRead {
+        std::string key;
+        std::string movieId;
+        std::vector<VideoCastPortrait> people;
+        bool available=false;
+    };
+
+    suiteosd::DispatchFuture<VideoCastRead> videoCastJob;
+    std::map<std::string,VideoCastRead> videoCastCache;
+
+    void scheduleVideoCast()
+    {
+        if(!videosActive || !videoDetails ||
+           videoLoading || videoCastJob.valid() ||
+           videoSelected<0 ||
+           videoSelected>=int(videoEntries.size()))
+            return;
+
+        const auto &entry=videoEntries[videoSelected];
+
+        if(entry.directory)
+            return;
+
+        const auto key=videoMetadataKey(entry);
+        const auto it=videoMetadataCache.find(key);
+
+        if(it==videoMetadataCache.end() ||
+           !it->second.ok ||
+           it->second.result.status!="matched")
+            return;
+
+        const auto movie=it->second.result.movie;
+
+        const auto cached=videoCastCache.find(key);
+
+        if(cached!=videoCastCache.end() &&
+           cached->second.movieId==movie.externalId)
+            return;
+
+        const auto title=entry.metadata.title;
+        const auto year=entry.metadata.year;
+        const std::string origin=gCoreUrl;
+        const std::string profile=deviceProfilePath();
+
+        videoCastJob=suiteosd::dispatchAsync(
+            "video_cast_submit",
+            [key,movie,title,year,origin,profile]{
+                VideoCastRead read;
+                read.key=key;
+                read.movieId=movie.externalId;
+
+                try{
+                    suiteosd::CoreAdminClient client(origin);
+                    suiteosd::DeviceCredential saved;
+
+                    if(!suiteosd::loadDeviceProfile(
+                           profile,origin,saved) ||
+                       !client.setDeviceCredential(saved))
+                        return read;
+
+                    suiteosd::CoreMovieResolution result;
+
+                    const auto status=client.publicResolveMovie(
+                        "default",title,year,result,true);
+
+                    if(!status.ok ||
+                       result.status!="matched" ||
+                       result.movie.externalId!=movie.externalId ||
+                       !result.castAvailable)
+                        return read;
+
+                    read.available=true;
+
+                    for(const auto &member:result.cast){
+                        if(read.people.size()>=6)
+                            break;
+
+                        VideoCastPortrait portrait;
+                        portrait.member=member;
+
+                        if(!member.profileReference.empty()){
+                            auto candidate=movie;
+                            candidate.posterReference=
+                                member.profileReference;
+
+                            std::string bytes;
+
+                            try{
+                                const auto artwork=
+                                    client.publicMovieCandidateArtwork(
+                                        "default",candidate,bytes);
+
+                                if(artwork.ok)
+                                    portrait.image=
+                                        suiteosd::LoadArtworkBytes(
+                                            bytes,160,240);
+                            }catch(...){}
+                        }
+
+                        read.people.push_back(
+                            std::move(portrait));
+                    }
+                }catch(...){}
+
+                return read;
+            });
+    }
+
+    void pollVideoCast()
+    {
+        if(videoCastJob.valid() &&
+           videoCastJob.wait_for(
+               std::chrono::seconds(0))
+               ==std::future_status::ready){
+
+            try{
+                auto read=videoCastJob.get();
+
+                if(videoCastCache.size()>=24 &&
+                   !videoCastCache.count(read.key))
+                    videoCastCache.erase(
+                        videoCastCache.begin());
+
+                const auto key=read.key;
+
+                isyslog(
+                    "SUITEOSD_MPAPI VIDEO_CAST available=%d people=%zu",
+                    read.available?1:0,
+                    read.people.size());
+
+                videoCastCache[key]=std::move(read);
+
+                if(videosActive && videoDetails &&
+                   videoSelected>=0 &&
+                   videoSelected<int(videoEntries.size()) &&
+                   key==videoMetadataKey(
+                       videoEntries[videoSelected]))
+                    draw();
+
+            }catch(...){
+                isyslog(
+                    "SUITEOSD_MPAPI VIDEO_CAST failed");
+            }
+        }
+
+        scheduleVideoCast();
+    }
+
     void scheduleVideoBackdrop()
     {
         if(!videosActive || !videoDetails ||
@@ -2906,7 +3059,7 @@ private:
         if(!line.empty())
             lines.push_back(line);
 
-        constexpr int visibleLines=8;
+        constexpr int visibleLines=4;
 
         videoDetailOffset=std::clamp(
             videoDetailOffset,0,
@@ -2923,13 +3076,55 @@ private:
         }
 
         if(int(lines.size())>visibleLines)
-            printFit(450,680,
+            printFit(450,515,
                 "Weitere Beschreibung: Hoch / Runter",
                 fontSmall,cinemaMuted,1090);
 
 
 
-        if(!videoNotice.empty())
+        printFit(450,555,"Schauspieler",
+        fontBody,cinemaAccent,1090);
+
+    const auto castIt=videoCastCache.find(
+        videoMetadataKey(entry));
+
+    if(castIt!=videoCastCache.end() &&
+       movie &&
+       castIt->second.movieId==movie->externalId){
+
+        const auto &cast=castIt->second;
+
+        if(!cast.available || cast.people.empty()){
+            printFit(450,600,
+                "Keine Schauspielerdaten verfügbar",
+                fontSmall,cinemaMuted,1090);
+        }else{
+            for(size_t i=0;i<cast.people.size();++i){
+                const auto &person=cast.people[i];
+                const int x=450+int(i)*180;
+
+                fill(x,595,x+100,745,0xff252525);
+
+                if(person.image.valid())
+                    drawVideoPoster(
+                        person.image,x,595,100,150);
+
+                printFit(x,750,
+                    person.member.name,
+                    fontSmall,cinemaText,170);
+
+                printFit(x,780,
+                    person.member.characterName,
+                    fontSmall,cinemaMuted,170);
+            }
+        }
+    }else if(movie){
+        printFit(450,600,
+            "Schauspielerdaten werden geladen ...",
+            fontSmall,cinemaMuted,1090);
+    }
+
+    if(!videoNotice.empty())
             printFit(52,775,videoNotice,
                 fontSmall,cinemaAccent,1496);
 
@@ -3112,6 +3307,7 @@ private:
         pollVideoEntries();
         pollVideoMetadata();
         pollVideoBackdrop();
+        pollVideoCast();
 
         if(key&k_Release)
             return osContinue;
@@ -3147,6 +3343,7 @@ private:
             videoDetailOffset=0;
             videoNotice.clear();
             scheduleVideoBackdrop();
+            scheduleVideoCast();
             draw();
             return osContinue;
         }

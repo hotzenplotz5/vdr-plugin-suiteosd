@@ -1325,7 +1325,8 @@ CoreStatus CoreAdminClient::publicResolveMovie(
         const std::string &backend,
         const std::string &title,
         int year,
-        CoreMovieResolution &result)
+        CoreMovieResolution &result,
+        bool includeCast)
 {
     result = {};
 
@@ -1334,13 +1335,21 @@ CoreStatus CoreAdminClient::publicResolveMovie(
        (year != 0 && (year < 1888 || year > 2100)))
         return (last_={false,0,"Ungültige Filmidentität"});
 
-    const auto body = year > 0
-        ? encodeBody(
-            {{"title",title},{"kind","movie"}},
-            {},{{"year",year}})
-        : encodeBody(
-            {{"title",title},{"kind","movie"}},
-            {},{});
+    const auto body = includeCast
+        ? (year > 0
+            ? encodeBody(
+                {{"title",title},{"kind","movie"}},
+                {},{{"year",year},{"includeCast",1}})
+            : encodeBody(
+                {{"title",title},{"kind","movie"}},
+                {},{{"includeCast",1}}))
+        : (year > 0
+            ? encodeBody(
+                {{"title",title},{"kind","movie"}},
+                {},{{"year",year}})
+            : encodeBody(
+                {{"title",title},{"kind","movie"}},
+                {},{}));
 
     const auto reply = request(
         "POST",
@@ -1364,6 +1373,44 @@ CoreStatus CoreAdminClient::publicResolveMovie(
                 false,reply.http,
                 "Ungültige Film-Metadaten"
             });
+
+        if(includeCast){
+            auto *available = field(
+                root.get(),"castAvailable");
+            next.castAvailable = available &&
+                json_object_get_boolean(available);
+
+            auto *cast = field(root.get(),"cast");
+
+            if(next.castAvailable && cast &&
+               json_object_is_type(cast,json_type_array)){
+                const auto count =
+                    json_object_array_length(cast);
+
+                for(size_t i=0;i<count && i<12;++i){
+                    auto *item =
+                        json_object_array_get_idx(cast,i);
+
+                    CoreMovieCastMember member;
+                    member.externalId =
+                        stringOf(item,"externalId");
+                    member.name =
+                        stringOf(item,"name");
+                    member.role =
+                        stringOf(item,"role");
+                    member.characterName =
+                        stringOf(item,"characterName");
+                    member.profileReference =
+                        stringOf(item,"profileReference");
+                    member.order = static_cast<int>(
+                        integerOf(item,"order",0));
+
+                    if(!member.name.empty())
+                        next.cast.push_back(
+                            std::move(member));
+                }
+            }
+        }
     }else if(next.status != "not_found" &&
              next.status != "ambiguous"){
         return (last_={

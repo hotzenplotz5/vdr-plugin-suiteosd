@@ -76,9 +76,20 @@ struct CoreMetadataCandidate {
     std::string backdropReference;
     int season=0,episode=0;
 };
+struct CoreMovieCastMember {
+    std::string externalId;
+    std::string name;
+    std::string role;
+    std::string characterName;
+    std::string profileReference;
+    int order = 0;
+};
+
 struct CoreMovieResolution {
     std::string status;
     CoreMetadataCandidate movie;
+    bool castAvailable = false;
+    std::vector<CoreMovieCastMember> cast;
 };
 
 struct CoreMetadataPage {
@@ -302,7 +313,8 @@ public:
         const std::string &backend,
         const std::string &title,
         int year,
-        CoreMovieResolution &result);
+        CoreMovieResolution &result,
+        bool includeCast = false);
     CoreStatus publicMetadataCandidates(const std::string &backend,const std::string &query,
                                        const std::string &kind,CoreMetadataPage &page);
     CoreStatus publicMetadataSeriesLevel(const std::string &backend,const CoreMetadataCandidate &series,
