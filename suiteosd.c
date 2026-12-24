@@ -2172,8 +2172,8 @@ private:
                     double(y)/std::max(1,art.height-1);
 
                 const double light=
-                    (0.12+0.65*horizontal)*
-                    (1.0-0.45*vertical);
+                    (0.10+0.27*horizontal)*
+                    (1.0-0.72*vertical);
 
                 const unsigned r=unsigned(
                     ((pixel>>16)&255u)*light);
@@ -2257,6 +2257,7 @@ private:
 
     suiteosd::DispatchFuture<VideoCastRead> videoCastJob;
     std::map<std::string,VideoCastRead> videoCastCache;
+    suiteosd::CreditNavigation videoCastNav;
 
     void scheduleVideoCast()
     {
@@ -2292,9 +2293,13 @@ private:
         const std::string origin=gCoreUrl;
         const std::string profile=deviceProfilePath();
 
+        const int portraitWidth=std::max(1,X(88));
+        const int portraitHeight=std::max(1,Y(126));
+
         videoCastJob=suiteosd::dispatchAsync(
             "video_cast_submit",
-            [key,movie,title,year,origin,profile]{
+            [key,movie,title,year,origin,profile,
+             portraitWidth,portraitHeight]{
                 VideoCastRead read;
                 read.key=key;
                 read.movieId=movie.externalId;
@@ -2322,7 +2327,7 @@ private:
                     read.available=true;
 
                     for(const auto &member:result.cast){
-                        if(read.people.size()>=6)
+                        if(read.people.size()>=12)
                             break;
 
                         VideoCastPortrait portrait;
@@ -2343,7 +2348,7 @@ private:
                                 if(artwork.ok)
                                     portrait.image=
                                         suiteosd::LoadArtworkBytes(
-                                            bytes,160,240);
+                                            bytes,portraitWidth,portraitHeight);
                             }catch(...){}
                         }
 
@@ -2958,179 +2963,124 @@ private:
         const auto &entry=videoEntries[videoSelected];
         const auto *movie=resolvedVideo(entry);
         const auto *poster=videoPoster(entry);
+        const auto *backdrop=currentVideoBackdrop();
 
-        fill(0,0,1600,900,kBackground);
-        fill(0,0,1599,78,kSurface);
+        suiteosd::DetailMetadata detail;
 
-        printFit(52,22,"VDR Suite",
-            fontCinemaBrand,kText,220);
+        detail.title=entry.metadata.title.empty()
+            ?entry.title:entry.metadata.title;
 
-        printFit(315,22,"Filmdetails",
-            fontCinemaBrand,kFocus,900);
+        if(entry.metadata.year>0)
+            detail.release=
+                std::to_string(entry.metadata.year);
 
-        const std::string title=
-            movie&&!movie->title.empty()
-                ?movie->title
-                :entry.metadata.title.empty()
-                    ?entry.title
-                    :entry.metadata.title;
+        if(movie){
+            if(!movie->title.empty())
+                detail.title=movie->title;
 
+            detail.originalTitle=movie->originalTitle;
+            detail.overview=movie->overview;
 
-        const tColor cinemaText=0xfff5f5f5;
-        const tColor cinemaMuted=0xffcccccc;
-        const tColor cinemaAccent=videoAccent(poster);
-
-        fill(0,0,1600,900,0xff141414);
-
-        if(const auto *backdrop=currentVideoBackdrop()){
-            homePicture(*backdrop,0,0,1600,900);
+            if(!movie->releaseDate.empty())
+                detail.release=movie->releaseDate;
         }
 
-        fill(0,0,1600,88,0xff181818);
-        fill(0,88,1600,90,cinemaAccent);
+        std::map<std::string,suiteosd::Artwork> portraits;
 
-        printFit(52,22,"VDR Suite",
-            fontCinemaBrand,cinemaAccent,240);
+        const auto castIt=videoCastCache.find(
+            videoMetadataKey(entry));
 
-        printFit(315,22,"Filmdetails",
-            fontCinemaBrand,cinemaText,900);
+        if(movie &&
+           castIt!=videoCastCache.end() &&
+           castIt->second.movieId==movie->externalId){
 
-        fill(49,117,405,648,cinemaAccent);
-        fill(52,120,402,645,0xff171717);
+            for(const auto &person:castIt->second.people){
+                suiteosd::PersonCredit credit;
 
+                credit.name=person.member.name;
+                credit.role=person.member.role;
+                credit.character=
+                    person.member.characterName;
 
-        if(poster)
-            drawVideoPoster(*poster,52,120,350,525);
-        else
-            printFit(82,350,"Kein Cover",
-                fontLarge,cinemaMuted,290);
+                if(person.image.valid()){
+                    credit.portraitArtworkId=
+                        std::to_string(detail.people.size());
 
-        printFit(450,125,title,
-            fontLarge,cinemaText,1090);
+                    portraits.emplace(
+                        "api:"+credit.portraitArtworkId,
+                        person.image);
+                }
 
-        std::string facts;
-
-        if(movie && movie->releaseDate.size()>=4)
-            facts=movie->releaseDate.substr(0,4);
-        else if(entry.metadata.year>0)
-            facts=std::to_string(entry.metadata.year);
-
-        if(!entry.metadata.language.empty()){
-            if(!facts.empty())facts+=" · ";
-            facts+=entry.metadata.language;
-        }
-
-        printFit(450,195,facts,
-            fontBody,cinemaMuted,1090);
-
-        if(movie && !movie->originalTitle.empty() &&
-           movie->originalTitle!=title){
-
-            printFit(450,245,
-                "Originaltitel: "+movie->originalTitle,
-                fontSmall,cinemaMuted,1090);
-        }
-
-        printFit(450,300,"Inhalt",
-            fontLarge,cinemaAccent,1090);
-
-        const std::string overview=
-            movie&&!movie->overview.empty()
-                ?movie->overview
-                :"Keine Inhaltsbeschreibung verfügbar.";
-
-        std::vector<std::string> lines;
-        std::string line,word;
-        std::istringstream input(overview);
-
-        while(input>>word){
-            const auto next=line.empty()
-                ?word:line+" "+word;
-
-            if(!line.empty() &&
-               fontBody->Width(next.c_str())>X(1070)){
-                lines.push_back(line);
-                line=word;
-            }else{
-                line=next;
+                suiteosd::AddCredit(
+                    detail,std::move(credit));
             }
+        }else{
+            detail.loading=true;
         }
 
-        if(!line.empty())
-            lines.push_back(line);
+        videoCastNav.Reconcile(
+            int(detail.people.size()));
 
-        constexpr int visibleLines=4;
+        suiteosd::Artwork heroPoster;
+
+        if(poster && poster->valid()){
+            heroPoster=*poster;
+
+            suiteosd::ExpandArtwork(
+                heroPoster,
+                std::max(1,X(262)),
+                std::max(1,Y(402)));
+        }
+
+        const suiteosd::Artwork empty;
+
+        const auto lines=suiteosd::HeroLines(
+            suiteosd::RecordingDetailText(
+                detail,detail.overview),
+            fontBody,X(suiteosd::kHeroTextWidth));
 
         videoDetailOffset=std::clamp(
             videoDetailOffset,0,
-            std::max(0,int(lines.size())-visibleLines));
+            std::max(0,int(lines.size())-
+                suiteosd::kHeroTextRows));
 
-        for(int i=0;i<visibleLines;++i){
-            const int index=videoDetailOffset+i;
+        fill(0,0,1600,900,kBackground);
+        fill(0,0,1600,84,kSurface);
 
-            if(index>=int(lines.size()))
-                break;
+        printFit(52,22,"VDR Suite",
+            fontCinemaBrand,kText,240);
 
-            printFit(450,360+i*38,
-                lines[index],fontBody,cinemaText,1090);
-        }
+        printFit(315,22,"Filmdetails",
+            fontCinemaBrand,kText,900);
 
-        if(int(lines.size())>visibleLines)
-            printFit(450,515,
-                "Weitere Beschreibung: Hoch / Runter",
-                fontSmall,cinemaMuted,1090);
+        suiteosd::DrawRecordingHero(
+            osd,width,height,
+            fontTitle,fontBody,fontSmall,
+            detail,entry.title,
+            entry.metadata.language,
+            detail.overview,
+            backdrop?*backdrop:empty,
+            heroPoster,
+            videoDetailOffset,
+            &videoCastNav,
+            portraits,
+            true,
+            !movie,
+            true);
 
+        fill(0,820,1600,900,kBackground);
 
+        printFit(52,838,
+            videoCastNav.active
+                ?"OK: Person suchen"
+                :"OK: Abspielen   Zurück: Videothek",
+            fontBody,kText,800);
 
-        printFit(450,555,"Schauspieler",
-        fontBody,cinemaAccent,1090);
-
-    const auto castIt=videoCastCache.find(
-        videoMetadataKey(entry));
-
-    if(castIt!=videoCastCache.end() &&
-       movie &&
-       castIt->second.movieId==movie->externalId){
-
-        const auto &cast=castIt->second;
-
-        if(!cast.available || cast.people.empty()){
-            printFit(450,600,
-                "Keine Schauspielerdaten verfügbar",
-                fontSmall,cinemaMuted,1090);
-        }else{
-            for(size_t i=0;i<cast.people.size();++i){
-                const auto &person=cast.people[i];
-                const int x=450+int(i)*180;
-
-                fill(x,595,x+100,745,0xff252525);
-
-                if(person.image.valid())
-                    drawVideoPoster(
-                        person.image,x,595,100,150);
-
-                printFit(x,750,
-                    person.member.name,
-                    fontSmall,cinemaText,170);
-
-                printFit(x,780,
-                    person.member.characterName,
-                    fontSmall,cinemaMuted,170);
-            }
-        }
-    }else if(movie){
-        printFit(450,600,
-            "Schauspielerdaten werden geladen ...",
-            fontSmall,cinemaMuted,1090);
-    }
-
-    if(!videoNotice.empty())
-            printFit(52,775,videoNotice,
-                fontSmall,cinemaAccent,1496);
-
-        printFit(52,830,
-            "OK: Abspielen    Zurück: Videothek",
-            fontBody,cinemaText,1496);
+        printFit(900,838,
+            videoCastNav.active
+                ?"Hoch / Zurück: Details"
+                :"Runter / Blau: Personen",
+            fontSmall,kMuted,640);
     }
 
     void drawVideoBrowser()
@@ -3316,6 +3266,70 @@ private:
             key & ~k_Repeat);
 
         if(videoDetails){
+            const VideoCastRead *selectedCast=nullptr;
+
+            if(videoSelected>=0 &&
+               videoSelected<int(videoEntries.size())){
+
+                const auto &entry=videoEntries[videoSelected];
+                const auto *movie=resolvedVideo(entry);
+
+                const auto it=videoCastCache.find(
+                    videoMetadataKey(entry));
+
+                if(movie &&
+                   it!=videoCastCache.end() &&
+                   it->second.movieId==movie->externalId)
+                    selectedCast=&it->second;
+            }
+
+            const int castCount=selectedCast
+                ?int(selectedCast->people.size()):0;
+
+            videoCastNav.Reconcile(castCount);
+
+            if(videoCastNav.active){
+
+                if(base==kOk){
+                    const int index=videoCastNav.selected;
+
+                    if(selectedCast &&
+                       index>=0 && index<castCount){
+
+                        const std::string name=
+                            selectedCast->people[index]
+                                .member.name;
+
+                        if(!name.empty())
+                            openSearch(name);
+                    }
+
+                }else if(base==kBack ||
+                         base==kInfo ||
+                         base==kUp){
+
+                    videoCastNav.Close();
+
+                }else if(base==kLeft ||
+                         base==kRight){
+
+                    videoCastNav.Move(
+                        base==kLeft?-1:1,castCount);
+                }
+
+                draw();
+                return osContinue;
+            }
+
+            if((base==kDown || base==kBlue) &&
+               castCount>0){
+
+                videoCastNav.Open();
+                draw();
+                return osContinue;
+            }
+
+
             if(base==kBack || base==kInfo){
                 videoDetails=false;
                 videoDetailOffset=0;
@@ -3331,6 +3345,25 @@ private:
                 return osContinue;
             }
 
+            if(base==kLeft || base==kRight){
+                if(videoSelected>=0 &&
+                   videoSelected<int(videoEntries.size())){
+
+                    const auto it=videoCastCache.find(
+                        videoMetadataKey(
+                            videoEntries[videoSelected]));
+
+                    if(it!=videoCastCache.end()){
+                        videoCastNav.active=true;
+                        videoCastNav.Move(
+                            base==kLeft?-1:1,
+                            int(it->second.people.size()));
+                        draw();
+                    }
+                }
+                return osContinue;
+            }
+
             if(base!=kOk)
                 return osContinue;
         }
@@ -3341,6 +3374,7 @@ private:
 
             videoDetails=true;
             videoDetailOffset=0;
+            videoCastNav.Close();
             videoNotice.clear();
             scheduleVideoBackdrop();
             scheduleVideoCast();
@@ -10765,7 +10799,7 @@ private:
         destroyHomeAnimation(); // mode transitions never retain a temporary strip
         suiteosd::PerfStage render("draw_begin","draw_end");
         ++fullDraws;
-        if(videosActive){
+        if(videosActive && !searchActive){
             restoreLivePreview();
             drawVideoBrowser();
             flushHomeOsd();
@@ -10954,7 +10988,7 @@ public:
             restoreVideoBrowser();
     }
     bool NeedsFastResponse() override {
-        if(videosActive)
+        if(videosActive && !searchActive)
             return videoLoading;
         if(homeAnimation.strip||heroZap.pending()||(heroVideoVisible()&&heroFrameGate.Fast(cDevice::CurrentChannel(),suiteosd::HeroFrameGate::Clock::now())))return true;
         if(cOsdObject::NeedsFastResponse())return true; // existing ImageNext animation
@@ -11092,7 +11126,7 @@ public:
     eOSState ProcessKey(eKeys key) override
     {
         const eKeys base = static_cast<eKeys>(key & ~k_Repeat);
-        if(videosActive)return processVideoKey(key);
+        if(videosActive && !searchActive)return processVideoKey(key);
         const bool weatherChanged=seenWeatherRevision!=nativeHome.weatherRevision();
         if(weatherChanged){seenWeatherRevision=nativeHome.weatherRevision();syncWeatherNavigation();}
         if(weatherDetails){

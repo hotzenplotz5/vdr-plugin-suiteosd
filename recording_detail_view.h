@@ -57,7 +57,8 @@ inline void DrawRecordingHero(cOsd *osd, int width, int height,
     const std::string &recorded, const std::string &description,
     const Artwork &fanart, const Artwork &poster, int scroll,
     const CreditNavigation *nav, std::map<std::string, Artwork> &portraits,
-    bool reservePoster=false,bool loadingPoster=false)
+    bool reservePoster=false,bool loadingPoster=false,
+    bool videoLibrary=false)
 {
     if (!osd) return;
     auto X = [width](int x) { return x * width / 1600; };
@@ -96,7 +97,7 @@ inline void DrawRecordingHero(cOsd *osd, int width, int height,
         }
     }
     const int tx = (poster.valid()||reservePoster) ? 350 : 54;
-    text(tx,112,"AUFNAHME",smallFont,accent,990);
+    text(tx,112,videoLibrary?"FILM":"AUFNAHME",smallFont,accent,990);
     text(tx,149,detail.title.empty() ? fallbackTitle : detail.title,titleFont,white,1190);
     const auto episode=RecordingEpisodeLabel(detail);
     const auto secondary=!episode.empty()?episode:!detail.originalTitle.empty()&&detail.originalTitle!=detail.title?detail.originalTitle:detail.tagline;
@@ -119,7 +120,14 @@ inline void DrawRecordingHero(cOsd *osd, int width, int height,
             " / " + std::to_string(lines.size()),smallFont,muted,800);
 
     rect(0,581,1600,239,dark);
-    text(48,590,nav ? (nav->active ? "Schauspieler & Mitwirkende  ·  OK: Person suchen" : "Schauspieler & Mitwirkende  ·  Runter / Blau: auswählen") : "Schauspieler & Mitwirkende",bodyFont,white,1250);
+    if(videoLibrary)
+        text(48,590,
+            nav && nav->active
+                ?"Schauspieler & Mitwirkende  ·  OK: Person suchen"
+                :"Schauspieler & Mitwirkende  ·  Runter / Blau: auswählen",
+            bodyFont,white,1250);
+    else
+        text(48,590,nav ? (nav->active ? "Schauspieler & Mitwirkende  ·  OK: Person suchen" : "Schauspieler & Mitwirkende  ·  Runter / Blau: auswählen") : "Schauspieler & Mitwirkende",bodyFont,white,1250);
     if (detail.people.empty()) {
         text(48,650,EmptyCreditsText(detail),bodyFont,muted,1450);
         return;
