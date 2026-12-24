@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <filesystem>
 #include <regex>
 #include <string>
@@ -86,6 +87,21 @@ inline VideoMetadata ParseVideoMetadata(
         result.title = path.stem().string();
 
     return result;
+}
+
+// List rows show titles only. A detail view needs just its selected poster.
+inline bool VideoPosterNeeded(bool grid, bool details, bool selected)
+{
+    return grid || (details && selected);
+}
+
+inline bool ReuseVideoViewMatch(const std::string &priorScope,
+    const std::string &currentScope, const std::string &status,
+    std::chrono::steady_clock::duration age)
+{
+    return !priorScope.empty() && priorScope == currentScope &&
+           status == "matched" && age >= std::chrono::seconds(0) &&
+           age < std::chrono::minutes(30);
 }
 
 struct VideoEntry {

@@ -13,6 +13,17 @@ using namespace suiteosd;
 int main(int argc, char **argv)
 {
     assert(argc == 2);
+    assert(VideoPosterNeeded(true,false,false));
+    assert(!VideoPosterNeeded(false,false,true));
+    assert(!VideoPosterNeeded(false,true,false));
+    assert(VideoPosterNeeded(false,true,true));
+    const auto freshAge=std::chrono::seconds(45);
+    assert(ReuseVideoViewMatch("a","a","matched",freshAge));
+    assert(!ReuseVideoViewMatch("a","b","matched",freshAge));
+    assert(!ReuseVideoViewMatch("","","matched",freshAge));
+    assert(!ReuseVideoViewMatch("a","a","ambiguous",freshAge));
+    assert(!ReuseVideoViewMatch("a","a","matched",std::chrono::minutes(30)));
+    std::cout << "VIDEO_VIEW_POSTER_REUSE=PASS\n";
     assert(RecordingCardReadAllowed(true,0,false));
     assert(RecordingCardReadAllowed(true,3,false));
     assert(!RecordingCardReadAllowed(true,4,false));

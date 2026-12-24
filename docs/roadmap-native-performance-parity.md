@@ -75,3 +75,9 @@ Stand: 24.12.2026 – Maintainer-Auftrag. Teilroadmap zu OSD.PERF und MP.6.10f.4
 - Sichtbare fehlende Aufträge starten vor dem ersten Flush. Abgelaufene Einträge werden beim Zeichnen und bei Detailaufträgen verworfen. Fast-Dispatch für laufende Worker ist bereits enthalten.
 - Lokaler C++17-Test VIDEO_INVENTORY_IDENTITY prüft Wiederholung, Umbenennung, Größenänderung und Austausch mit gleicher Größe und mtime. Plugin-Build und TV-Messung offen.
 - NP.4b offen: autorisierte kompakte Filmprojektion über das Schließen hinaus. Der bisherige Resolver-Aufruf liefert dem Client keinen eigenen Wiederverwendungsnachweis. Kein Übertragen des Recording-Scope auf Filmkandidaten. Warmstart und Zahl der Resolver-Aufrufe nach erneutem Öffnen noch zu messen.
+
+### NP.4b – Sichtbare Poster und Wiederverwendung innerhalb der Ansicht
+
+- NP.4a auf yaVDR getestet und gebaut, keine Installation. Core eca14201b verwendet in MetadataController bereits MovieMetadataMatchCache. Die API verlangt für private Raster eine aktuelle autorisierte Kandidatenauflösung. Resolver-JSON bleibt no-store.
+- Liste lädt Titel ohne unsichtbare Poster. Details fordern das ausgewählte Cover an, das Raster die sichtbaren Cover. Beim Wechsel wird der Treffer derselben Ansicht nur bei gleicher Datei, gültigem Profil, Artwork-Epoche, gleichem Credential-Scope und unveränderter Laufzeit übernommen. Ausstehende Karten starten vor dem Zeichnen nach einer Navigation oder einem Worker-Ergebnis.
+- HOME_TRACE unterscheidet video_resolve_start/end, video_view_match_reuse und video_artwork_cache_hit/miss. VIDEO_VIEW_POSTER_REUSE prüft Bedarf und Gültigkeit. Erneutes Öffnen nach Schließen fordert weiterhin die Autorisierung beim Core an. TV-Latenz und Zahl der tatsächlichen Provider-Suchen bleiben offen.

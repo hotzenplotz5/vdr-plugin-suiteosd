@@ -2157,6 +2157,8 @@ private:
         suiteosd::CoreMovieResolution result;
         suiteosd::Artwork poster;
         int artworkHttp=0;
+        bool posterDeferred=false;
+        std::string credentialScope;
         bool ok=false;
     };
 
@@ -2699,7 +2701,7 @@ private:
         if(read.result.status!="matched")
             return age<std::chrono::minutes(5);
 
-        if(!read.result.movie.posterReference.empty() &&
+        if(!read.posterDeferred && !read.result.movie.posterReference.empty() &&
            !read.poster.valid())
             return age<std::chrono::seconds(30);
 
@@ -2741,8 +2743,13 @@ private:
             const auto cached=videoMetadataCache.find(key);
 
             if(cached!=videoMetadataCache.end()){
-                if(videoMetadataFresh(cached->second))
+                if(videoMetadataFresh(cached->second)){
+                    if(!cached->second.posterDeferred ||
+                       !suiteosd::VideoPosterNeeded(videoGrid,videoDetails,i==videoSelected))
+                        return;
+                    candidate=i;
                     return;
+                }
 
                 videoMetadataCache.erase(cached);
             }
@@ -2773,13 +2780,24 @@ private:
 
         const auto profileRevision=videoProfileRevision;
         const auto cacheEpoch=videoArtworkEpoch;
+        const bool wantPoster=suiteosd::VideoPosterNeeded(videoGrid,videoDetails,candidate==videoSelected);
+        // Keep the title visible during promotion. No pixels or cast are copied.
+        suiteosd::CoreMovieResolution prior;
+        std::string priorScope;
+        std::chrono::steady_clock::time_point priorTime{};
+        const auto previous=videoMetadataCache.find(key);
+        if(previous!=videoMetadataCache.end() && previous->second.posterDeferred){
+            prior=previous->second.result;
+            priorScope=previous->second.credentialScope;
+            priorTime=previous->second.cachedAt;
+        }
         auto *cache=&nativeHome;
         task.key=key;
         task.generation=generation;
 
         task.job=suiteosd::dispatchAsync(
             "video_metadata_submit",
-            [entry,key,generation,origin,profile,cache,profileRevision,cacheEpoch,posterWidth,posterHeight]{
+            [entry,key,generation,origin,profile,cache,profileRevision,cacheEpoch,posterWidth,posterHeight,wantPoster,prior,priorScope,priorTime]{
                 VideoMetadataRead read;
                 read.key=key;
                 read.generation=generation;read.profile=profileRevision;read.epoch=cacheEpoch;
@@ -2793,19 +2811,32 @@ private:
                        !client.setDeviceCredential(saved))
                         return read;
 
-                    const auto status=client.publicResolveMovie(
-                        "default",
-                        entry.metadata.title,
-                        entry.metadata.year,
-                        read.result);
+                    if(!cache->privateArtwork.current(cacheEpoch) ||
+                       profileRevision!=gProfileRevision.load() || suiteosd::dispatchCancelled())return read;
+                    read.credentialScope=client.artworkCredentialScope();
+                    if(suiteosd::ReuseVideoViewMatch(priorScope,read.credentialScope,
+                           prior.status,std::chrono::steady_clock::now()-priorTime)){
+                        read.result=prior;
+                        read.cachedAt=priorTime;
+                        read.ok=true;
+                        suiteosd::homeTrace("video_view_match_reuse");
+                    }else{
+                        suiteosd::homeTrace("video_resolve_start");
+                        const auto status=client.publicResolveMovie(
+                            "default",entry.metadata.title,entry.metadata.year,read.result);
+                        suiteosd::homeTrace("video_resolve_end");
+                        if((status.http==401||status.http==403)&&profileRevision==gProfileRevision.load())
+                            cache->denyMovieArtwork(cacheEpoch);
+                        if(!cache->privateArtwork.current(cacheEpoch))return read;
+                        read.ok=status.ok;
+                    }
 
-                    if((status.http==401||status.http==403)&&profileRevision==gProfileRevision.load())cache->denyMovieArtwork(cacheEpoch);
-                    if(!cache->privateArtwork.current(cacheEpoch))return read;
-                    read.ok=status.ok;
-
-                    if(read.ok &&
-                       read.result.status=="matched" &&
+                    if(read.ok && read.result.status=="matched" &&
                        !read.result.movie.posterReference.empty()){
+                        if(!wantPoster){
+                            read.posterDeferred=true;
+                            return read;
+                        }
 
                         try{
                         read.poster=cache->movieArtwork(client,read.result.movie,"poster",
@@ -2856,8 +2887,8 @@ private:
                         read.poster.valid()?1:0);
 
                     const auto key=read.key;
-                    read.cachedAt=
-                        std::chrono::steady_clock::now();
+                    if(read.cachedAt==std::chrono::steady_clock::time_point{})
+                        read.cachedAt=std::chrono::steady_clock::now();
 
                     if(!visibleVideoKeys().count(key))continue;
                     videoMetadataCache.erase(key);
@@ -2874,10 +2905,9 @@ private:
 
         }
 
+        scheduleVideoMetadata();
         if(changed)
             draw();
-
-        scheduleVideoMetadata();
     }
 
     const suiteosd::CoreMetadataCandidate *resolvedVideo(
@@ -3530,6 +3560,7 @@ private:
             videoDetailOffset=0;
             videoCastNav.Close();
             videoNotice.clear();
+            scheduleVideoMetadata();
             scheduleVideoBackdrop();
             scheduleVideoCast();
             draw();
@@ -3647,6 +3678,7 @@ private:
             return osContinue;
         }
 
+        scheduleVideoMetadata();
         draw();
         return osContinue;
     }
