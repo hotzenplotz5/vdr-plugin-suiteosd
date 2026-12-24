@@ -36,10 +36,11 @@ int main(int argc, char **argv)
         assert(pages.current(warm->stamp,7,live,at+std::chrono::seconds(4)));
         assert(!pages.current(warm->stamp,7,live,at+std::chrono::seconds(5)));
         assert(!pages.get(1,8,live,at)); // profile change
-        put(1,page);put(3,page);assert(!pages.get(1,7,live,at)); // at most two
-        auto before=pages.get(2,7,live,at);assert(before);
+        put(1,page);put(3,page);put(4,page);put(5,page);put(6,page);
+        assert(!pages.get(2,7,live,at)); // at most five, LRU
+        auto before=pages.get(1,7,live,at);assert(before);
         Page drift{"scope-b","",{9}};put(3,drift);
-        assert(!pages.current(before->stamp,7,live,at)&&!pages.get(2,7,live,at));
+        assert(!pages.current(before->stamp,7,live,at)&&!pages.get(1,7,live,at));
         auto same=pages.get(3,7,live,at);assert(same);
         put(1,drift,7,"cred-b");assert(!pages.current(same->stamp,7,live,at)); // credential partition
         Page privateHistory{"scope-b","account",{4}};put(2,privateHistory,7,"cred-b");
@@ -56,6 +57,21 @@ int main(int argc, char **argv)
         assert(!pages.get(1,7,fence.capture(),at)); // racing update
         put(1,page);fence.disconnected();assert(!fence.capture()&&!pages.get(1,7,0,at));
         fence.connected();assert(fence.capture()!=live&&!pages.get(1,7,fence.capture(),at));
+        // Expired proof never authorizes a retained projection. An
+        // independently authorized page may renew the same live domain.
+        put(1,page);const auto nextLive=fence.capture();
+        assert(!pages.get(1,7,nextLive,at+std::chrono::seconds(6)));
+        assert(pages.needsProof(7,nextLive,at+std::chrono::seconds(6)));
+        pages.put(2,page,"cred-a",7,nextLive,nextLive,pages.version(),at+std::chrono::seconds(6),at+std::chrono::seconds(6));
+        assert(pages.get(1,7,nextLive,at+std::chrono::seconds(6)));
+        assert(!pages.get(1,7,nextLive,at+std::chrono::seconds(60)));
+        const auto renewed=at+std::chrono::seconds(7);
+        pages.put(3,Page{"scope-a","",std::vector<int>(20,1)},"cred-a",7,nextLive,nextLive,pages.version(),renewed,renewed,200,256);
+        assert(pages.get(3,7,nextLive,renewed));
+        pages.put(4,page,"cred-a",7,nextLive,nextLive,pages.version(),renewed,renewed,257,256);
+        assert(!pages.get(4,7,nextLive,renewed));
+        pages.put(5,page,"cred-a",7,nextLive,nextLive,pages.version(),renewed,renewed,100,256);
+        assert(!pages.get(3,7,nextLive,renewed)&&pages.get(5,7,nextLive,renewed));
         std::cout<<"NATIVE_HOME_PROJECTION_CACHE=PASS\n";
     }
 

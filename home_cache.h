@@ -48,40 +48,64 @@ public:
     };
     struct Preview { Page page;std::string credential;Stamp stamp; };
 private:
-    std::map<Key,Preview> pages;
+    struct Stored {Page page;Clock::time_point retainedUntil;std::size_t nodes;std::uint64_t used;};
+    std::map<Key,Stored> pages;
     std::string scope,credential_;
     unsigned long profile_=0;
-    std::uint64_t stream_=0,version_=1;
+    std::uint64_t stream_=0,version_=1,clock_=0;
+    Clock::time_point proofUntil{};
+    static constexpr std::size_t MaxPages=5,MaxNodes=256;
+    std::size_t nodes()const{
+        std::size_t total=0;for(const auto &entry:pages)total+=entry.second.nodes;return total;
+    }
 public:
-    void clear(){pages.clear();scope.clear();credential_.clear();++version_;profile_=0;stream_=0;}
+    void clear(){pages.clear();scope.clear();credential_.clear();++version_;profile_=0;stream_=0;proofUntil={};}
     std::uint64_t version()const{return version_;}
+    bool needsProof(unsigned long profile,std::uint64_t stream,Clock::time_point now=Clock::now())const{
+        return stream&&stream==stream_&&profile==profile_&&now>=proofUntil&&
+            std::any_of(pages.begin(),pages.end(),[&](const auto &entry){return now<entry.second.retainedUntil;});
+    }
     bool current(const Stamp &s,unsigned long profile,std::uint64_t stream,
                  Clock::time_point now=Clock::now())const{
-        return stream&&s.stream==stream&&s.profile==profile&&s.version==version_&&now<s.expires;
+        return stream&&s.stream==stream&&s.profile==profile&&s.version==version_&&now<s.expires&&now<proofUntil;
     }
     void put(const Key &key,const Page &page,const std::string &credential,
              unsigned long profile,std::uint64_t captured,std::uint64_t live,std::uint64_t expectedVersion,
-             Clock::time_point began,Clock::time_point now=Clock::now()){
-        if(!captured||captured!=live||expectedVersion!=version_)return; // late HTTP result
-        if(page.recordingScope.empty()||credential.empty()){
-            clear();return;
-        }
+             Clock::time_point began,Clock::time_point now=Clock::now(),std::size_t weight=0,
+             std::size_t maxCards=12){
+        if(!captured||captured!=live||expectedVersion!=version_)return;
+        if(page.recordingScope.empty()||credential.empty()){clear();return;}
         if(profile_!=profile||stream_!=live||scope!=page.recordingScope||credential_!=credential){
             clear();profile_=profile;stream_=live;scope=page.recordingScope;credential_=credential;
         }
         const auto expires=began+std::chrono::seconds(5);
-        if(now>=expires||!page.historyScope.empty()||page.cards.size()>12){
-            pages.erase(key);return;
+        // Renew only from a new, authorized response in the SAME uninterrupted
+        // recording stream. Never extend proof merely because a cache was read.
+        if(!page.historyScope.empty()){pages.erase(key);return;}
+        if(now>=expires)return;
+        proofUntil=std::max(proofUntil,expires);
+        pages.erase(key);
+        if(!weight)weight=page.cards.size();
+        if(page.cards.size()>maxCards||weight>MaxNodes)return;
+        for(auto it=pages.begin();it!=pages.end();)
+            if(now>=it->second.retainedUntil)it=pages.erase(it);else ++it;
+        while(!pages.empty()&&(pages.size()>=MaxPages||nodes()+weight>MaxNodes)){
+            auto oldest=std::min_element(pages.begin(),pages.end(),[](const auto &a,const auto &b){
+                return a.second.used<b.second.used;
+            });
+            pages.erase(oldest);
         }
-        if(pages.size()>=2&&!pages.count(key))pages.erase(pages.begin());
-        pages.insert_or_assign(key,Preview{page,credential,{profile,live,version_,expires}});
+        pages.emplace(key,Stored{page,began+std::chrono::seconds(60),weight,++clock_});
     }
     std::optional<Preview> get(const Key &key,unsigned long profile,std::uint64_t stream,
                                Clock::time_point now=Clock::now()){
+        if(!stream||profile!=profile_||stream!=stream_)return {};
         auto it=pages.find(key);
         if(it==pages.end())return {};
-        if(!current(it->second.stamp,profile,stream,now)){pages.erase(it);return {};}
-        return it->second;
+        if(now>=it->second.retainedUntil){pages.erase(it);return {};}
+        if(now>=proofUntil)return {}; // dormant, not authorized for display
+        it->second.used=++clock_;
+        return Preview{it->second.page,credential_,{profile,stream,version_,std::min(proofUntil,it->second.retainedUntil)}};
     }
 };
 // Small bounded concurrent working set; not a server-side request gate.

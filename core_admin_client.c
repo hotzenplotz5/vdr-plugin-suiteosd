@@ -2048,13 +2048,18 @@ CoreStatus CoreAdminClient::publicHomeDirectory(const std::string &backend,HomeK
     CoreHomePage result;
     CoreHomeCard root;root.kind=CoreHomeCard::Kind::Root;root.key="root";root.title="Hauptverzeichnis";
     std::set<std::string> seen;
+    std::int64_t proofTotal=-1;
     for(int offset=0;!cancel.load();){
         CoreHomePage chunk;
         const auto status=publicHomePage(backend,kind,"",limit,offset,0,chunk);
         if(!status.ok)return status;
+        if(offset==0){result.recordingScope=chunk.recordingScope;proofTotal=chunk.total;}
+        else if(result.recordingScope!=chunk.recordingScope)result.recordingScope.clear();
+        if(chunk.total!=proofTotal||chunk.nextOffset>proofTotal||
+            chunk.hasMore!=(chunk.nextOffset<proofTotal))result.recordingScope.clear();
         const auto before=seen.size();
         for(auto &card:chunk.cards){
-            if(!seen.insert(card.key).second)continue;
+            if(!seen.insert(card.key).second){result.recordingScope.clear();continue;}
             if(genres){
                 if(card.count>0)result.cards.push_back(std::move(card));
             }else if(card.kind==CoreHomeCard::Kind::Recording)root.children.push_back(std::move(card));
@@ -2123,11 +2128,14 @@ CoreStatus CoreAdminClient::publicSeriesPage(const std::string &backend,CoreHome
     std::map<std::string,CoreHomeCard> groups;
     std::set<std::string> seen;
     std::int64_t expected=-1;
+    std::string recordingScope;
     auto invalid=[&](){return (last_={false,0,"Inkonsistente öffentliche Serienseite"});};
     for(int offset=0;!cancel.load();){
         CoreHomePage members;
         const auto status=publicHomePage(backend,HomeKind::Genre,"series",100,offset,0,members);
         if(!status.ok)return status;
+        if(offset==0)recordingScope=members.recordingScope;
+        else if(recordingScope!=members.recordingScope)recordingScope.clear();
         if(expected<0)expected=members.total;
         if(expected!=members.total||expected>std::numeric_limits<int>::max()||offset>expected||
             members.cards.size()!=size_t(std::min<std::int64_t>(100,expected-offset))||
@@ -2176,7 +2184,7 @@ CoreStatus CoreAdminClient::publicSeriesPage(const std::string &backend,CoreHome
         const int cmp=std::strcoll(a.title.c_str(),b.title.c_str());
         return cmp!=0?cmp<0:a.key<b.key;
     };
-    CoreHomePage result;
+    CoreHomePage result;result.recordingScope=std::move(recordingScope);
     for(auto &entry:groups){
         auto &group=entry.second;
         for(auto &season:group.children){

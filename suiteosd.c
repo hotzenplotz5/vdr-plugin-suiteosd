@@ -1565,7 +1565,8 @@ public:
     using ArtworkEpoch=decltype(privateArtwork)::Epoch;
     using ProjectionStamp=ProjectionCache::Stamp;
     static bool reusableProjection(suiteosd::HomeKind kind){
-        return kind==suiteosd::HomeKind::New||kind==suiteosd::HomeKind::Movies;
+        using K=suiteosd::HomeKind;
+        return kind==K::New||kind==K::Movies||kind==K::Genres||kind==K::Folders||kind==K::Series;
     }
     std::uint64_t projectionStream()const{
         return profileRevision==gProfileRevision.load()?recordingProjectionFence.capture():0;
@@ -1579,8 +1580,23 @@ public:
     }
     void rememberProjection(suiteosd::HomeKind kind,int year,const suiteosd::CoreHomePage &page,
         const std::string &credential,unsigned long profile,std::uint64_t stream,std::uint64_t version,Clock::time_point began){
-        if(reusableProjection(kind)&&profile==gProfileRevision.load())
-            recordingProjections.put({kind,year},page,credential,profile,stream,projectionStream(),version,began);
+        if(reusableProjection(kind)&&profile==gProfileRevision.load()){
+            using K=suiteosd::HomeKind;
+            // Do not truncate a grouped navigation tree: all its children
+            // must remain available, or use the ordinary authoritative read.
+            std::size_t nodes=0;
+            const auto count=[&](auto &&self,const auto &cards)->void{
+                for(const auto &card:cards){
+                    if(++nodes>256)return;
+                    self(self,card.children);
+                    if(nodes>256)return;
+                }
+            };
+            count(count,page.cards);
+            const auto maxCards=(kind==K::New||kind==K::Movies)?12U:256U;
+            recordingProjections.put({kind,year},page,credential,profile,stream,projectionStream(),version,
+                began,Clock::now(),nodes,maxCards);
+        }
     }
     void denyProjection(unsigned long profile,std::uint64_t stream){
         if(profile==gProfileRevision.load()&&stream&&stream==projectionStream()){
@@ -1636,7 +1652,7 @@ public:
         reset();width=w;height=h;nextWeather={};
     }
     void opened(){menu=true;if(publicPrime.valid())publicPrimeRequested=true;publicPrimeCancel.store(true);dirty.clear();evicted.clear();}
-    void closed(){menu=false;dirty.clear();evicted.clear();inFlightVisible=false;suiteosd::CloseNativeHomeWork(pending);}
+    void closed(){menu=false;if(recordingProjections.needsProof(gProfileRevision.load(),projectionStream()))publicPrimeRequested=true;dirty.clear();evicted.clear();inFlightVisible=false;suiteosd::CloseNativeHomeWork(pending);}
     bool graphicsReady()const{return graphicsReady_;}
     unsigned long graphicsRevision()const{return graphicsRevision_;}
     bool visibleWorkPending()const{
