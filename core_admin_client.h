@@ -200,6 +200,7 @@ struct CoreHomePage {
     int nextOffset = 0;
     bool hasMore = false;
     std::string historyScope; // account, device, local (native projection), or empty (older Core)
+    std::string recordingScope; // current authorized projection proof; empty = online only
 };
 // Only Home card presentation groups movies. Raw recording pages remain
 // available to the native recording browser and all recording actions.
@@ -253,6 +254,7 @@ class CoreAdminClient {
         std::string etag;
         std::string cookie;
         std::string cacheControl;
+        std::string homeBackend,homeRecordingScope;
         std::string error;
         bool ok() const { return http >= 200 && http < 300 && error.empty(); }
     };

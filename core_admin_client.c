@@ -135,6 +135,8 @@ struct Transfer {
     std::string etag;
     std::string cookie;
     std::string cacheControl;
+    std::string homeBackend,homeRecordingScope;
+    bool sawHomeBackend=false,sawHomeRecordingScope=false;
     std::string serverTiming;
     bool timing=false;
     bool tooLarge = false;
@@ -153,8 +155,17 @@ size_t receiveBody(char *bytes, size_t n, size_t size, void *ctx) {
 size_t receiveHeader(char *bytes, size_t n, size_t size, void *ctx) {
     auto &x = *static_cast<Transfer *>(ctx);
     const size_t count = n * size;
-    if (count > 8192) return count;
+    if (count > 8192) {
+        x.homeBackend.clear();x.homeRecordingScope.clear();
+        x.sawHomeBackend=true;x.sawHomeRecordingScope=true;
+        return count;
+    }
     const std::string line(bytes, count);
+    // Only the final HTTP response may authorize a presentation cache.
+    if(line.rfind("HTTP/",0)==0){
+        x.homeBackend.clear();x.homeRecordingScope.clear();
+        x.sawHomeBackend=false;x.sawHomeRecordingScope=false;
+    }
     const auto col = line.find(':');
     if (col == std::string::npos) return count;
     const std::string name = line.substr(0, col);
@@ -164,6 +175,16 @@ size_t receiveHeader(char *bytes, size_t n, size_t size, void *ctx) {
             x.etag = value;
     } else if (strcasecmp(name.c_str(), "Server-Timing") == 0 && x.timing) {
         if(x.serverTiming.size()+count<=8192)x.serverTiming+=","+headerTrim(line.substr(col+1));
+    } else if (strcasecmp(name.c_str(), "X-VDR-Suite-Home-Backend") == 0 ||
+               strcasecmp(name.c_str(), "X-VDR-Suite-Home-Recording-Scope") == 0) {
+        const bool backend=strcasecmp(name.c_str(), "X-VDR-Suite-Home-Backend")==0;
+        auto &seen=backend?x.sawHomeBackend:x.sawHomeRecordingScope;
+        auto &value=backend?x.homeBackend:x.homeRecordingScope;
+        const auto candidate=headerTrim(line.substr(col+1));
+        if(seen||candidate.size()>128||candidate.find_first_of("\r\n")!=std::string::npos)
+            value.clear();
+        else value=candidate;
+        seen=true;
     } else if (strcasecmp(name.c_str(), "Cache-Control") == 0) {
         x.cacheControl += "," + headerTrim(line.substr(col+1));
     } else if (name.size() == 10 &&
@@ -727,6 +748,8 @@ CoreAdminClient::Reply CoreAdminClient::request(
     reply.etag = std::move(receive.etag);
     reply.cookie = std::move(receive.cookie);
     reply.cacheControl=std::move(receive.cacheControl);
+    reply.homeBackend=std::move(receive.homeBackend);
+    reply.homeRecordingScope=std::move(receive.homeRecordingScope);
     curl_easy_reset(curl);
     curl_slist_free_all(headers);
     return reply;
@@ -1806,6 +1829,8 @@ CoreStatus CoreAdminClient::publicMusicArtwork(const std::string &backend,std::i
 }
 CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind kind,
     const std::string &key,int limit,int offset,int year,CoreHomePage &page) {
+    // An unsuccessful refresh must not retain an earlier authorization proof.
+    page.recordingScope.clear();
     if(!hasDeviceCredential()||!safeId(backend)||limit<1||limit>((kind==HomeKind::Genre||kind==HomeKind::Folders||kind==HomeKind::Root)?100:30)||offset<0)
         return (last_={false,0,"Geräteanmeldung oder Home-Abfrage ungültig"});
     const auto scope="?backendId="+queryEncode(backend);
@@ -1850,6 +1875,13 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
     if(!json_object_is_type(items,json_type_array))return invalid();
     const auto n=json_object_array_length(items);
     CoreHomePage next;
+    // The Core's opaque scoped projection proof is not an access token.
+    // Older cores and ambiguous/mismatched headers leave this page online-only.
+    const auto &proof=r.homeRecordingScope;
+    if(!history&&r.homeBackend==backend&&proof.size()==68&&proof.rfind("vsr-",0)==0&&
+       std::all_of(proof.begin()+4,proof.end(),[](unsigned char c){
+           return (c>='0'&&c<='9')||(c>='a'&&c<='f');
+       }))next.recordingScope=proof;
     size_t begin=0,end=n;
     if(history){
         if(stringOf(root.get(),"backendId")!=backend||n>100)return invalid();
