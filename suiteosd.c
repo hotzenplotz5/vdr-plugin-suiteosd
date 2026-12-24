@@ -11058,7 +11058,10 @@ public:
     }
     bool NeedsFastResponse() override {
         if(videosActive && !searchActive)
-            return videoLoading;
+            return videoLoading || suiteosd::fastDispatch(
+                videoCastJob.valid() || videoBackdropJob.valid() ||
+                std::any_of(videoMetadataJobs.begin(),videoMetadataJobs.end(),
+                    [](const auto &task){return task.job.valid();}));
         if(homeAnimation.strip||heroZap.pending()||(heroVideoVisible()&&heroFrameGate.Fast(cDevice::CurrentChannel(),suiteosd::HeroFrameGate::Clock::now())))return true;
         if(cOsdObject::NeedsFastResponse())return true; // existing ImageNext animation
         if(!osd)return false;
