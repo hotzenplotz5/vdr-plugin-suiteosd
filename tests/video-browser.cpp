@@ -117,6 +117,23 @@ int main(int argc, char **argv)
         assert(!pages.get(4,7,nextLive,renewed));
         pages.put(5,page,"cred-a",7,nextLive,nextLive,pages.version(),renewed,renewed,100,256);
         assert(!pages.get(3,7,nextLive,renewed)&&pages.get(5,7,nextLive,renewed));
+        const auto oldVersion=pages.version();
+        const auto oldStream=fence.capture();
+        fence.disconnected();
+        assert(!pages.get(5,7,fence.capture(),renewed));
+        pages.clear(); // profile switch while offline
+        fence.connected();
+        const auto active=fence.capture();
+        pages.put(5,drift,"cred-b",8,active,active,pages.version(),renewed,renewed);
+        pages.put(5,page,"cred-a",7,oldStream,active,oldVersion,renewed,renewed);
+        auto fresh=pages.get(5,8,active,renewed);
+        assert(fresh && fresh->credential=="cred-b" && fresh->page.recordingScope=="scope-b");
+        assert(!pages.get(5,7,active,renewed));
+        fence.disconnected();
+        assert(!pages.current(fresh->stamp,8,fence.capture(),renewed));
+        fence.connected();
+        assert(!pages.get(5,8,fence.capture(),renewed));
+        std::cout<<"NP5C_OFFLINE_RECONNECT_PROFILE=PASS\n";
         std::cout<<"NATIVE_HOME_PROJECTION_CACHE=PASS\n";
     }
 
@@ -358,6 +375,12 @@ int main(int argc, char **argv)
     auto moved = browser.Entries()[2];
     assert(moved.metadata.title == entries[2].metadata.title);
     assert(moved.inventoryKey != original);
+    const VideoPlaybackReturnKey playback{original,7,9};
+    assert(playback.matches(entries[2],7,9));
+    assert(!playback.matches(entries[2],8,9));
+    assert(!playback.matches(entries[2],7,10));
+    assert(!playback.matches(moved,7,9));
+    assert(!VideoPlaybackReturnKey{}.matches(entries[2],7,9));
     const std::set<std::string> dirty{original};
     assert(VideoGridNeedsPaint(entries[0],nullptr));
     assert(!VideoGridNeedsPaint(entries[0],&dirty));
@@ -372,6 +395,8 @@ int main(int argc, char **argv)
     video_fs::rename(file, renamed);
     assert(browser.Entries()[2].inventoryKey != edited.inventoryKey);
     video_fs::rename(renamed, file);
+    assert(!playback.matches(browser.Entries()[2],7,9));
+    std::cout << "MP7_PLAYBACK_RETURN_IDENTITY=PASS\n";
     std::cout << "VIDEO_INVENTORY_IDENTITY=PASS\n";
 
     assert(browser.Enter(entries[0]));

@@ -121,3 +121,8 @@ Tests, Plugin-Build und Installation erfolgreich. VDR neu gestartet, Core unver�
 - RSS des VDR-Prozesses in den letzten 30 Sekunden von 660,0 auf 327,8 MiB gesunken. Bei allen fünf gemessenen Freigaben blieben 0 Byte Ansichts-Raster. Keine Aussage über Langzeitlecks.
 - Erste Ausgabe kalt 91,3 ms, warm 25,0 und 64,9 ms. Maximaler D-Pad-Wert 64,6 ms bei insgesamt 18 Eingaben.
 - Ein langsamer search_submit. Bei Wiederholung separat untersuchen. Offline-, Reconnect- und Profilwechseltests bleiben für NP.5 offen.
+
+### NP.5c – Offline, Wiederverbindung und Profilwechsel (25.12.2026)
+
+- NP5C_OFFLINE_RECONNECT_PROFILE prüft Verbindungsabbruch, Profilwechsel im Offlinebetrieb, frischen autorisierten Abruf, verspätete Antwort des alten Profils und erneuten Verbindungsabbruch. Die alte Antwort darf die neue Ansicht weder ersetzen noch invalidieren.
+- Lokaler Cache-Regressionstest bestanden. Bestehende HTTP-/SSE-Tests und Plugin-Build auf yaVDR noch zu bestätigen. Keine produktiven Zugangsdaten geändert. Kein realer Netzausfall simuliert.

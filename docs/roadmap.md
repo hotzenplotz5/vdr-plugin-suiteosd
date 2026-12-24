@@ -779,7 +779,7 @@ Freigegebene Entwicklungsplanung vom 24.12.2026. MP.7 folgt auf MP.6.10f. Besteh
 | MP.12 | IPTV-VOD und Wiedergabelisten: MP.5 konkretisieren; bestehendes IPTV-Addon und MediaPlayer-Vertrag nutzen; Protokolle, Redirects, Zugangsdaten, Abbruch, Seek und unbekannte Dauer prüfen. |
 | MP.13 | Integration, Paketierung und Release für yaVDR und MLD: Regression, ABI, Paketinstallation und echte TV-Abnahme getrennt dokumentieren; Merge nur nach ausdrücklicher Freigabe. |
 
-Alle MP.7–MP.13 sind geplant, nicht implementiert oder abgenommen. MP.14 bleibt optional und kein Release-Blocker.
+MP.7a begonnen (25.12.2026). Die Rückkehr aus einer eigenen MediaPlayer-Sitzung prüft Profil und Fortschrittskontext vor dem Öffnen sowie die Dateikennung aus NP.4a nach dem Verzeichnis-Readback. Ersetzte Dateien am gleichen Pfad übernehmen die Auswahl nicht. MP7_PLAYBACK_RETURN_IDENTITY lokal bestanden. Fortschritt, Resume und die Unterscheidung von Stop und EOF bleiben offen. Der inaktive Status allein gilt nicht als Filmende. MP.8–MP.13 sind geplant. MP.14 bleibt optional und kein Release-Blocker.
 
 ## MP.14 – Optional upstream MediaPlayer API extension
 

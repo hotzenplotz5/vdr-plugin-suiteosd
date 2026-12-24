@@ -123,6 +123,17 @@ struct VideoEntry {
     std::string inventoryKey{};
 };
 
+struct VideoPlaybackReturnKey {
+    std::string inventory;
+    unsigned long profile=0,accountRevision=0;
+    bool current(unsigned long actor,unsigned long account)const{
+        return !inventory.empty() && profile==actor && accountRevision==account;
+    }
+    bool matches(const VideoEntry &entry,unsigned long actor,unsigned long account)const{
+        return current(actor,account) && !entry.directory && inventory==entry.inventoryKey;
+    }
+};
+
 inline bool VideoGridNeedsPaint(const VideoEntry &entry,
     const std::set<std::string> *changed)
 {

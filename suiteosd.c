@@ -2030,7 +2030,7 @@ struct VideoBrowserReturn {
     bool pending=false;
     std::string source;
     std::filesystem::path directory;
-    std::filesystem::path selected;
+    suiteosd::VideoPlaybackReturnKey selected;
     int first=0;
     bool grid=true;
 };
@@ -2156,7 +2156,7 @@ private:
     unsigned long videoGeneration=0;
     bool videoLoading=false;
     bool videoReadPending=false;
-    std::filesystem::path videoRestoreSelection;
+    suiteosd::VideoPlaybackReturnKey videoRestoreSelection;
     int videoRestoreFirst=0;
 
 
@@ -3038,11 +3038,12 @@ private:
             videoSelected=0;
             videoFirst=0;
 
-            if(!videoRestoreSelection.empty()){
+            if(!videoRestoreSelection.inventory.empty()){
                 const auto found=std::find_if(
                     videoEntries.begin(),videoEntries.end(),
                     [&](const suiteosd::VideoEntry &entry){
-                        return entry.path==videoRestoreSelection;
+                        return videoRestoreSelection.matches(entry,gProfileRevision.load(),
+                            nativeHome.progressScopeRevision());
                     });
 
                 if(found!=videoEntries.end()){
@@ -3056,7 +3057,7 @@ private:
                     normalizeVideoSelection();
                 }
 
-                videoRestoreSelection.clear();
+                videoRestoreSelection={};
             }
 
             // Start missing visible work before the first potentially slow flush.
@@ -3097,7 +3098,7 @@ private:
         videoNotice.clear();
 
         videoBrowser=suiteosd::VideoBrowser{};
-        videoRestoreSelection.clear();
+        videoRestoreSelection={};
         if(!videoBrowser.Open(videoDirectory()))
             videoNotice="Videoverzeichnis nicht verfügbar";
 
@@ -3111,6 +3112,7 @@ private:
         videoBrowserReturn={};
 
         if(!saved.pending ||
+           !saved.selected.current(gProfileRevision.load(),nativeHome.progressScopeRevision()) ||
            saved.source!=videoDirectory())
             return;
 
@@ -3606,7 +3608,7 @@ private:
                 ++videoGeneration;
                 videoLoading=false;
                 videoReadPending=false;
-                videoRestoreSelection.clear();
+                videoRestoreSelection={};
                 nav.sideFocused=true;
                 nav.sideIndex=
                     suiteosd::Navigation::kVideosItem;
@@ -3689,7 +3691,8 @@ private:
                         videoBrowserReturn.source=videoDirectory();
                         videoBrowserReturn.directory=
                             videoBrowser.Current();
-                        videoBrowserReturn.selected=entry.path;
+                        videoBrowserReturn.selected={entry.inventoryKey,gProfileRevision.load(),
+                            nativeHome.progressScopeRevision()};
                         videoBrowserReturn.first=videoFirst;
                         videoBrowserReturn.grid=videoGrid;
 
