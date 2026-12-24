@@ -95,3 +95,9 @@ Stand: 24.12.2026 – Maintainer-Auftrag. Teilroadmap zu OSD.PERF und MP.6.10f.4
 - NP.5a erstellt die Porträtzuordnung im Cast-Worker und übergibt die Raster per Move an den bestehenden Cache. Die Detailansicht greift beim Zeichnen direkt auf diese Zuordnung zu. Die Budgetprüfung nutzt die Kapazitäten derselben Pixelpuffer.
 - Bei aktivem PERF zeigt VIDEO_MEMORY die Rasterbytes der Ansicht beim Öffnen, vor und nach dem Schließen sowie beim direkten Home-Ende. view_peak ist der bei Flushes erfasste Höchstwert, private_shared der gemeinsame private Bildcache. Freigabe der Ansicht bedeutet keine garantierte Rückgabe des Speichers an das Betriebssystem.
 - VIDEO_PORTRAIT_STORAGE und check-detail-model lokal bestanden. Plugin-Build, wiederholte TV-Zyklen mit demselben Film und Vergleich von RSS, Rasterbytes und D-Pad noch offen.
+
+### NP.5b – EPG-Änderungen bündeln
+
+- NP.5a auf yaVDR installiert. Acht Öffnungen, sechsmal explizit freigegebene Ansichts-Raster mit jeweils 0 Byte Rest, zweimal direktes Home-Ende. Gemeinsamer Cache 13,59 MiB. RSS desselben VDR nach 838,8 MiB wieder 424,5 MiB. Keine eindeutige Zuordnung des Peaks.
+- 441 snapshot_submit und 260 native_snapshot_unchanged_view in 180 s. Beiträge einzelner Auslöser bisher unbekannt. Nur EPG-Folgeänderungen im 750-ms-Fenster bündeln, letzten Stand beim nächsten Pump nach Ablauf übernehmen. Sofortige native Ereignisse und Timer bleiben unabhängig möglich. Keine periodischen Reads ohne Änderung.
+- PERF zählt native_schedule_change, native_refresh_schedule und native_refresh_immediate. NATIVE_SCHEDULE_COALESCING lokal bestanden. Auswirkung auf Snapshot-Anzahl, Scraper-Aufrufe, RSS und Navigation auf yaVDR offen.

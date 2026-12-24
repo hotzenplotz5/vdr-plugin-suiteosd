@@ -1258,6 +1258,7 @@ class NativeHomeCache {
     }
     std::atomic<bool> nativeChanged{true};
     std::atomic<bool> recordingChanged{true};
+    suiteosd::ScheduleRefresh scheduleRefresh;
     cStateKey channelState,scheduleState,recordingState,timerState;
     struct PreparedGraphics {
         std::array<suiteosd::Artwork,2> backgrounds;
@@ -1352,11 +1353,17 @@ class NativeHomeCache {
     void observeNativeChanges(){
         if(cTimers::GetTimersRead(timerState,1)){timerState.Remove();++requestedSnapshotRevision;}
         if(cChannels::GetChannelsRead(channelState,1)){channelState.Remove();nativeChanged.store(true);}
-        if(cSchedules::GetSchedulesRead(scheduleState,1)){scheduleState.Remove();nativeChanged.store(true);}
+        const bool schedule=cSchedules::GetSchedulesRead(scheduleState,1)!=nullptr;
+        if(schedule){
+            scheduleState.Remove();
+            suiteosd::homeTrace("native_schedule_change");
+        }
         if(cRecordings::GetRecordingsRead(recordingState,1)){recordingState.Remove();recordingChanged.store(true);}
         const bool changed=recordingChanged.exchange(false);
         if(changed){recordingProjections.clear();publicPrimeRequested=true;nativePrimeRequested=true;}
-        if(nativeChanged.exchange(false)||changed){
+        const bool immediate=nativeChanged.exchange(false)||changed;
+        if(scheduleRefresh.take(schedule,immediate,Clock::now())){
+            suiteosd::homeTrace(immediate?"native_refresh_immediate":"native_refresh_schedule");
             ++requestedSnapshotRevision;
             // Negative artwork entries may be reconsidered on a native change,
             // never by a periodic retry timer.

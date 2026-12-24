@@ -15,6 +15,22 @@
 #include <memory>
 #include <optional>
 namespace suiteosd {
+// Leading edge plus one pending EPG refresh. Further changes cannot
+// postpone the trailing refresh. No work is generated while idle.
+class ScheduleRefresh {
+    using Clock=std::chrono::steady_clock;
+    Clock::time_point next=Clock::time_point::min();
+    bool pending=false;
+public:
+    bool take(bool schedule,bool immediate,Clock::time_point now){
+        pending=pending||schedule;
+        if(!immediate&&(!pending||now<next))return false;
+        pending=false;
+        next=now+std::chrono::milliseconds(750);
+        return true;
+    }
+};
+
 // Device SSE cursor for process-local projection previews. An odd serial
 // denotes an admitted uninterrupted stream; every transition/change fences
 // previously captured reads, including results arriving after disconnect.

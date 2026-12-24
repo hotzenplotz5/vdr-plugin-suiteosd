@@ -13,6 +13,22 @@ using namespace suiteosd;
 int main(int argc, char **argv)
 {
     assert(argc == 2);
+    {
+        ScheduleRefresh refresh;
+        using namespace std::chrono;
+        const auto start=steady_clock::time_point{};
+        assert(!refresh.take(false,false,start));
+        assert(refresh.take(true,false,start));
+        for(int ms=1;ms<750;++ms)
+            assert(!refresh.take(true,false,start+milliseconds(ms)));
+        assert(refresh.take(false,false,start+milliseconds(750)));
+        assert(!refresh.take(true,false,start+milliseconds(751)));
+        assert(refresh.take(false,true,start+milliseconds(752)));
+        assert(!refresh.take(false,false,start+seconds(3)));
+        assert(refresh.take(true,false,start+seconds(4)));
+        assert(refresh.take(true,false,start+milliseconds(4750)));
+        std::cout << "NATIVE_SCHEDULE_COALESCING=PASS\n";
+    }
     for(const std::string variant : {"poster","portrait","backdrop"}){
         assert(VideoArtworkTrace(variant,true)=="video_"+variant+"_hit");
         assert(VideoArtworkTrace(variant,false)=="video_"+variant+"_miss");
