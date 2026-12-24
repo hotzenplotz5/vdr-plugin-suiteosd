@@ -87,6 +87,12 @@ bool safeId(const std::string &id) {
                       c == ':' || c == '-';
            });
 }
+std::string readNativeMatchProof(json_object *obj) {
+    auto *value=field(obj,"nativeMatchProof");
+    if(!value||!json_object_is_type(value,json_type_string)||json_object_get_string_len(value)!=64)return {};
+    const std::string proof(json_object_get_string(value),64);
+    return proof.find_first_not_of("0123456789abcdef")==std::string::npos?proof:std::string{};
+}
 bool safeOrigin(const std::string &origin) {
     if (origin.empty() || origin.size() > 250 || origin.back() == '/' ||
         origin.find('@') != std::string::npos ||
@@ -991,6 +997,7 @@ bool CoreAdminClient::setDeviceCredential(const DeviceCredential &credential) {
         !wireSecret(credential.secret)) return false;
     logout();
     device_ = credential;
+    compactNativeMatchUnsupported_=false;
     return true;
 }
 CoreStatus CoreAdminClient::testDevice() {
@@ -1246,11 +1253,13 @@ CoreStatus CoreAdminClient::publicPeopleSearch(const std::string &backendId,cons
 }
 std::string matchNativeRecording(const CoreSearchRecording &recording,const std::string &proof,
         const std::vector<std::string> &nativeNames) {
-    if(recording.id.rfind("rec_",0)!=0||recording.backendId!="default"||proof.size()!=64)return {};
+    if(!ReuseRecordingCardDetail(recording.backendId,recording.id)||proof.size()!=64||
+       proof.find_first_not_of("0123456789abcdef")!=std::string::npos)return {};
     const std::string prefix="suiteosd-native-match/1\n"+recording.backendId+"\n"+recording.id+"\n";
     static constexpr char hex[]="0123456789abcdef";
     std::string matched;
     for(const auto &name:nativeNames){
+        if(name.empty())continue;
         const auto input=prefix+name;
         unsigned char digest[EVP_MAX_MD_SIZE];unsigned int length=0;
         if(EVP_Digest(input.data(),input.size(),digest,&length,EVP_sha256(),nullptr)!=1||length!=32U)return {};
@@ -1628,7 +1637,7 @@ CoreStatus CoreAdminClient::publicRecordingDetail(const CoreSearchRecording &row
     next.title=stringOf(root.get(),"title");
     if(next.title.empty())next.title=row.title;
     next.backendId=row.backendId;
-    next.nativeMatchProof=stringOf(root.get(),"nativeMatchProof");
+    next.nativeMatchProof=readNativeMatchProof(root.get());
     auto *meta=field(root.get(),"metadata");
     const auto provider=stringOf(meta,"providerTitle"),series=stringOf(meta,"seriesTitle");
     next.metadataSeriesTitle=series;next.metadataProviderTitle=provider;
@@ -1732,6 +1741,28 @@ std::string CoreAdminClient::artworkCredentialScope() const {
     unsigned char digest[EVP_MAX_MD_SIZE];unsigned int length=0;
     if(EVP_Digest(input.data(),input.size(),digest,&length,EVP_sha256(),nullptr)!=1||length!=32U)return {};
     return std::string(reinterpret_cast<const char*>(digest),length);
+}
+CoreStatus CoreAdminClient::resolveHomeRecording(const CoreSearchRecording &row,
+        const std::vector<std::string> &nativeNames,CoreSearchEvent &detail,std::string &nativeId) {
+    detail={};nativeId.clear();
+    if(!hasDeviceCredential()||!safeId(row.id)||row.id.rfind("rec_",0)!=0)
+        return last_={false,0,"Ungültige Aufnahme-ID oder Geräteanmeldung"};
+    nativeId=matchNativeRecording(row,row.nativeMatchProof,nativeNames);
+    if(!nativeId.empty()){
+        detail.backendId=row.backendId;detail.title=row.title;detail.subtitle=row.subtitle;
+        detail.description=row.description;detail.startTime=row.startTime;
+        detail.nativeMatchProof=row.nativeMatchProof;
+        auto &meta=detail.recordingMetadata;
+        meta.title=row.title;meta.episode=row.subtitle;meta.overview=row.description;
+        meta.season=row.cardSeason;meta.episodeNumber=row.cardEpisode;
+        detail.posterArtworkId=row.preferredArtworkId;
+        homeTrace("compact_native_match");
+        return last_={true,200,""};
+    }
+    const auto status=publicRecordingDetail(row,detail,true);
+    if(status.ok)nativeId=matchNativeRecording(row,detail.nativeMatchProof,nativeNames);
+    homeTrace("compact_native_detail_fallback");
+    return status;
 }
 CoreStatus CoreAdminClient::publicRecordingArtwork(const CoreSearchRecording &row,std::string &bytes,
     std::string *assetId,const std::string &knownAsset,int *privateMaxAge,const std::string &requestedKind,bool homePreview,const std::string &exactArtworkId) {
@@ -1891,7 +1922,17 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
     case HomeKind::Movies: route="/api/v1/recordings"+scope+"&view=movies&movieReleaseYearFrom="+
         std::to_string(year-4)+"&movieReleaseYearTo="+std::to_string(year)+pagination;break;
     }
-    const auto r=request("GET",route);
+    const bool nativeMatch=backend=="default"&&(kind==HomeKind::Genre||kind==HomeKind::Folders||
+        kind==HomeKind::Root||kind==HomeKind::New||kind==HomeKind::Movies||kind==HomeKind::MovieCollection);
+    const bool requestedProof=nativeMatch&&!compactNativeMatchUnsupported_;
+    auto r=request("GET",route+(requestedProof?"&nativeMatch=1":""));
+    // Older Core query parsers reject the additive parameter as invalid_request.
+    // Retry only that specific compatibility error, never 401/403 or provider
+    // errors; keep the result of the same authenticated route.
+    if(requestedProof&&r.http==400&&status(r).message=="invalid_request"){
+        r=request("GET",route);
+        if(r.ok())compactNativeMatchUnsupported_=true;
+    }
     if(!status(r).ok)return last_;
     const auto root=parse(r.body);
     auto *items=field(root.get(),"items"),*paging=field(root.get(),"page");
@@ -1945,6 +1986,15 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
             card.recording=readSearchRecording(item);
             card.recording.backendId=backend;card.recording.nativeId.clear();
             card.recording.startTime=stringOf(item,"recordedAt");
+            if(requestedProof&&!compactNativeMatchUnsupported_){
+                card.recording.nativeMatchProof=readNativeMatchProof(item);
+                auto *metadata=field(item,"cardMetadata");
+                const auto number=[&](const char *key){
+                    return int(std::clamp<std::int64_t>(integerOf(metadata,key,0),0,std::numeric_limits<int>::max()));
+                };
+                card.recording.cardSeason=number("seasonNumber");
+                card.recording.cardEpisode=number("episodeNumber");
+            }
             card.key=card.recording.id;card.title=card.recording.title;
             card.subtitle=card.recording.subtitle;
             card.position=integerOf(item,"positionSeconds");
@@ -2036,6 +2086,8 @@ void GroupMovieCollectionCards(CoreHomePage &page) {
     }
     // Preserve the authoritative recording count and next offset. The visible
     // page is grouped; opening a group fetches its complete current membership.
+    for(auto &card:cards)if(card.kind==CoreHomeCard::Kind::MovieCollection)
+        card.recording.nativeMatchProof.clear();
     page.cards=std::move(cards);
 }
 
@@ -2187,7 +2239,9 @@ CoreStatus CoreAdminClient::publicSeriesPage(const std::string &backend,CoreHome
     CoreHomePage result;result.recordingScope=std::move(recordingScope);
     for(auto &entry:groups){
         auto &group=entry.second;
+        group.recording.nativeMatchProof.clear();
         for(auto &season:group.children){
+            season.recording.nativeMatchProof.clear();
             std::sort(season.children.begin(),season.children.end(),[&](const auto &a,const auto &b){
                 if(a.episodeOrder!=b.episodeOrder){
                     if(!a.episodeOrder)return false;
@@ -2241,6 +2295,7 @@ CoreStatus CoreAdminClient::repairPublicSeriesCard(CoreHomeCard &group){
             // Preserve explicit/manual covers and pair artwork with its owner ID.
             auto row=member->recording;row.preferredArtworkId=poster;
             if(member->recording.preferredArtworkId.empty())member->recording=row;
+            row.nativeMatchProof.clear(); // representative artwork is not a recording card
             if(season->recording.preferredArtworkId.empty())season->recording=row;
             if(group.recording.preferredArtworkId.empty())group.recording=row;
         }

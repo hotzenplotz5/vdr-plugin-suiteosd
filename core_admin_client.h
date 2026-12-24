@@ -70,6 +70,9 @@ struct CoreSearchRecording {
     bool artworkAvailable=false;
     std::string portraitRecordingId,portraitArtworkId;
     bool canonicalTitle=false;
+    // Only populated from authenticated compact recording cards (not search or groups).
+    std::string nativeMatchProof;
+    int cardSeason=0,cardEpisode=0;
 };
 struct CoreMetadataCandidate {
     std::string kind,providerId,externalNamespace,externalId,parentExternalId;
@@ -216,6 +219,7 @@ inline bool SameHomeCards(const std::vector<CoreHomeCard> &a,const std::vector<C
             return std::tie(c.kind,c.key,c.title,c.subtitle,c.posterUrl,c.count,c.position,c.duration,c.completed,
                 c.recording.id,c.recording.backendId,c.recording.nativeId,c.recording.title,c.recording.subtitle,
                 c.recording.startTime,c.recording.artworkUrl,c.recording.preferredArtworkId,c.recording.description,c.recording.canonicalTitle,
+                c.recording.nativeMatchProof,c.recording.cardSeason,c.recording.cardEpisode,
                 c.movieCollectionKey,c.movieCollectionTitle,c.music.rail,c.music.key,c.music.id,c.music.artworkTrackId,c.music.sourceAlias,c.music.albumArtist,c.photo.source,c.photo.sourceTitle,c.photo.path,c.historyTrackId,c.historyAlbumId,c.historyAlbum);
         };
         if(projection(x)!=projection(y)||!SameHomeCards(x.children,y.children))return false;
@@ -248,6 +252,7 @@ class CoreAdminClient {
     DeviceCredential device_;
     CoreStatus last_;
     void *requestHandle_ = nullptr;
+    bool compactNativeMatchUnsupported_ = false;
     void resetTransport();
     struct Reply {
         long http = 0;
@@ -334,6 +339,11 @@ public:
         const NativeReplayPosition &observed,const std::string &operationId);
     CoreStatus publicRecordingDetail(const CoreSearchRecording &row, CoreSearchEvent &detail,
                                      bool nativeMatch = false);
+    // A compact proof is equality evidence, not an authorization token.
+    // The existing authorized detail route is used only if equality cannot
+    // be established from the card. Never infer a native path from a title.
+    CoreStatus resolveHomeRecording(const CoreSearchRecording &row,
+        const std::vector<std::string> &nativeNames,CoreSearchEvent &detail,std::string &nativeId);
     CoreStatus publicRecordingArtwork(const CoreSearchRecording &row, std::string &bytes,
         std::string *assetId=nullptr,const std::string &knownAsset={},int *privateMaxAge=nullptr,
         const std::string &kind={},bool homePreview=false,const std::string &exactArtworkId={});

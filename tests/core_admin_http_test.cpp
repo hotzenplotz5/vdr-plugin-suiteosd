@@ -322,7 +322,7 @@ int main() {
     len=sizeof(bindTo);
     assert(getsockname(pairFd,reinterpret_cast<sockaddr*>(&bindTo),&len)==0);
     std::thread pairMock([&]{
-        for(int i=0;i<94;++i){
+        for(int i=0;i<106;++i){
             const int fd=accept(pairFd,nullptr,nullptr);assert(fd>=0);
             const auto req=readRequest(fd);
             assert(!req.headers.count("cookie")&&!req.headers.count("x-csrf-token"));
@@ -399,23 +399,23 @@ int main() {
                     assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef/artwork/"+asset+"?backendId=default");
                     answer(fd,i==32?"direct poster":"direct fanart","",200,"private, max-age=300");
                 }else if(i==34){
-                    assert(req.path=="/api/v1/recordings?backendId=default&view=folders&limit=6&offset=0");
+                    assert(req.path=="/api/v1/recordings?backendId=default&view=folders&limit=6&offset=0&nativeMatch=1");
                     answer(fd,R"({"items":[{"kind":"folder","folderId":"folder-a","name":"Action","recordingCount":5,"representativeRecording":{"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},{"kind":"folder","folderId":"folder-b","name":"Other","recordingCount":2,"representativeRecording":{"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"other","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}],"page":{"offset":0,"limit":6,"totalCount":2,"hasMore":false}})");
 
                 }else if(i==35){
-                    assert(req.path=="/api/v1/genres/recordings?backendId=default&genreId=series&limit=100&offset=0&locale=de");
-                    answer(fd,R"({"items":[{"recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"B","seriesCoverArtworkId":"sc1_cccccccccccccccccccccccccccccccc","seriesCoverGroupKey":"sg1_dddddddddddddddddddddddddddddddd","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Zwei","seasonNumber":1,"episodeNumber":2},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true}},{"recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"A","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","seriesCoverArtworkId":"sc1_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","seriesCoverGroupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Eins","seasonNumber":1,"episodeNumber":1},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true}},{"recordingId":"rec_33333333333333333333333333333333","backendId":"default","title":"Special","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Special","seasonNumber":1,"episodeNumber":3},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true},"seriesHierarchyOverride":{"available":true,"groupType":"special","groupLabel":"Extras","episodeStart":1,"episodeEnd":2,"sortOrder":500}},{"recordingId":"rec_44444444444444444444444444444444","backendId":"default","title":"C","seriesGrouping":{"groupKey":"sg1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","folderTitle":"Serie B"}}],"page":{"offset":0,"limit":100,"totalCount":4,"hasMore":false}})","X-VDR-Suite-Home-Backend: default\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\n");
+                    assert(req.path=="/api/v1/genres/recordings?backendId=default&genreId=series&limit=100&offset=0&locale=de&nativeMatch=1");
+                    answer(fd,R"({"items":[{"recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"B","nativeMatchProof":"dc9f3efad316d435b0cdb746563481f9974eb7f81c56ba6a38f86c459a2816fa","seriesCoverArtworkId":"sc1_cccccccccccccccccccccccccccccccc","seriesCoverGroupKey":"sg1_dddddddddddddddddddddddddddddddd","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Zwei","seasonNumber":1,"episodeNumber":2},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true}},{"recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"A","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","seriesCoverArtworkId":"sc1_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","seriesCoverGroupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Eins","seasonNumber":1,"episodeNumber":1},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true}},{"recordingId":"rec_33333333333333333333333333333333","backendId":"default","title":"Special","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Special","seasonNumber":1,"episodeNumber":3},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true},"seriesHierarchyOverride":{"available":true,"groupType":"special","groupLabel":"Extras","episodeStart":1,"episodeEnd":2,"sortOrder":500}},{"recordingId":"rec_44444444444444444444444444444444","backendId":"default","title":"C","seriesGrouping":{"groupKey":"sg1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","folderTitle":"Serie B"}}],"page":{"offset":0,"limit":100,"totalCount":4,"hasMore":false}})","X-VDR-Suite-Home-Backend: default\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\n");
 
                 }else if(i==36){
                     assert(req.path=="/api/v1/genres?backendId=default&limit=30&offset=0&locale=de");
                     answer(fd,R"({"items":[{"genreId":"action","label":"Action","count":4,"displayOrder":2},{"genreId":"drama","label":"Drama","count":2,"displayOrder":0},{"genreId":"empty","label":"Leer","count":0,"displayOrder":1}],"page":{"offset":0,"limit":30,"totalCount":3,"hasMore":false}})","X-VDR-Suite-Home-Backend: default\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\n");
                 }else if(i==37){
-                    assert(req.path=="/api/v1/recordings?backendId=default&view=folders&limit=100&offset=0");
+                    assert(req.path=="/api/v1/recordings?backendId=default&view=folders&limit=100&offset=0&nativeMatch=1");
                     answer(fd,R"({"items":[{"kind":"folder","folderId":"folder-a","name":"Action","recordingCount":5},{"kind":"recording","recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"A"},{"kind":"recording","recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"B"}],"page":{"offset":0,"limit":100,"totalCount":3,"hasMore":false}})","X-VDR-Suite-Home-Backend: default\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\n");
 
                 }else if(i==38||i==39){
                     const int offset=i==38?0:1;
-                    assert(req.path=="/api/v1/recordings?backendId=default&view=folders&limit=100&offset="+std::to_string(offset));
+                    assert(req.path=="/api/v1/recordings?backendId=default&view=folders&limit=100&offset="+std::to_string(offset)+"&nativeMatch=1");
                     answer(fd,"{\"items\":[{\"kind\":\"recording\",\"recordingId\":\"rec_11111111111111111111111111111111\",\"backendId\":\"default\",\"title\":\"A\"}],\"page\":{\"offset\":"+std::to_string(offset)+",\"limit\":100,\"totalCount\":1000,\"hasMore\":true}}");
 
                 }else if(i==42){
@@ -458,7 +458,7 @@ int main() {
                     }
                 }else if(i>=55&&i<=57){
                     if(i==55){
-                        assert(req.path=="/api/v1/genres/recordings?backendId=default&genreId=series&limit=100&offset=0&locale=de");
+                        assert(req.path=="/api/v1/genres/recordings?backendId=default&genreId=series&limit=100&offset=0&locale=de&nativeMatch=1");
                         answer(fd,R"({"items":[{"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","title":"Pilot","cardMetadata":{"mediaType":"series","title":"Serie","seasonNumber":1,"episodeNumber":2},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie"},"seriesHierarchyOverride":{"available":true,"groupType":"special","groupLabel":"Extras","episodeStart":1,"episodeEnd":2,"sortOrder":500,"revision":3}}],"page":{"offset":0,"limit":100,"totalCount":1,"hasMore":false}})");
                     }else{
                         assert(req.path=="/api/v1/backends/default/recordings/series-hierarchy");
@@ -484,14 +484,14 @@ int main() {
                     assert(req.path=="/api/v1/epg/preferred-artwork?backendId=default&channelId=S19.2E-1-2-3&eventId=42&variant=home");
                     answer(fd,"preferred epg preview","",200,"no-store");
                 }else if(i==64){
-                    assert(req.path=="/api/v1/recordings?backendId=default&view=movies&movieReleaseYearFrom=2022&movieReleaseYearTo=2026&limit=5&offset=0");
-                    answer(fd,R"JSON({"items":[{"kind":"recording","recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"Teil eins","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"Teil zwei","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_33333333333333333333333333333333","backendId":"default","title":"Andere Reihe","movieCollection":{"groupKey":"mc1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_44444444444444444444444444444444","backendId":"default","title":"DE - Einzelfilm (2024)","cardMetadata":{"mediaType":"movie","title":"Einzelfilm"}},{"kind":"recording","recordingId":"rec_55555555555555555555555555555555","backendId":"default","title":"Ungültige optionale Gruppe","movieCollection":{"groupKey":"invalid","title":"Nicht gruppieren"}}],"page":{"offset":0,"limit":5,"totalCount":6,"hasMore":true}})JSON","X-VDR-Suite-Home-Backend: default\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\n",200,"private, no-store");
+                    assert(req.path=="/api/v1/recordings?backendId=default&view=movies&movieReleaseYearFrom=2022&movieReleaseYearTo=2026&limit=5&offset=0&nativeMatch=1");
+                    answer(fd,R"JSON({"items":[{"kind":"recording","recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"Teil eins","nativeMatchProof":"dc9f3efad316d435b0cdb746563481f9974eb7f81c56ba6a38f86c459a2816fa","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"Teil zwei","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_33333333333333333333333333333333","backendId":"default","title":"Andere Reihe","movieCollection":{"groupKey":"mc1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_44444444444444444444444444444444","backendId":"default","title":"DE - Einzelfilm (2024)","nativeMatchProof":"46db45b11150fa36cd6f9372db48dd9dcbcdedc441a93d9d47ca9c141461f7d1","cardMetadata":{"mediaType":"movie","title":"Einzelfilm"}},{"kind":"recording","recordingId":"rec_55555555555555555555555555555555","backendId":"default","title":"Ungültige optionale Gruppe","movieCollection":{"groupKey":"invalid","title":"Nicht gruppieren"}}],"page":{"offset":0,"limit":5,"totalCount":6,"hasMore":true}})JSON","X-VDR-Suite-Home-Backend: default\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\n",200,"private, no-store");
                 }else if(i>=65&&i<=67){
                     const std::string groupRoute="/api/v1/recordings?backendId=default&view=movie-collection&movieCollectionOf=rec_22222222222222222222222222222222&movieCollectionKey=mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&limit=1&offset=";
-                    assert(req.path==groupRoute+(i==66?"1":"0"));
+                    assert(req.path==groupRoute+(i==66?"1":"0")+"&nativeMatch=1");
                     if(i==67)answer(fd,R"({"code":"permission_denied"})","",403);
-                    else if(i==65)answer(fd,R"({"items":[{"kind":"recording","recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"Teil eins","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}}],"page":{"offset":0,"limit":1,"totalCount":2,"hasMore":true}})","X-VDR-Suite-Home-Backend: other\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\n");
-                    else answer(fd,R"({"items":[{"kind":"recording","recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"Teil zwei","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}}],"page":{"offset":1,"limit":1,"totalCount":2,"hasMore":false}})","X-VDR-Suite-Home-Backend: default\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\n");
+                    else if(i==65)answer(fd,R"({"items":[{"kind":"recording","recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"Teil eins","nativeMatchProof":"dc9f3efad316d435b0cdb746563481f9974eb7f81c56ba6a38f86c459a2816fa","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}}],"page":{"offset":0,"limit":1,"totalCount":2,"hasMore":true}})","X-VDR-Suite-Home-Backend: other\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\n");
+                    else answer(fd,R"({"items":[{"kind":"recording","recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"Teil zwei","nativeMatchProof":"19dd1038feb7a65fcf63fab89d9c8ffb71ddea637422632910ccdfe4b77bc14c","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}}],"page":{"offset":1,"limit":1,"totalCount":2,"hasMore":false}})","X-VDR-Suite-Home-Backend: default\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\n");
                 }else if(i>=68&&i<=73){
                     assert(req.method=="GET"&&req.body.empty());
                     assert(req.path=="/api/v1/recording-playback-sessions/progress?backendId=default&recordingId=rec_0123456789abcdef0123456789abcdef");
@@ -515,6 +515,36 @@ int main() {
                     else if(i==76)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","positionSeconds":240,"hasProgress":true,"revision":9,"replayed":false})");
                     else if(i==77)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","positionSeconds":0,"hasProgress":false,"revision":8,"replayed":false})");
                     else answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","positionSeconds":0,"hasProgress":true,"revision":8,"replayed":false})");
+                }else if(i>=94){
+                    const std::string recRoute="/api/v1/recordings?backendId=default&view=";
+                    const std::string genreRoute="/api/v1/genres/recordings?backendId=default&genreId=action&limit=6&offset=0&locale=de";
+                    const std::string pagination="&limit=6&offset=0";
+                    if(i==94||i==95||i==96){
+                        const auto route=i==94?recRoute+"new"+pagination:i==95?genreRoute:recRoute+"folders"+pagination;
+                        assert(req.path==route+"&nativeMatch=1");
+                        answer(fd,R"NP({"items":[{"recordingId":"rec_11111111111111111111111111111111","backendId":"default","kind":"recording","title":"Same title","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cardMetadata":{"title":"Same title","episodeName":"Pilot","seasonNumber":2,"episodeNumber":3},"nativeMatchProof":"dc9f3efad316d435b0cdb746563481f9974eb7f81c56ba6a38f86c459a2816fa"},{"recordingId":"rec_22222222222222222222222222222222","backendId":"default","kind":"recording","title":"Same title","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cardMetadata":{"title":"Same title","episodeName":"Pilot","seasonNumber":2,"episodeNumber":3},"nativeMatchProof":"19dd1038feb7a65fcf63fab89d9c8ffb71ddea637422632910ccdfe4b77bc14c"}],"page":{"offset":0,"limit":6,"totalCount":2,"hasMore":false}})NP");
+                    }else if(i==97){
+                        assert(req.path==genreRoute+"&nativeMatch=1");
+                        answer(fd,R"NP({"items":[{"recordingId":"rec_11111111111111111111111111111111","backendId":"default","kind":"recording","title":"Bad","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cardMetadata":{"title":"Bad","episodeName":"Pilot","seasonNumber":2,"episodeNumber":3},"nativeMatchProof":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},{"recordingId":"rec_22222222222222222222222222222222","backendId":"default","kind":"recording","title":"Wrong type","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cardMetadata":{"title":"Wrong type","episodeName":"Pilot","seasonNumber":2,"episodeNumber":3},"nativeMatchProof":123},{"recordingId":"rec_44444444444444444444444444444444","backendId":"default","kind":"recording","title":"Wrong identity","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cardMetadata":{"title":"Wrong identity","episodeName":"Pilot","seasonNumber":2,"episodeNumber":3},"nativeMatchProof":"dc9f3efad316d435b0cdb746563481f9974eb7f81c56ba6a38f86c459a2816fa"}],"page":{"offset":0,"limit":6,"totalCount":3,"hasMore":false}})NP");
+                    }else if(i==98||i==100){
+                        assert(req.path=="/api/v1/recordings/rec_11111111111111111111111111111111?backendId=default&nativeMatch=1");
+                        if(i==98)answer(fd,R"NP({"recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"Old detail","nativeMatchProof":"dc9f3efad316d435b0cdb746563481f9974eb7f81c56ba6a38f86c459a2816fa"})NP");
+                        else answer(fd,R"({"code":"permission_denied"})","",403);
+                    }else if(i==99){
+                        assert(req.path=="/api/v1/recordings/rec_44444444444444444444444444444444?backendId=default&nativeMatch=1");
+                        answer(fd,R"({"code":"not_found"})","",404);
+                    }else if(i==101){
+                        assert(req.path==genreRoute+"&nativeMatch=1");
+                        answer(fd,R"({"code":"invalid_request"})","",400);
+                    }else if(i==102||i==103){
+                        assert(req.path==genreRoute);
+                        answer(fd,R"NP({"items":[{"recordingId":"rec_11111111111111111111111111111111","backendId":"default","kind":"recording","title":"Old","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cardMetadata":{"title":"Old","episodeName":"Pilot","seasonNumber":2,"episodeNumber":3}}],"page":{"offset":0,"limit":6,"totalCount":1,"hasMore":false}})NP");
+                    }else if(i==104||i==105){
+                        assert(req.path==genreRoute+"&nativeMatch=1");
+                        answer(fd,R"({"code":"permission_denied"})","",i==104?403:401);
+                    }else{
+                        assert(false);
+                    }
                 }else if(i>=88){
                     const int offset=(i-88)%2;
                     assert(req.path=="/api/v1/genres?backendId=default&limit=30&offset="+std::to_string(offset)+"&locale=de");
@@ -683,6 +713,13 @@ int main() {
     assert(group.children[0].children[1].recording.preferredArtworkId.empty());
     assert(group.children[0].title=="Staffel 1"&&group.children[0].children[0].title=="Eins");
     assert(group.children[0].children[1].title=="Zwei");
+    suiteosd::CoreSearchEvent seriesCompact;std::string seriesNative;
+    assert(group.recording.nativeMatchProof.empty()&&group.children[0].recording.nativeMatchProof.empty());
+    assert(reopened.resolveHomeRecording(group.children[0].children[1].recording,{"/video/a.rec"},seriesCompact,seriesNative).ok);
+    assert(seriesNative=="/video/a.rec"&&seriesCompact.recordingMetadata.episodeNumber==2);
+    auto changedProof=series;
+    changedProof.cards[0].children[0].children[1].recording.nativeMatchProof.clear();
+    assert(!suiteosd::SameHomePage(series,changedProof));
     assert(group.children[1].title=="Extras"&&group.children[1].children[0].subtitle=="Folge 1–2");
     assert(series.cards[1].children[0].title=="Staffel unbekannt");
     auto changedSeries=series;changedSeries.cards[0].children[0].children[0].title="Korrektur";
@@ -764,6 +801,9 @@ int main() {
     assert(moviePage.cards[0].movieCollectionKey=="mc1_"+std::string(32,'a'));
     assert(moviePage.cards[3].title=="Einzelfilm"&&moviePage.cards[3].recording.canonicalTitle);
     assert(!moviePage.cards[4].recording.canonicalTitle);
+    suiteosd::CoreSearchEvent compactDetail;std::string nativeMatch;
+    assert(reopened.resolveHomeRecording(moviePage.cards[3].recording,{"/video/d.rec"},compactDetail,nativeMatch).ok);
+    assert(nativeMatch=="/video/d.rec"&&compactDetail.recordingMetadata.title=="Einzelfilm");
     suiteosd::GroupMovieCollectionCards(moviePage);
     assert(moviePage.cards.size()==4&&moviePage.total==6&&moviePage.nextOffset==5&&moviePage.hasMore);
     const auto &filmGroup=moviePage.cards.front();
@@ -779,6 +819,7 @@ int main() {
     assert(movieMembers.recordingScope.empty()); // Backend mismatch.
     assert(movieMembers.total==2&&movieMembers.hasMore&&movieMembers.cards.front().kind==suiteosd::CoreHomeCard::Kind::Recording);
     assert(movieMembers.cards.front().title=="Teil eins"&&movieMembers.nextOffset==1);
+    assert(reopened.resolveHomeRecording(movieMembers.cards.front().recording,{"/video/a.rec"},compactDetail,nativeMatch).ok&&nativeMatch=="/video/a.rec");
     assert(reopened.publicHomePage("default",suiteosd::HomeKind::MovieCollection,movieKey,1,1,2026,movieMembers).ok);
     assert(movieMembers.recordingScope.empty()); // Duplicate scope headers.
     assert(!movieMembers.hasMore&&movieMembers.cards.front().recording.id=="rec_"+std::string(32,'2'));
@@ -868,6 +909,32 @@ int main() {
         assert(combined.cards.size()==2);
         assert(combined.recordingScope==(i==0?"vsr-"+std::string(64,'a'):std::string{}));
     }
+    // Three raw projection types, two same-title recordings each. The mock
+    // accepts exactly one request per page and would fail an extra detail GET.
+    const std::vector<std::string> names{"/video/a.rec","/video/b.rec","/video/d.rec"};
+    for(auto kind:{HomeKind::New,HomeKind::Genre,HomeKind::Folders}){
+        suiteosd::CoreHomePage compact;
+        assert(reopened.publicHomePage("default",kind,kind==HomeKind::Genre?"action":"",6,0,2026,compact).ok);
+        assert(compact.cards.size()==2);
+        for(size_t i=0;i<compact.cards.size();++i){
+            assert(reopened.resolveHomeRecording(compact.cards[i].recording,names,compactDetail,nativeMatch).ok);
+            assert(nativeMatch==names[i]&&compactDetail.recordingMetadata.season==2&&compactDetail.recordingMetadata.episodeNumber==3);
+            assert(compactDetail.posterArtworkId==std::string(32,'b'));
+        }
+    }
+    suiteosd::CoreHomePage invalidProof;
+    assert(reopened.publicHomePage("default",HomeKind::Genre,"action",6,0,2026,invalidProof).ok);
+    assert(invalidProof.cards[0].recording.nativeMatchProof.empty()&&invalidProof.cards[1].recording.nativeMatchProof.empty());
+    assert(reopened.resolveHomeRecording(invalidProof.cards[0].recording,names,compactDetail,nativeMatch).ok&&nativeMatch==names[0]);
+    assert(reopened.resolveHomeRecording(invalidProof.cards[2].recording,names,compactDetail,nativeMatch).http==404&&nativeMatch.empty());
+    assert(reopened.resolveHomeRecording(invalidProof.cards[0].recording,names,compactDetail,nativeMatch).http==403&&nativeMatch.empty());
+    suiteosd::CoreHomePage oldCore;
+    assert(reopened.publicHomePage("default",HomeKind::Genre,"action",6,0,2026,oldCore).ok);
+    assert(oldCore.cards.front().recording.nativeMatchProof.empty());
+    assert(reopened.publicHomePage("default",HomeKind::Genre,"action",6,0,2026,oldCore).ok);
+    assert(reopened.setDeviceCredential(issuedCopy)); // new credential context resets negotiation
+    assert(reopened.publicHomePage("default",HomeKind::Genre,"action",6,0,2026,oldCore).http==403);
+    assert(reopened.publicHomePage("default",HomeKind::Genre,"action",6,0,2026,oldCore).http==401);
     pairMock.join();
     assert(suiteosd::loadDeviceProfile(vault,issuedCopy.origin,credential)&&credential.secret==issuedCopy.secret);
     pairingClient.setOrigin("https://other.invalid");

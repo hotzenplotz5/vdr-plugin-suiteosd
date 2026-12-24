@@ -15,6 +15,7 @@ Stand: 24.12.2026 – Maintainer-Auftrag. Teilroadmap zu OSD.PERF und MP.6.10f.4
 - NP.2a: prozessweiter Warmstart für New/Movies im bestehenden NativeHomeCache, höchstens zwei kompakte First-Page-Projektionen à 12 Karten. Gültiger Recording-Scope und identische Device-/Profil-/SSE-Fence zwingend, 5 Sekunden Proof wie im Webfrontend, Refresh vor Ablauf nur bei sichtbarer Rail. Bestehende Closed-Menu-Priming-Abfragen nutzen nun dieselbe Seitengröße; nur sechs Cover vorladen. Sichtbare exakte Cover direkt aus dem 32-MiB-Rastercache per nicht blockierendem Try-Lock (keine Dekodierung/HTTP bei Hit), normale Worker bei Miss. SSE Hello/Update/Gap/Resync/Disconnect, Grant-/Credential-/Profilwechsel, verspätete Readbacks, fehlende Proofs und Ablauf verhindern Wiederverwendung. Lokaler erweiterter Video-/Cache-Test PASS; yaVDR `make check-core-admin-http` und `NATIVE_HOME_PROJECTION_CACHE`, Video-/Cache-Regression für 4bf6d44 ebenfalls PASS (24.12.2026), kein Neubau/keine Installation. Plugin-Build und TV noch offen.
 - NP.2b: New, Movies, Genres, Ordner und Serien nutzen denselben prozesslokalen Projektionscache. Zusammengeführte Verzeichnis-/Serienseiten tragen nur bei vollständiger, durchgehend gleicher autorisierter Recording-Scope den Proof weiter; fehlende/abweichende Proofs bleiben online-only, ohne Änderung ihrer bisherigen HTTP-Darstellung. LRU höchstens fünf Seiten und insgesamt 256 Karten einschließlich verschachtelter Kinder, keine gekürzten Navigationstrees; größere Projektionen verbleiben im bisherigen Online-Pfad. Retention bis 60 Sekunden, aber Anzeige nur unter aktuellem maximal fünf Sekunden altem Proof aus einer tatsächlichen erfolgreichen autorisierten Aufnahmeabfrage im identischen Device-/Profil-/SSE-Kontext. Andere autorisierte Rails können diesen Proof erneuern; Cache-Hits verlängern ihn nicht. Bei Schließen nur bei abgelaufenem Proof und noch vorhandenem Working Set das bestehende Closed-Menu-Priming erneut anfordern. Erweiterter lokaler Cache-/Video-Test PASS; HTTP-Mock ergänzt um identische, abweichende und fehlende Proofs auf Folgeseiten, yaVDR `make check-core-admin-http` für 7b42a11 PASS (24.12.2026), kein Neubau/keine Installation. Plugin-Build und TV NOT_VERIFIED. EPG, persönliche History und beliebige Genre-/Ordner-Unterabfragen haben keinen entsprechenden aktuellen Device-Proof; ihre bestehenden Ladepfade bleiben unverändert. Große Ordner/Serien und der Aufnahmenbrowser verbleiben für die kompakte Darstellung in NP.3; keine nachgewiesene Performance-Parität.
 - NP.3a: native Aufnahmebrowser-Karten vom bisherigen Einzelworker auf höchstens vier sichtbare Jobs (Home-Fallback weiterhin einer) erweitert; fokussierte Karte zuerst, identische Dateinamen nicht erneut enqueuen. Bereits exakt lokal gematchte Metadaten aus Genreabfrage, Detailansicht und Home-Detailreadback in vorhandenen 48-Einträge-/16-MiB-RecordingMeta-Arbeitscache übernehmen. Artwork-only-Read bei diesen bereits bestätigten Bindungen via bestehender autorisierter Recording-Artwork-API, keine erneute Titel-/Detailabfrage; kein Cachehit allein auf älterem Metadatenstand. Neu bestätigte exakte Detail-Referenzen dürfen vorhandene browsergroße Raster im bestehenden 32-MiB-PrivateArtworkCache wiederverwenden (eigene Variante, unveränderte Cache-Control-/Epoch-/Credential-Grenzen). Lokaler Worker-/Identitäts-/Video-/Cache-Test PASS; vollständiger Plugin-Build und reale TV-Abnahme offen. Unbekannte native Aufnahmen brauchen weiterhin die kanonische Suche und exakte Detailprüfung; Serien-/Genre-/Ordner-Bulkpfade ohne per-Karte-Identitätsauflösung bleiben NP.3b. Keine Titelheuristik zur Wiedergabe-/Löschbindung, kein neuer Grant oder Core-Endpunkt.
+- NP.3b: Core-Patch gegen 180843b24 auf yaVDR angewendet; ursprüngliche Core-Regressionen und Daemon-Build laut Maintainer PASS (24.12.2026), keine Installation/Neustarts. Sechs Range-Loop-Compilerwarnungen separat korrigiert; erneuter Core-Test auf yaVDR offen. SuiteOSD fordert `nativeMatch=1` für lokale Recording-Karten in Genres, Serienmitgliedern, Ordnern, New, Movies und Filmreihen an, prüft 64-stelligen Hex-Nachweis und exakte native Gleichheit, übernimmt kompakte Titel/Episode/Artwork-ID in bestehende Worker/Caches. Kein Detail-GET zur Identitätsauflösung bei erfolgreichem Match; fehlende/ungültige Proofs verwenden die bisherige autorisierte Detailabfrage. Ältere Core-Parser mit HTTP 400 invalid_request erhalten dieselbe autorisierte Abfrage ohne Zusatzparameter; 401/403 lösen keinen Fallback aus. Keine Titelbindung, keine neuen Cache-Budgets, Grants oder Endpunkte. Explizit geöffnete Rich-Details und bestehende Serien-Reparatur bleiben separat. HTTP-Mock ergänzt um request-genaue N+1-Regressionen; lokaler Recording-/Video-/Cache-Test PASS, HTTP-Testquellsyntax PASS, HTTP-Ausführung lokal ohne json-c-dev nicht möglich. Vollständiger Build, erneute Core-Tests, HTTP-Mock-Ausführung und reale TV-/Performance-Abnahme auf yaVDR NOT_VERIFIED.
 - Die neue Teilroadmap erweitert die bereits freigegebene Performance-Vorgabe; sie ersetzt nicht die bestehenden Sicherheits-, API-, Layout-, Wiedergabe- oder Abnahmeregeln.
 
 ## Tatsächlicher Unterschied zum Webfrontend
@@ -44,3 +45,26 @@ Stand: 24.12.2026 – Maintainer-Auftrag. Teilroadmap zu OSD.PERF und MP.6.10f.4
 - Gültige private Bildraster und ausdrücklich autorisierte Ansichtsprojektionen sind unterschiedliche Cache-Objekte; ein Rasterhit beweist keine aktuelle Zugriffsberechtigung. Expliziter Widerruf entfernt unzulässige Daten. Keine pauschale Speicherung von no-store-Details.
 - Quantitative Ziele werden aus dem realen Web-Referenzlauf abgeleitet; keine erfundenen Zeitwerte und keine behauptete Gleichheit ohne vergleichbare Messung.
 - Die Arbeitspakete sind Entwicklungsreihenfolge und Messanforderungen, keine zusätzlichen Freigabe- oder Laufzeit-Gates.
+
+### NP.3b – yaVDR-Abnahme vom 24.12.2026
+
+- Core- und SuiteOSD-Regressionstests sowie Builds: PASS.
+- Gemeinsame Installation und Neustarts: PASS.
+- 120 Sekunden reale TV-Navigation: 99 erfolgreiche
+  kompakte Identitaetsaufloesungen, 0 zusaetzliche
+  Detail-GETs dieser Worker, keine protokollierten Fallbacks.
+- COMPACT_N_PLUS_1_SAMPLE=PASS.
+- Alle beobachteten HTTP-Abfragen erfolgreich.
+- Erste Bildausgabe kalt 78,2 ms, warm 71,2 ms.
+- Erstes gueltiges Cover-Readback kalt 87,1 ms,
+  warm 81,2 ms.
+- Durchschnittliche Navigation kalt 31,8 ms,
+  warm 26,5 ms.
+- Maintainer-Abnahme: sehr schnell, praktisch sofort.
+  Ausnahme: Videothek (NP.4).
+- RSS-Anstieg von 611 auf 963 MiB: weitere Untersuchung
+  unter NP.5; kein nachgewiesenes Speicherleck.
+- NP.3b Performanceziel erreicht.
+- NP.4 Videothek-Warmstart bleibt offen.
+- Kein direkter NP.3a-Vergleich und keine separate
+  Wiedergabeabnahme durch diese Messung.

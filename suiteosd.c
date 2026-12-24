@@ -3677,7 +3677,7 @@ private:
         bool epg=false, detail=false, people=false, namedPerson=false, home=false, resume=false, history=false;
         std::int64_t position=-1;
         std::vector<std::string> nativeNames;
-        unsigned long generation=0;
+        unsigned long generation=0,recordingRevision=0,profileRevision=0;
     };
     struct SearchReadback {
         SearchRead request;
@@ -5971,10 +5971,9 @@ private:
                         entry.count=static_cast<int>(std::min<std::int64_t>(card.count,2147483647));
                     }else{
                         suiteosd::CoreSearchEvent detail;
-                        const auto status=client.publicRecordingDetail(card.recording,detail,true);
+                        const auto status=client.resolveHomeRecording(card.recording,names,detail,entry.fileName);
                         if(status.http==404){++result.unmatched;continue;}
                         if(!status.ok){result.status=status;return result;}
-                        entry.fileName=suiteosd::matchNativeRecording(card.recording,detail.nativeMatchProof,names);
                         if(entry.fileName.empty()){++result.unmatched;continue;}
                         if(!result.rows.emplace(entry.fileName,card.recording).second)continue;
                         if(!detail.recordingMetadata.title.empty())entry.title=detail.recordingMetadata.title;
@@ -8759,9 +8758,13 @@ private:
                    !client.setDeviceCredential(credential)){
                     result.status={false,0,"Keine Geräteanmeldung – Kopplung in den Plugin-Einstellungen prüfen"};
                 }else if(request.detail){
-                    result.status=client.publicRecordingDetail(request.recording,result.detail,true);
-                    if(result.status.ok)result.nativeId=suiteosd::matchNativeRecording(
-                        request.recording,result.detail.nativeMatchProof,request.nativeNames);
+                    if(request.home&&!request.recording.nativeMatchProof.empty())
+                        result.status=client.resolveHomeRecording(request.recording,request.nativeNames,result.detail,result.nativeId);
+                    else{
+                        result.status=client.publicRecordingDetail(request.recording,result.detail,true);
+                        if(result.status.ok)result.nativeId=suiteosd::matchNativeRecording(
+                            request.recording,result.detail.nativeMatchProof,request.nativeNames);
+                    }
                 }else if(request.people||request.namedPerson){
                     result.status=client.publicPeopleSearch("default",request.query,
                         suiteosd::SearchNavigation::pageSize,request.offset,result.results,!request.namedPerson);
@@ -8780,6 +8783,7 @@ private:
         request.origin=gCoreUrl;
         request.profile=deviceProfilePath();
         request.generation=++searchGeneration;
+        request.recordingRevision=nativeHome.recordingRevision();request.profileRevision=gProfileRevision.load();
         if(request.detail){
             request.nativeNames.reserve(data.recordings.size());
             for(const auto &rec:data.recordings)request.nativeNames.push_back(rec.fileName);
@@ -8798,7 +8802,10 @@ private:
             auto result=searchJob.get();
             if(result.request.home&&homeDetailPending&&result.request.generation==searchGeneration){
                 homeDetailPending=false;
-                if(result.status.ok&&!result.nativeId.empty()){
+                if(result.request.recordingRevision!=nativeHome.recordingRevision()||
+                   result.request.profileRevision!=gProfileRevision.load()){
+                    notice="Aufnahmen wurden aktualisiert – bitte erneut öffnen";
+                }else if(result.status.ok&&!result.nativeId.empty()){
                     suiteosd::CoreHomeCard card;
                     card.recording=result.request.recording;card.recording.nativeId=result.nativeId;
                     card.position=result.request.position;
@@ -10171,7 +10178,7 @@ private:
                 if(!stale&&(cached->revision!=homePosterRevision||unseenExact)){stale=&card.recording;staleTrace={section,visible};}
                 if(visible&&!metadata&&!unseenExact&&cached->revision==homePosterRevision&&
                    (!cached->detailAttempted||cached->detailRevision!=homePosterRevision)&&
-                   (history||(!wanted.empty()&&!card.recording.canonicalTitle&&!card.recording.title.empty()))&&
+                   (history||(!card.recording.nativeMatchProof.empty()||(!wanted.empty()&&!card.recording.canonicalTitle&&!card.recording.title.empty())))&&
                    cached->artStatus.http!=401&&cached->artStatus.http!=403)
                     {metadata=&card.recording;metadataTrace={section,visible};}
             });
@@ -10238,7 +10245,8 @@ private:
         auto *privateArtwork=&nativeHome.privateArtwork;
         const auto cacheEpoch=privateArtwork->epoch();
         std::vector<std::string> names;
-        if(row.backendId=="default"&&row.preferredArtworkId.empty())for(const auto &rec:data.recordings)names.push_back(rec.fileName);
+        if(row.backendId=="default"&&(row.preferredArtworkId.empty()||!row.nativeMatchProof.empty()))
+            for(const auto &rec:data.recordings)names.push_back(rec.fileName);
         if(!posterSubmitted)firstPosterSubmit=PerfClock::now();
         if(!metadataOnly){++posterSubmitted;if(retrying)++posterRetried;}
         const auto posterKey=homePosterKey(row);
@@ -10249,7 +10257,7 @@ private:
             HomePosterRead result;result.key=homePosterKey(row);result.generation=generation;result.revision=revision;result.cacheEpoch=cacheEpoch;
             result.retries=retrying?1:0;
             result.metadataOnly=metadataOnly;
-            result.detailAttempted=metadataOnly||row.preferredArtworkId.empty();
+            result.detailAttempted=metadataOnly||row.preferredArtworkId.empty()||!row.nativeMatchProof.empty();
             if(result.detailAttempted)result.detailRevision=revision;
             result.requestedArtworkId=row.preferredArtworkId;
             if(!metadataOnly&&!row.preferredArtworkId.empty())result.attemptedArtworkIds.insert(row.preferredArtworkId);
@@ -10259,9 +10267,13 @@ private:
             // Exact IDs use the existing authenticated artwork route/cache
             // immediately. Optional title readback is a separate completion.
             if(result.detailAttempted){
-                result.detailStatus=client.publicRecordingDetail(row,result.detail,!names.empty());
-                if(result.detailStatus.ok)
-                    result.nativeId=suiteosd::matchNativeRecording(row,result.detail.nativeMatchProof,names);
+                if(!row.nativeMatchProof.empty())
+                    result.detailStatus=client.resolveHomeRecording(row,names,result.detail,result.nativeId);
+                else{
+                    result.detailStatus=client.publicRecordingDetail(row,result.detail,!names.empty());
+                    if(result.detailStatus.ok)
+                        result.nativeId=suiteosd::matchNativeRecording(row,result.detail.nativeMatchProof,names);
+                }
             }
             const auto scope=client.artworkCredentialScope();
             const NativeHomeCache::PrivateKey key{scope,row.backendId,homePosterIdentity(row),w,h};
@@ -10378,7 +10390,7 @@ private:
         }
         if(result.generation!=homePosterGeneration||result.revision!=homePosterRevision){++posterDiscarded;return {};}
         const auto key=result.key;
-        if(result.detailStatus.ok&&!result.nativeId.empty()){
+        if(result.detailStatus.ok&&!result.nativeId.empty()&&result.artStatus.http!=401&&result.artStatus.http!=403){
             const auto sep=key.find('\n');
             if(sep!=std::string::npos){suiteosd::CoreSearchRecording row;row.backendId=key.substr(0,sep);row.id=key.substr(sep+1);row.title=result.detail.title;
                 detailRows[result.nativeId]=row;
@@ -10689,6 +10701,11 @@ private:
         if(card.recording.nativeId.empty()&&card.recording.id.rfind("rec_",0)==0){
             SearchRead request;request.detail=true;request.home=true;request.resume=resume;request.history=history;
             request.position=card.position;request.recording=card.recording;
+            if(const auto *loaded=publicHomePoster(card.recording);loaded&&loaded->revision==homePosterRevision&&
+               (loaded->detailStatus.http==401||loaded->detailStatus.http==403||
+                loaded->artStatus.http==401||loaded->artStatus.http==403)){
+                notice="Suite-Aufnahme nicht autorisiert";return false;
+            }
             homeDetailPending=true;notice="Aufnahmedetails werden geladen …";
             queueSearchRead(std::move(request));return false;
         }
@@ -10847,7 +10864,10 @@ private:
         if(!rail.status.ok){
             return osContinue;
         }else if(nav.card[s]<int(rail.page.cards.size())){
-            const auto card=rail.page.cards[nav.card[s]];
+            auto card=rail.page.cards[nav.card[s]];
+            if(rail.loading||rail.stale||!rail.attempted||
+               (rail.warm.stream&&!nativeHome.projectionCurrent(rail.warm)))
+                card.recording.nativeMatchProof.clear();
             if(card.kind==suiteosd::CoreHomeCard::Kind::PhotoLibrary){openPhotoGallery();return osContinue;}
             if(card.kind==suiteosd::CoreHomeCard::Kind::Photo){
                 imagenext::Play request;request.source=card.photo.source;request.path=card.photo.path;
@@ -10892,7 +10912,16 @@ private:
         else if(key==kOk||key==kInfo){
             if(!c.rail.status.ok){return osContinue;}
             else if(c.selected<int(c.rail.page.cards.size())){
-                const auto card=c.rail.page.cards[c.selected];
+                auto card=c.rail.page.cards[c.selected];
+                const HomeRail *source=&c.rail;
+                if(c.kind==suiteosd::HomeKind::Series||(c.kind==suiteosd::HomeKind::Root&&!c.key.empty())){
+                    const auto root=homeRails.find(c.kind==suiteosd::HomeKind::Series?
+                        suiteosd::Navigation::kSeries:suiteosd::Navigation::kFolders);
+                    source=root==homeRails.end()?nullptr:&root->second;
+                }
+                if(!source||source->loading||source->stale||!source->attempted||
+                   (source->warm.stream&&!nativeHome.projectionCurrent(source->warm)))
+                    card.recording.nativeMatchProof.clear();
                 if(card.kind==suiteosd::CoreHomeCard::Kind::Music){
                     if(c.rail.loading||c.rail.stale||!c.rail.attempted){notice="Musikbibliothek wird aktualisiert";draw();return osContinue;}
                     const auto result=activateMusicCard(card);
