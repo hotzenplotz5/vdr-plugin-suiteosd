@@ -322,9 +322,26 @@ bool MakeVideoRasterRoom(Map &items,std::size_t incoming,std::size_t budget,
     }
     return true;
 }
+// The video worker owns these pixels until the readback moves into the
+// existing cast cache. The renderer borrows the same map for every frame.
+template<class Image> struct VideoPortraits {
+    std::map<std::string,Image> images;
+    std::string add(std::size_t index, Image &&image){
+        if(!image.valid())return {};
+        const auto id=std::to_string(index);
+        images.emplace("api:"+id,std::move(image));
+        return id;
+    }
+    std::size_t bytes()const{
+        std::size_t total=0;
+        for(const auto &item:images)total+=item.second.argb.capacity()*sizeof(uint32_t);
+        return total;
+    }
+};
+
  // Private image bytes/pixels only: no rail, detail or artwork manifest.
  // A fresh authorized manifest must confirm the asset before a caller uses it.
- template<class Key,class Value> class PrivateArtworkCache {
+template<class Key,class Value> class PrivateArtworkCache {
  public:
     using Clock=std::chrono::steady_clock;
     using Epoch=std::uint64_t;

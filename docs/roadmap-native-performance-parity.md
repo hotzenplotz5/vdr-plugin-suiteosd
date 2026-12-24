@@ -87,3 +87,11 @@ Stand: 24.12.2026 – Maintainer-Auftrag. Teilroadmap zu OSD.PERF und MP.6.10f.4
 - NP.4b auf yaVDR gebaut, installiert und 120 s gemessen. Zweimal sechs Einträge, zwölf Resolver-Aufrufe im Kartenpfad (Median 101,58 ms, Maximum 301,66 ms), fünf Poster aus dem Cache, fünf HTTP 200 mit Bild und zwei Ergebnisse ohne Bild. Die 5/35 Cache-Treffer über alle Varianten messen keine reine Posterquote. Keine Aussage über die Zahl externer TMDb-Suchen.
 - Bei Karten-Readbacks nur betroffene sichtbare Kacheln gemeinsam zeichnen und einmal flushen. Fokuswechsel, Seitenwechsel, Scope-Wechsel und Details behalten vollständige Darstellung. Keine zusätzlichen Raster oder Worker.
 - HOME_TRACE trennt video_poster, video_portrait und video_backdrop mit _hit/_miss. video_inventory_begin, video_grid_cell und video_grid_update_begin/end markieren Inventar und Zeichenarbeit. Regressionen VIDEO_GRID_PARTIAL_PAINT und VIDEO_ARTWORK_VARIANTS lokal bestanden. Build, TV-Sichtprüfung und Vergleich offen. Wiederautorisierung nach Schließen bleibt erhalten.
+
+### NP.4c Abnahme und NP.5a – Speicher der Videothek
+
+- yaVDR NP.4c, 24.12.2026: vier Öffnungen, kalt erstes/letztes Rasterupdate 260,4/556,5 ms, warm 57,2–58,5/198,1–199,6 ms. Warm 15 von 15 Posterzugriffen aus dem Cache. Maintainer-Abnahme „Sehr schnell“. Sechs Resolver-Aufrufe je Öffnung bleiben, NP.4d zurückgestellt.
+- 706432 KiB RSS für VDR einschließlich aller Plugins. Diese Einzelmessung belegt kein Leck.
+- NP.5a erstellt die Porträtzuordnung im Cast-Worker und übergibt die Raster per Move an den bestehenden Cache. Die Detailansicht greift beim Zeichnen direkt auf diese Zuordnung zu. Die Budgetprüfung nutzt die Kapazitäten derselben Pixelpuffer.
+- Bei aktivem PERF zeigt VIDEO_MEMORY die Rasterbytes der Ansicht beim Öffnen, vor und nach dem Schließen sowie beim direkten Home-Ende. view_peak ist der bei Flushes erfasste Höchstwert, private_shared der gemeinsame private Bildcache. Freigabe der Ansicht bedeutet keine garantierte Rückgabe des Speichers an das Betriebssystem.
+- VIDEO_PORTRAIT_STORAGE und check-detail-model lokal bestanden. Plugin-Build, wiederholte TV-Zyklen mit demselben Film und Vergleich von RSS, Rasterbytes und D-Pad noch offen.

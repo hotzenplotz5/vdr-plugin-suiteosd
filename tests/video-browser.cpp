@@ -111,6 +111,23 @@ int main(int argc, char **argv)
         std::vector<uint32_t> argb;
         bool valid() const {return !argb.empty();}
     };
+    {
+        VideoPortraits<Pixels> worker;
+        Pixels source{{1,2,3,4}};
+        const auto *pixels=source.argb.data();
+        const auto bytes=source.argb.capacity()*sizeof(uint32_t);
+        assert(worker.add(0,Pixels{}).empty());
+        const auto id=worker.add(1,std::move(source));
+        assert(id=="1" && worker.images.size()==1);
+        auto view=std::move(worker);
+        for(int frame=0;frame<100;++frame){
+            const auto &image=view.images.at("api:"+id);
+            assert(image.argb.data()==pixels && view.bytes()==bytes);
+        }
+        view.images.clear();
+        assert(view.bytes()==0);
+        std::cout << "VIDEO_PORTRAIT_STORAGE=PASS\n";
+    }
     const auto key=MovieArtworkCacheKey("device-a","default",1,"poster","movie:13:/cover.jpg",2,2);
     using Key=std::decay_t<decltype(key)>;
     PrivateArtworkCache<Key,Pixels> cache(32);

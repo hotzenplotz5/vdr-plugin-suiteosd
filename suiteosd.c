@@ -2367,7 +2367,7 @@ private:
 
     struct VideoCastPortrait {
         suiteosd::CoreMovieCastMember member;
-        suiteosd::Artwork image;
+        std::string portraitId;
     };
 
     struct VideoCastRead {
@@ -2376,13 +2376,12 @@ private:
         std::string key;
         std::string movieId;
         std::vector<VideoCastPortrait> people;
+        suiteosd::VideoPortraits<suiteosd::Artwork> portraits;
         bool available=false;
     };
 
     static std::size_t videoCastBytes(const VideoCastRead &read){
-        std::size_t bytes=0;
-        for(const auto &person:read.people)bytes+=videoRasterBytes(person.image);
-        return bytes;
+        return read.portraits.bytes();
     }
     suiteosd::DispatchFuture<VideoCastRead> videoCastJob;
     std::map<std::string,VideoCastRead> videoCastCache;
@@ -2499,11 +2498,12 @@ private:
 
                             try{
                                 int http=0;
-                                portrait.image=cache->movieArtwork(client,candidate,"portrait",
+                                auto image=cache->movieArtwork(client,candidate,"portrait",
                                     portraitWidth,portraitHeight,profileRevision,cacheEpoch,http,
                                     [&](const std::string &bytes){
                                         return suiteosd::LoadArtworkBytes(bytes,portraitWidth,portraitHeight);
                                     });
+                                portrait.portraitId=read.portraits.add(read.people.size(),std::move(image));
                             }catch(...){}
                         }
 
@@ -3082,6 +3082,7 @@ private:
     {
         syncVideoMetadataScope();
         videosActive=true;
+        traceVideoMemory("open");
         videoDetails=false;
         videoDetailOffset=0;
         videoSelected=0;
@@ -3180,7 +3181,8 @@ private:
                 detail.release=movie->releaseDate;
         }
 
-        std::map<std::string,suiteosd::Artwork> portraits;
+        std::map<std::string,suiteosd::Artwork> emptyPortraits;
+        auto *portraits=&emptyPortraits;
 
         const auto castIt=videoCastCache.find(
             videoMetadataKey(entry));
@@ -3189,6 +3191,7 @@ private:
            castIt!=videoCastCache.end() &&
            castIt->second.movieId==movie->externalId){
 
+            portraits=&castIt->second.portraits.images;
             for(const auto &person:castIt->second.people){
                 suiteosd::PersonCredit credit;
 
@@ -3197,14 +3200,7 @@ private:
                 credit.character=
                     person.member.characterName;
 
-                if(person.image.valid()){
-                    credit.portraitArtworkId=
-                        std::to_string(detail.people.size());
-
-                    portraits.emplace(
-                        "api:"+credit.portraitArtworkId,
-                        person.image);
-                }
+                credit.portraitArtworkId=person.portraitId;
 
                 suiteosd::AddCredit(
                     detail,std::move(credit));
@@ -3258,7 +3254,7 @@ private:
             heroPoster,
             videoDetailOffset,
             &videoCastNav,
-            portraits,
+            *portraits,
             true,
             !movie,
             true);
@@ -3594,9 +3590,12 @@ private:
                 videoNotice.clear();
                 refreshVideoEntries();
             }else{
+                traceVideoMemory("close");
                 videosActive=false;
                 retireVideoMetadata();
                 videoMetadataCache.clear();videoCastCache.clear();videoBackdrop={};
+                traceVideoMemory("released");
+                videoPixelPeak=0;
                 ++videoGeneration;
                 videoLoading=false;
                 videoReadPending=false;
@@ -4098,6 +4097,16 @@ private:
     int initialExpected=0,initialPixelCards=0;
     bool keyPending=false;
     std::size_t cachePixelPeak=0;
+    std::size_t videoPixelPeak=0;
+    void traceVideoMemory(const char *phase){
+        if(!suiteosd::homeTraceEnabled())return;
+        std::size_t posters=0,portraits=0;
+        for(const auto &v:videoMetadataCache)posters+=videoRasterBytes(v.second.poster);
+        for(const auto &v:videoCastCache)portraits+=videoCastBytes(v.second);
+        const auto backdrop=videoRasterBytes(videoBackdrop.image);
+        isyslog("suiteosd: VIDEO_MEMORY phase=%s posters=%zu portraits=%zu backdrop=%zu view_peak=%zu private_shared=%zu",
+            phase,posters,portraits,backdrop,videoPixelPeak,nativeHome.privateArtwork.pixelBytes());
+    }
     std::size_t cachePixelBytes(){
         auto bytes=[](const auto &a){return a.argb.capacity()*sizeof(uint32_t);};
         std::size_t total=nativeHome.pixelBytes()+nativeHome.graphicsPixelBytes()+nativeHome.focusPixelBytes()+nativeHome.privateArtwork.pixelBytes();
@@ -4111,9 +4120,11 @@ private:
         total+=bytes(searchPublicArt.poster)+bytes(searchPublicArt.fanart)+bytes(detailGalleryImage);
         for(const auto &v:searchPublicPortraits)total+=bytes(v.second);
         for(const auto &v:searchThumbs)total+=bytes(v.second);
+        const auto beforeVideo=total;
         for(const auto &v:videoMetadataCache)total+=videoRasterBytes(v.second.poster);
         for(const auto &v:videoCastCache)total+=videoCastBytes(v.second);
         total+=videoRasterBytes(videoBackdrop.image);
+        videoPixelPeak=std::max(videoPixelPeak,total-beforeVideo);
         total+=bytes(photoBackdrop);
         for(const auto &v:photoThumbnails)total+=bytes(v.second);
         return total;
@@ -11459,6 +11470,7 @@ public:
         struct rusage usage{};getrusage(RUSAGE_SELF,&usage);
         if(suiteosd::homeTraceEnabled()){
             const auto cached=cachePixelBytes();
+            if(videosActive)traceVideoMemory("home_close");
             cachePixelPeak=std::max(cachePixelPeak,cached);
             const double cpuMs=1000.0*double(std::clock()-cpuOpened)/CLOCKS_PER_SEC;
             // Sampled retained raster capacities, not transient/provider/GPU allocations.
