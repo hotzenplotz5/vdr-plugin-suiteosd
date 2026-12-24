@@ -13,6 +13,18 @@ using namespace suiteosd;
 int main(int argc, char **argv)
 {
     assert(argc == 2);
+    assert(RecordingCardReadAllowed(true,0,false));
+    assert(RecordingCardReadAllowed(true,3,false));
+    assert(!RecordingCardReadAllowed(true,4,false));
+    assert(!RecordingCardReadAllowed(true,0,true));
+    assert(RecordingCardReadAllowed(false,0,false));
+    assert(!RecordingCardReadAllowed(false,1,false));
+    const auto recId="rec_"+std::string(32,'a');
+    assert(ReuseRecordingCardDetail("default",recId));
+    assert(!ReuseRecordingCardDetail("foreign",recId));
+    assert(!ReuseRecordingCardDetail("default","rec_invalid"));
+    assert(!ReuseRecordingCardDetail("default",recId+"\nsc1_"+std::string(32,'a')));
+    std::cout<<"NATIVE_RECORDING_CARD_WORKERS=PASS\n";
 
     // The existing NativeHome owner may reuse only a current, bounded,
     // device-authorized projection in the same live recording SSE epoch.

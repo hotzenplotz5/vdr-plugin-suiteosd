@@ -110,6 +110,17 @@ public:
 };
 // Small bounded concurrent working set; not a server-side request gate.
 inline constexpr std::size_t kHomePosterWorkers=4;
+// Native browser shares the same visible-worker budget; Home fallback
+// retains its single job. Repeated redraws cannot enqueue the same card.
+inline constexpr bool RecordingCardReadAllowed(bool browser,std::size_t active,bool outstanding){
+    return !outstanding&&active<(browser?kHomePosterWorkers:1U);
+}
+// Only an already proven native row is eligible for the artwork-only path.
+// The call site must have obtained it from a successful exact detail proof.
+inline bool ReuseRecordingCardDetail(const std::string &backend,const std::string &id){
+    return backend=="default"&&id.size()==36&&id.rfind("rec_",0)==0&&
+        std::all_of(id.begin()+4,id.end(),[](unsigned char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');});
+}
 // While the authoritative New rail is pending, show cached native cards
 // without starting a second, per-recording canonical search.
 inline constexpr bool AllowNativeFallbackCardRead(bool attempted,bool loading){return attempted&&!loading;}

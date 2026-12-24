@@ -318,6 +318,10 @@ struct RecordingMeta {
     int runtime = 0;
     float rating = 0;
     suiteosd::Artwork artwork;
+    // Exact local binding already confirmed by an authorized detail read.
+    suiteosd::CoreSearchRecording verifiedRow;
+    std::string posterArtworkId;
+    bool artworkAttempted=false;
 };
 struct RecordingDetailImage {
     suiteosd::DetailMetadata metadata;
@@ -331,6 +335,8 @@ struct RecordingDetailReadback {
     unsigned long generation=0;
     RecordingDetailImage image;
     suiteosd::CoreSearchRecording row;
+    bool artworkOnly=false,artworkDenied=false;
+    std::uint64_t cardCacheEpoch=0;
 };
 
 // Shared authenticated image transport. The interactive detail owner can
@@ -3854,7 +3860,7 @@ private:
     Snapshot data;
     unsigned long seenNativeRevision=0,seenGraphicsRevision=0;
     suiteosd::HomeLru<std::string,RecordingMeta> recordingMeta;
-    suiteosd::DispatchFuture<RecordingDetailReadback> cardJob;
+    std::map<std::string,suiteosd::DispatchFuture<RecordingDetailReadback>> cardJobs;
     std::map<std::string, RecordingDetailImage> recordingDetailImages;
     std::map<std::string,suiteosd::CoreSearchRecording> detailRows;
     suiteosd::DispatchFuture<RecordingDetailReadback> detailJob,detailArtworkJob;
@@ -3871,6 +3877,7 @@ private:
         suiteosd::CoreStatus status;
         std::vector<suiteosd::BrowserEntry> entries;
         std::map<std::string,suiteosd::CoreSearchRecording> rows;
+        std::map<std::string,RecordingMeta> cardMetadata;
         std::size_t unmatched=0;
     };
     suiteosd::DispatchFuture<GenreReadback> genreJob;
@@ -5801,41 +5808,112 @@ private:
         if(items.empty())print(homeLeft(),y+94,"Keine EPG-Daten verfügbar",fontBody,kMuted);
     }
 
+    static RecordingMeta cardMetadata(const suiteosd::DetailMetadata &d){
+        RecordingMeta meta;
+        meta.title=d.title;meta.episode=d.episode;meta.release=d.release;meta.overview=d.overview;meta.genres=d.genres;
+        meta.season=d.season;meta.episodeNumber=d.episodeNumber;meta.runtime=d.runtime;meta.rating=d.rating;
+        return meta;
+    }
+    void retainRecordingMeta(const std::string &file,RecordingMeta meta){
+        const auto bytes=[](const auto &v){return v.artwork.argb.capacity()*sizeof(uint32_t);};
+        if(auto old=recordingMeta.find(file);old!=recordingMeta.end()){
+            forgetComposite(old->second.artwork);recordingMeta.erase(file);
+        }
+        while(recordingMeta.size()&&(recordingMeta.size()>=48||recordingMeta.totalWeight(bytes)+bytes(meta)>16U*1024U*1024U))
+            recordingMeta.evictOldest([&](const auto &,const auto &old){forgetComposite(old.artwork);});
+        recordingMeta.insertOrAssign(file,std::move(meta));
+    }
     const RecordingMeta &metaFor(const Recording &item,bool allowRead=true)
     {
         auto cached=recordingMeta.find(item.fileName);
-        if(cached!=recordingMeta.end())return cached->second;
-        if(allowRead&&!cardJob.valid()){
+        if(cached!=recordingMeta.end()&&cached->second.artworkAttempted)return cached->second;
+        if(allowRead&&suiteosd::RecordingCardReadAllowed(recordingsActive,cardJobs.size(),cardJobs.count(item.fileName)!=0)){
             suiteosd::CoreSearchRecording row;
             if(auto it=detailRows.find(item.fileName);it!=detailRows.end())row=it->second;
+            const auto prior=cached!=recordingMeta.end()?cached->second.verifiedRow:suiteosd::CoreSearchRecording{};
+            const auto asset=cached!=recordingMeta.end()?cached->second.posterArtworkId:std::string{};
             const std::string origin=gCoreUrl,profile=deviceProfilePath();
-            // Shared native recording poster cache: preserve a 2:3 portrait
-            // instead of using the former nearly square browser request.
             const int pw=std::min(1024,X(132)),ph=std::min(1536,Y(198));
             const auto generation=detailGeneration;auto cancel=detailCancel;
-            cardJob=suiteosd::dispatchAsync("card_submit",[item,row,origin,profile,pw,ph,generation,cancel]{
-                return readCanonicalRecording(item,row,origin,profile,pw,ph,0,0,true,generation,cancel);
-            },cancel);
+            auto *cache=&nativeHome.privateArtwork;const auto epoch=cache->epoch();
+            cardJobs.emplace(item.fileName,suiteosd::dispatchAsync("card_submit",[item,row,prior,asset,origin,profile,pw,ph,generation,cancel,cache,epoch]{
+                // No title search or repeat detail read when this view already
+                // obtained an exact native binding. Otherwise resolve details
+                // once, then use the exact authorized raster if still valid.
+                const bool reuse=suiteosd::ReuseRecordingCardDetail(prior.backendId,prior.id);
+                RecordingDetailReadback result;
+                if(reuse){
+                    result.fileName=item.fileName;result.generation=generation;
+                    result.artworkOnly=true;result.row=prior;result.image.posterArtworkId=asset;
+                }else result=readCanonicalRecording(item,row,origin,profile,0,0,0,0,true,generation,cancel);
+                result.cardCacheEpoch=epoch;
+                if(result.row.id.empty()||cancel->load()||!cache->current(epoch))return result;
+                suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
+                if(!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved)){
+                    result.artworkDenied=true;
+                }else{
+                    const auto scope=client.artworkCredentialScope();
+                    const auto exact=result.image.posterArtworkId;
+                    const NativeHomeCache::PrivateKey key{scope,result.row.backendId,"browser:"+result.row.id,pw,ph};
+                    // Only a freshly authorized detail can vouch for a
+                    // cached asset. Older in-view metadata uses the normal
+                    // authenticated image GET instead of trusting a raster.
+                    if(!reuse&&!scope.empty()&&!exact.empty()){
+                        auto cached=cache->getFor(epoch,key);
+                        if(cached.asset==exact&&cached.pixels.valid()){
+                            result.image.poster=std::move(cached.pixels);
+                            suiteosd::homeTrace("recording_browser_raster_hit");return result;
+                        }
+                    }
+                    std::string bytes,actual;int maxAge=0;
+                    const auto began=PerfClock::now();
+                    const auto status=client.publicRecordingArtwork(result.row,bytes,&actual,{},&maxAge,"poster",true,exact);
+                    result.artworkDenied=status.http==401||status.http==403;
+                    if(result.artworkDenied)cache->eraseFor(epoch,key);
+                    if(status.ok&&!cancel->load()&&cache->current(epoch)){
+                        result.image.poster=suiteosd::LoadArtworkBytes(bytes,pw,ph);
+                        if(!scope.empty()&&maxAge>0&&!actual.empty()&&result.image.poster.valid())
+                            cache->putFor(epoch,key,{actual,result.image.poster,began+std::chrono::seconds(maxAge)});
+                    }
+                }
+                if(result.artworkDenied&&!reuse){
+                    result.row={};result.image={};result.image.metadata.title=item.baseName;
+                    result.image.metadata.overview=item.description;
+                }
+                return result;
+            },cancel));
         }
         static const RecordingMeta empty;
-        return empty;
+        return cached==recordingMeta.end()?empty:cached->second;
     }
     bool finishRecordingCard(){
-        if(!cardJob.valid()||cardJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
-        try{
-            auto result=cardJob.get();if(result.generation!=detailGeneration)return true;
-            if(!result.row.id.empty())detailRows[result.fileName]=result.row;
-            const auto &d=result.image.metadata;RecordingMeta meta;
-            meta.title=d.title;meta.episode=d.episode;meta.release=d.release;meta.overview=d.overview;meta.genres=d.genres;
-            meta.season=d.season;meta.episodeNumber=d.episodeNumber;meta.runtime=d.runtime;meta.rating=d.rating;
-            meta.artwork=std::move(result.image.poster);
-            const auto bytes=[](const auto &v){return v.artwork.argb.capacity()*sizeof(uint32_t);};
-            while(recordingMeta.size()&&(recordingMeta.size()>=48||recordingMeta.totalWeight(bytes)+bytes(meta)>16U*1024U*1024U))
-                recordingMeta.evictOldest([&](const auto &,const auto &old){forgetComposite(old.artwork);});
-            if(auto old=recordingMeta.find(result.fileName);old!=recordingMeta.end())forgetComposite(old->second.artwork);
-            recordingMeta.insertOrAssign(result.fileName,std::move(meta));
-        }catch(const std::exception &){esyslog("suiteosd: canonical recording card read failed");}
-        return true;
+        bool changed=false;
+        for(auto it=cardJobs.begin();it!=cardJobs.end();){
+            if(it->second.wait_for(std::chrono::seconds(0))!=std::future_status::ready){++it;continue;}
+            auto job=std::move(it->second);it=cardJobs.erase(it);changed=true;
+            try{
+                auto result=job.get();if(result.generation!=detailGeneration||!nativeHome.privateArtwork.current(result.cardCacheEpoch))continue;
+                if(result.artworkOnly){
+                    auto old=recordingMeta.find(result.fileName);
+                    if(old==recordingMeta.end()||old->second.verifiedRow.id!=result.row.id||
+                       old->second.verifiedRow.backendId!=result.row.backendId)continue;
+                    if(result.artworkDenied){
+                        detailRows.erase(result.fileName);
+                        RecordingMeta native;native.artworkAttempted=true;
+                        retainRecordingMeta(result.fileName,std::move(native));
+                    }else{
+                        auto meta=std::move(old->second);meta.artwork=std::move(result.image.poster);
+                        meta.artworkAttempted=true;retainRecordingMeta(result.fileName,std::move(meta));
+                    }
+                }else{
+                    if(!result.row.id.empty())detailRows[result.fileName]=result.row;
+                    auto meta=cardMetadata(result.image.metadata);meta.artwork=std::move(result.image.poster);
+                    meta.artworkAttempted=true;retainRecordingMeta(result.fileName,std::move(meta));
+                }
+                changed=true;
+            }catch(const std::exception &){esyslog("suiteosd: canonical recording card read failed");}
+        }
+        return changed;
     }
 
     const Recording *findRecording(const std::string &fileName) const
@@ -5900,6 +5978,11 @@ private:
                         if(entry.fileName.empty()){++result.unmatched;continue;}
                         if(!result.rows.emplace(entry.fileName,card.recording).second)continue;
                         if(!detail.recordingMetadata.title.empty())entry.title=detail.recordingMetadata.title;
+                        if(result.cardMetadata.size()<48){
+                            auto meta=cardMetadata(detail.recordingMetadata);
+                            meta.verifiedRow=card.recording;meta.posterArtworkId=detail.posterArtworkId;
+                            result.cardMetadata.emplace(entry.fileName,std::move(meta));
+                        }
                     }
                     result.entries.push_back(std::move(entry));
                 }
@@ -5934,6 +6017,9 @@ private:
                     recordingBrowser.genreMemberKey=result.key;
                     recordingBrowser.genreMembers=std::move(result.entries);
                     for(auto &row:result.rows)detailRows[row.first]=std::move(row.second);
+                    for(auto &entry:result.cardMetadata)
+                        if(recordingMeta.find(entry.first)==recordingMeta.end())
+                            retainRecordingMeta(entry.first,std::move(entry.second));
                 }
                 genreNotice=result.unmatched?std::to_string(result.unmatched)+" Aufnahmen ohne exakten lokalen Identitätsnachweis":"";
             }else{
@@ -6132,6 +6218,11 @@ private:
             detailCastCache.clear();++detailCastSerial;detailPortraitDenied=false;
             if(!result.row.id.empty())detailRows[result.fileName]=result.row;
             if(result.image.canonical){
+                if(!result.row.id.empty()&&recordingMeta.find(result.fileName)==recordingMeta.end()){
+                    auto meta=cardMetadata(result.image.metadata);
+                    meta.verifiedRow=result.row;meta.posterArtworkId=result.image.posterArtworkId;
+                    retainRecordingMeta(result.fileName,std::move(meta));
+                }
                 suiteosd::homeTrace("recording_detail_canonical");
                 if(result.image.poster.valid()&&result.image.fanart.valid())suiteosd::homeTrace("recording_detail_artwork_ready");
             }else suiteosd::homeTrace("recording_detail_native");
@@ -7098,6 +7189,9 @@ private:
                     "Alle Genres" : "Alle Aufnahmen";
         print(166, 185, crumb, fontBody, kFocus, 900);
 
+        // Reserve the first available worker for the selected visible card.
+        if(!browserDetails&&!browserDeleteConfirm&&!recordingBrowser.tabsFocused&&!nav.sideFocused)
+            if(const auto *selected=browserSelectedRecording())metaFor(*selected);
         constexpr int columns = suiteosd::RecordingBrowser::kColumns;
         for (int i = 0; i < suiteosd::RecordingBrowser::kVisibleItems; ++i) {
             const int index = recordingBrowser.firstVisible + i;
@@ -7115,11 +7209,11 @@ private:
             }
             const Recording *rec = findRecording(entry.fileName);
             if (!rec) continue;
-            const RecordingMeta &meta = metaFor(*rec);
+            const RecordingMeta &meta = metaFor(*rec,!browserDetails&&!browserDeleteConfirm);
             // Like Home: portrait artwork and a separate opaque caption.
             epgRoundRect(x+46,y+6,132,198,5,kCardAlt,focus?suiteosd::tvSelection:epgCard);
             if(meta.artwork.valid())homePicture(meta.artwork,x+46,y+6,132,198);
-            else missingArtwork(x+46,y+6,132,y+86,recordingMeta.find(rec->fileName)==recordingMeta.end());
+            else missingArtwork(x+46,y+6,132,y+86,!meta.artworkAttempted);
             fill(x+3,y+207,x+221,y+272,focus?suiteosd::tvSelection:epgCard);
             const auto lines=suiteosd::HeroLines(meta.title.empty()?entry.title:meta.title,fontBody,X(192));
             const bool episode=!meta.episode.empty();
@@ -7134,7 +7228,7 @@ private:
         drawLivePreviewPanel();
         const Recording *selected = browserSelectedRecording();
         if (selected) {
-            const RecordingMeta &meta = metaFor(*selected);
+            const RecordingMeta &meta = metaFor(*selected,!browserDetails&&!browserDeleteConfirm);
             print(1202, 466, "AUSGEWÄHLT", fontSmall, kFocus);
             print(1202, 498, meta.title.empty() ? selected->baseName : meta.title,
                   fontBody, kText, 320);
@@ -10287,7 +10381,13 @@ private:
         if(result.detailStatus.ok&&!result.nativeId.empty()){
             const auto sep=key.find('\n');
             if(sep!=std::string::npos){suiteosd::CoreSearchRecording row;row.backendId=key.substr(0,sep);row.id=key.substr(sep+1);row.title=result.detail.title;
-                detailRows[result.nativeId]=std::move(row);}
+                detailRows[result.nativeId]=row;
+                if(suiteosd::ReuseRecordingCardDetail(row.backendId,row.id)&&result.artStatus.http!=401&&result.artStatus.http!=403&&
+                   recordingMeta.find(result.nativeId)==recordingMeta.end()){
+                    auto meta=cardMetadata(result.detail.recordingMetadata);
+                    meta.verifiedRow=std::move(row);meta.posterArtworkId=result.detail.posterArtworkId;
+                    retainRecordingMeta(result.nativeId,std::move(meta));
+                }}
         }
         auto old=publicHomePosters.find(key);
         const bool denied=result.detailStatus.http==401||result.detailStatus.http==403||
@@ -11252,11 +11352,11 @@ public:
         if(!osd)return false;
         const bool dashboard=!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
         const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
-        const bool pending=nativeHome.weatherPending()||(timelineActive&&!timelineDetails&&!timelineGroupPicker&&timelineRefreshJob.valid())||detailGalleryJob.valid()||hierarchyEditJob.valid()||metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(cardJob.valid()||nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||seriesRepairJob.valid()||historyPlayJob.valid()||!homePosterJobs.empty()||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
+        const bool pending=nativeHome.weatherPending()||(timelineActive&&!timelineDetails&&!timelineGroupPicker&&timelineRefreshJob.valid())||detailGalleryJob.valid()||hierarchyEditJob.valid()||metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(!cardJobs.empty()||nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||seriesRepairJob.valid()||historyPlayJob.valid()||!homePosterJobs.empty()||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
             ((dashboard||searchActive)&&searchJob.valid())||
             (searchActive&&(searchPublicArtJob.valid()||searchPublicPortraitJob.valid()||searchThumbJob.valid()))||
             (recordingDetail&&(detailJob.valid()||detailArtworkJob.valid()||portraitJob.valid()))||
-            (recordingsActive&&!browserDetails&&!browserDeleteConfirm&&(cardJob.valid()||genreJob.valid()))||
+            (recordingsActive&&!browserDetails&&!browserDeleteConfirm&&(!cardJobs.empty()||genreJob.valid()))||
             ((timelineActive&&(timelineDetails||channelScheduleActive())||homeProgrammeDetails||
               searchActive&&searchNav.page==suiteosd::SearchPage::Event)&&nativeHome.visibleWorkPending())||
             (searchActive&&searchEpgArtJob.valid());
@@ -11303,7 +11403,7 @@ public:
         nativeHome.retireDetail(std::move(detailArtworkJob));
         nativeHome.retireDetail(std::move(portraitJob));
         clearSearchEpgArtwork();
-        nativeHome.retireDetail(std::move(cardJob));
+        for(auto &entry:cardJobs)nativeHome.retireDetail(std::move(entry.second));
         nativeHome.retireDetail(std::move(timelineRefreshJob));
         retireVideoMetadata();
         nativeHome.closed();
