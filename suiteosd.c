@@ -1163,7 +1163,7 @@ class NativeHomeCache {
     // Remember the profile whose successful preview cannot be retained.
     std::atomic<unsigned long> publicPrimeUncacheableProfile{0};
     bool publicPrimeRequested=true;
-    std::atomic<bool> eventStop{false},recordingEvent{false},progressEvent{false},progressScopeEvent{false};
+    std::atomic<bool> eventStop{false},recordingEvent{false},recordingDeniedEvent{false},progressEvent{false},progressScopeEvent{false};
     std::future<void> recordingStream,progressStream,musicHistoryStream;
     std::atomic<bool> musicHistoryEvent{false},musicHistoryScopeEvent{false};
     unsigned long musicHistoryRevision_=0,musicHistoryScopeRevision_=0;
@@ -1177,6 +1177,7 @@ class NativeHomeCache {
         // Invalidate actor-scoped views immediately, even while old streams stop.
         if(scopeProfileRevision!=requested){
             scopeProfileRevision=requested;++progressScopeRevision_;++progressRevision_;
+            publicPrimeCancel.store(true);privateArtwork.clear();
         }
         if(profileRevision!=requested){
             stopStreams();
@@ -1186,9 +1187,9 @@ class NativeHomeCache {
             if(progressStream.valid())progressStream.get();
             if(musicHistoryStream.valid())musicHistoryStream.get();
             musicHistoryEvent.store(false);musicHistoryScopeEvent.store(false);++musicHistoryRevision_;++musicHistoryScopeRevision_;
-            profileRevision=requested;recordingEvent.store(false);progressEvent.store(false);progressScopeEvent.store(false);
+            profileRevision=requested;recordingEvent.store(false);recordingDeniedEvent.store(false);progressEvent.store(false);progressScopeEvent.store(false);
             ++recordingRevision_;++progressRevision_;
-            publicPrimeCancel.store(true);publicPrimeRequested=true;privateArtwork.clear();
+            publicPrimeCancel.store(true);publicPrimeRequested=true;
             suiteosd::DeviceCredential credential;
             const std::string origin=gCoreUrl,path=deviceProfilePath();
             if(suiteosd::loadDeviceProfile(path,origin,credential)){
@@ -1209,7 +1210,10 @@ class NativeHomeCache {
                         }
                         if(domain=="music"&&!eventStop.load()&&(!disconnected||http==200))musicHistoryScopeEvent.store(true);
                         disconnected=true;
-                        if(http==401||http==403){if(lastDenied!=http)changed.store(true);lastDenied=http;}
+                        if(http==401||http==403){
+                            if(lastDenied!=http){changed.store(true);if(domain=="recordings")recordingDeniedEvent.store(true);}
+                            lastDenied=http;
+                        }
                         else if(http==200)lastDenied=0;
                         std::unique_lock<std::mutex> lock(reconnectMutex);
                         reconnectWake.wait_for(lock,std::chrono::seconds(3),[this]{return eventStop.load();});
@@ -1220,6 +1224,7 @@ class NativeHomeCache {
                 musicHistoryStream=std::async(std::launch::async,[this,subscribe]{subscribe("music",musicHistoryEvent);});
             }
         }
+        if(recordingDeniedEvent.exchange(false))privateArtwork.revoke(privateArtwork.epoch());
         if(recordingEvent.exchange(false)){++recordingRevision_;publicPrimeRequested=true;}
         if(progressScopeEvent.exchange(false)){++progressScopeRevision_;++progressRevision_;}
         if(progressEvent.exchange(false))++progressRevision_;
@@ -1538,39 +1543,42 @@ public:
     std::map<std::array<int,4>,suiteosd::CinemaPatch> glyphs;
     using PrivateKey=std::tuple<std::string,std::string,std::string,int,int>;
     suiteosd::PrivateArtworkCache<PrivateKey,suiteosd::Artwork> privateArtwork{32U*1024U*1024U};
-    // A successful authorized resolver read must confirm the exact candidate
-    // and reference before calling. Share the existing private raster budget.
+    using ArtworkEpoch=decltype(privateArtwork)::Epoch;
+    void denyMovieArtwork(ArtworkEpoch epoch){
+        if(privateArtwork.revoke(epoch))recordingEvent.store(true);
+    }
+    // Call only with an authorized candidate/reference; join identical
+    // cacheable artwork requests in the existing worker-owned raster cache.
     template<class Decode>
     suiteosd::Artwork movieArtwork(suiteosd::CoreAdminClient &client,
         const suiteosd::CoreMetadataCandidate &movie,const char *variant,
-        int w,int h,unsigned long profile,int &http,Decode decode){
+        int w,int h,unsigned long profile,ArtworkEpoch epoch,int &http,Decode decode){
         const auto scope=client.artworkCredentialScope();
-        const auto current=[&]{return profile==gProfileRevision.load();};
+        const auto current=[&]{return profile==gProfileRevision.load()&&privateArtwork.current(epoch)&&!suiteosd::dispatchCancelled();};
         if(!current())return {};
         const auto asset=movie.externalNamespace+":"+movie.externalId+":"+movie.posterReference;
         const auto key=suiteosd::MovieArtworkCacheKey(scope,"default",profile,variant,asset,w,h);
-        if(!scope.empty()){
-            auto cached=privateArtwork.get(key);
-            if(cached.asset==asset&&cached.pixels.valid()&&current()){
-                suiteosd::homeTrace("video_artwork_cache_hit");
-                return std::move(cached.pixels);
+        auto load=[&]()->decltype(privateArtwork)::Entry{
+            if(!current())return {};
+            suiteosd::homeTrace("video_artwork_cache_miss");
+            std::string bytes;int maxAge=0;
+            const auto began=Clock::now();
+            const auto status=client.publicMovieCandidateArtwork("default",movie,bytes,&maxAge);
+            http=status.http;
+            if(!status.ok){
+                if((http==401||http==403)&&current())denyMovieArtwork(epoch);
+                return {};
             }
-        }
-        suiteosd::homeTrace("video_artwork_cache_miss");
-        std::string bytes;int maxAge=0;
-        const auto began=Clock::now();
-        const auto status=client.publicMovieCandidateArtwork("default",movie,bytes,&maxAge);
-        http=status.http;
-        if(!status.ok){
-            if(http==401||http==403)privateArtwork.erase(key);
-            return {};
-        }
+            if(!current())return {};
+            privateArtwork.authorized(epoch);
+            auto pixels=decode(bytes);
+            if(!current())return {};
+            return {asset,std::move(pixels),maxAge>0?began+std::chrono::seconds(maxAge):Clock::time_point{}};
+        };
+        auto result=scope.empty()?load():privateArtwork.getOrLoad(epoch,key,asset,load);
         if(!current())return {};
-        auto pixels=decode(bytes);
-        if(!current())return {};
-        if(!scope.empty()&&maxAge>0&&pixels.valid())
-            privateArtwork.put(key,{asset,pixels,began+std::chrono::seconds(maxAge)});
-        return pixels;
+        if(http==0&&result.pixels.valid())suiteosd::homeTrace("video_artwork_cache_hit");
+        return std::move(result.pixels);
     }
     unsigned long long hits=0,misses=0,scraperCalls=0,scraperUs=0,completed=0;
     static std::string programmeKey(const Programme &p){
@@ -1689,35 +1697,36 @@ public:
         publicPrimeRequested=false;
         if(profileRevision && publicPrimeUncacheableProfile.load()==profileRevision)return;
         const auto primeProfile=profileRevision;
+        const auto cacheEpoch=privateArtwork.epoch();
         publicPrimeCancel.store(false);
         const std::string origin=gCoreUrl,profile=deviceProfilePath();
         const int w=HL::posterW*width/1600,h=HL::posterH*height/900;
         const auto now=time(nullptr);tm t{};const int year=localtime_r(&now,&t)?1900+t.tm_year:2026;
-        publicPrime=std::async(std::launch::async,[this,origin,profile,w,h,year,primeProfile]{
+        publicPrime=std::async(std::launch::async,[this,origin,profile,w,h,year,primeProfile,cacheEpoch]{
             suiteosd::CoreAdminClient client(origin);
             suiteosd::DeviceCredential credential;
             if(!suiteosd::loadDeviceProfile(profile,origin,credential)||!client.setDeviceCredential(credential))return;
             const auto scope=client.artworkCredentialScope();
             if(scope.empty())return;
             for(auto kind:{suiteosd::HomeKind::New,suiteosd::HomeKind::Movies}){
-                if(publicPrimeCancel.load())return;
+                if(publicPrimeCancel.load()||!privateArtwork.current(cacheEpoch))return;
                 suiteosd::CoreHomePage page;
                 if(!client.publicHomePage("default",kind,"",6,0,year,page).ok)continue;
                 size_t count=0;
                 for(const auto &card:page.cards){
-                    if(publicPrimeCancel.load())return;
+                    if(publicPrimeCancel.load()||!privateArtwork.current(cacheEpoch))return;
                     if(count++>=6)break;
                     if(card.kind!=suiteosd::CoreHomeCard::Kind::Recording)continue;
                     const auto &row=card.recording;
                     if(row.backendId!="default"||row.id.empty())continue;
                     const PrivateKey key{scope,row.backendId,row.id,w,h};
-                    const auto cached=privateArtwork.get(key);
+                    const auto cached=privateArtwork.getFor(cacheEpoch,key);
                     std::string bytes,asset;int maxAge=0;
                     const auto began=Clock::now();
                     if(!row.preferredArtworkId.empty()&&cached.asset==row.preferredArtworkId&&
                         cached.pixels.valid()&&began<cached.expires)continue;
                     auto status=client.publicRecordingArtwork(row,bytes,&asset,cached.asset,&maxAge,{},true,row.preferredArtworkId);
-                    if(publicPrimeCancel.load())return;
+                    if(publicPrimeCancel.load()||!privateArtwork.current(cacheEpoch))return;
                     if(!status.ok||bytes.empty()||asset.empty())continue;
                     if(maxAge<=0){
                         // No background working set can be populated for
@@ -1726,7 +1735,7 @@ public:
                         return;
                     }
                     auto pixels=suiteosd::CoverHomePoster(suiteosd::LoadArtworkBytes(bytes,std::min(1024,w*2),std::min(1024,h*2)),w,h,0);
-                    if(!publicPrimeCancel.load())privateArtwork.put(key,{asset,std::move(pixels),began+std::chrono::seconds(maxAge)});
+                    if(!publicPrimeCancel.load())privateArtwork.putFor(cacheEpoch,key,{asset,std::move(pixels),began+std::chrono::seconds(maxAge)});
                 }
             }
         });
@@ -2051,7 +2060,8 @@ private:
 
     struct VideoMetadataRead {
         std::chrono::steady_clock::time_point cachedAt{};
-        unsigned long generation=0;
+        unsigned long generation=0,profile=0;
+        NativeHomeCache::ArtworkEpoch epoch=0;
         std::string key;
         suiteosd::CoreMovieResolution result;
         suiteosd::Artwork poster;
@@ -2076,44 +2086,25 @@ private:
     }
 
     static constexpr size_t kVideoMetadataCacheLimit=24;
-
-    bool makeVideoMetadataCacheRoom()
-    {
-        if(videoMetadataCache.size()<
-           kVideoMetadataCacheLimit)
-            return true;
-
-        std::set<std::string> visible;
-
-        for(int i=videoFirst;
-            i<videoFirst+videoPageSize() &&
-            i<int(videoEntries.size());++i){
-
-            if(i>=0 && !videoEntries[i].directory)
-                visible.insert(
-                    videoMetadataKey(videoEntries[i]));
-        }
-
-        if(videoSelected>=0 &&
-           videoSelected<int(videoEntries.size()) &&
-           !videoEntries[videoSelected].directory)
-            visible.insert(
-                videoMetadataKey(videoEntries[videoSelected]));
-
-        for(auto it=videoMetadataCache.begin();
-            it!=videoMetadataCache.end();++it){
-
-            if(!visible.count(it->first)){
-                videoMetadataCache.erase(it);
-                return true;
-            }
-        }
-
-        return false;
+    static constexpr size_t kVideoPosterBudget=24U*1024U*1024U;
+    static constexpr size_t kVideoCastBudget=8U*1024U*1024U;
+    static std::size_t videoRasterBytes(const suiteosd::Artwork &a){
+        return a.argb.capacity()*sizeof(uint32_t);
     }
-
-
-
+    std::set<std::string> visibleVideoKeys()const{
+        std::set<std::string> visible;
+        for(int i=videoFirst;i<videoFirst+videoPageSize()&&i<int(videoEntries.size());++i)
+            if(i>=0&&!videoEntries[i].directory)visible.insert(videoMetadataKey(videoEntries[i]));
+        if(videoSelected>=0&&videoSelected<int(videoEntries.size())&&!videoEntries[videoSelected].directory)
+            visible.insert(videoMetadataKey(videoEntries[videoSelected]));
+        return visible;
+    }
+    bool makeVideoMetadataCacheRoom(std::size_t incoming=0){
+        const auto visible=visibleVideoKeys();
+        return suiteosd::MakeVideoRasterRoom(videoMetadataCache,incoming,kVideoPosterBudget,
+            kVideoMetadataCacheLimit,[](const auto &v){return videoRasterBytes(v.poster);},
+            [&](const auto &key){return visible.count(key)!=0;});
+    }
 
     static void scaleVideoBackdrop(
         suiteosd::Artwork &art,int w,int h)
@@ -2268,8 +2259,9 @@ private:
     }
 
     struct VideoBackdropRead {
-        unsigned long generation=0;
-        std::string key;
+        unsigned long generation=0,profile=0;
+        NativeHomeCache::ArtworkEpoch epoch=0;
+        std::string key,movieId,reference;
         suiteosd::Artwork image;
         int http=0;
     };
@@ -2283,18 +2275,29 @@ private:
     };
 
     struct VideoCastRead {
+        unsigned long generation=0,profile=0;
+        NativeHomeCache::ArtworkEpoch epoch=0;
         std::string key;
         std::string movieId;
         std::vector<VideoCastPortrait> people;
         bool available=false;
     };
 
+    static std::size_t videoCastBytes(const VideoCastRead &read){
+        std::size_t bytes=0;
+        for(const auto &person:read.people)bytes+=videoRasterBytes(person.image);
+        return bytes;
+    }
     suiteosd::DispatchFuture<VideoCastRead> videoCastJob;
     std::map<std::string,VideoCastRead> videoCastCache;
     suiteosd::CreditNavigation videoCastNav;
     unsigned long videoProfileRevision=0,videoRecordingRevision=0;
+    NativeHomeCache::ArtworkEpoch videoArtworkEpoch=0;
+    std::shared_ptr<std::atomic<bool>> videoMetadataCancel=std::make_shared<std::atomic<bool>>(false);
 
     void retireVideoMetadata(){
+        videoMetadataCancel->store(true);
+        videoMetadataCancel=std::make_shared<std::atomic<bool>>(false);
         for(auto &task:videoMetadataJobs)nativeHome.retireDetail(std::move(task.job));
         nativeHome.retireDetail(std::move(videoCastJob));
         nativeHome.retireDetail(std::move(videoBackdropJob));
@@ -2302,8 +2305,9 @@ private:
     bool syncVideoMetadataScope(){
         const auto profile=gProfileRevision.load();
         const auto recordings=nativeHome.recordingRevision();
-        if(videoProfileRevision==profile&&videoRecordingRevision==recordings)return false;
-        videoProfileRevision=profile;videoRecordingRevision=recordings;
+        const auto epoch=nativeHome.privateArtwork.epoch();
+        if(videoProfileRevision==profile&&videoRecordingRevision==recordings&&videoArtworkEpoch==epoch)return false;
+        videoProfileRevision=profile;videoRecordingRevision=recordings;videoArtworkEpoch=epoch;
         retireVideoMetadata();
         videoMetadataCache.clear();videoCastCache.clear();videoBackdrop={};
         videoCastNav.Close();
@@ -2344,18 +2348,21 @@ private:
         const std::string origin=gCoreUrl;
         const std::string profile=deviceProfilePath();
 
-        const int portraitWidth=std::max(1,X(88));
-        const int portraitHeight=std::max(1,Y(126));
-        const auto profileRevision=gProfileRevision.load();
+        const int portraitWidth=std::clamp(X(88),1,256);
+        const int portraitHeight=std::clamp(Y(126),1,384);
+        const auto generation=videoGeneration;
+        const auto cacheEpoch=videoArtworkEpoch;
+        const auto profileRevision=videoProfileRevision;
         auto *cache=&nativeHome;
 
         videoCastJob=suiteosd::dispatchAsync(
             "video_cast_submit",
-            [key,movie,title,year,origin,profile,cache,profileRevision,
+            [key,movie,title,year,origin,profile,cache,profileRevision,cacheEpoch,generation,
              portraitWidth,portraitHeight]{
                 VideoCastRead read;
                 read.key=key;
                 read.movieId=movie.externalId;
+                read.generation=generation;read.profile=profileRevision;read.epoch=cacheEpoch;
 
                 try{
                     suiteosd::CoreAdminClient client(origin);
@@ -2370,6 +2377,8 @@ private:
 
                     const auto status=client.publicResolveMovie(
                         "default",title,year,result,true);
+                    if((status.http==401||status.http==403)&&profileRevision==gProfileRevision.load())cache->denyMovieArtwork(cacheEpoch);
+                    if(!cache->privateArtwork.current(cacheEpoch))return read;
 
                     if(!status.ok ||
                        result.status!="matched" ||
@@ -2380,7 +2389,8 @@ private:
                     read.available=true;
 
                     for(const auto &member:result.cast){
-                        if(read.people.size()>=12)
+                        if(read.people.size()>=12||suiteosd::dispatchCancelled()||
+                           !cache->privateArtwork.current(cacheEpoch)||profileRevision!=gProfileRevision.load())
                             break;
 
                         VideoCastPortrait portrait;
@@ -2394,7 +2404,7 @@ private:
                             try{
                                 int http=0;
                                 portrait.image=cache->movieArtwork(client,candidate,"portrait",
-                                    portraitWidth,portraitHeight,profileRevision,http,
+                                    portraitWidth,portraitHeight,profileRevision,cacheEpoch,http,
                                     [&](const std::string &bytes){
                                         return suiteosd::LoadArtworkBytes(bytes,portraitWidth,portraitHeight);
                                     });
@@ -2407,7 +2417,7 @@ private:
                 }catch(...){}
 
                 return read;
-            });
+            },videoMetadataCancel);
     }
 
     void pollVideoCast()
@@ -2419,13 +2429,14 @@ private:
 
             try{
                 auto read=videoCastJob.get();
-
-                if(videoCastCache.size()>=24 &&
-                   !videoCastCache.count(read.key))
-                    videoCastCache.erase(
-                        videoCastCache.begin());
+                if(!videosActive||read.generation!=videoGeneration||read.profile!=gProfileRevision.load()||
+                   !nativeHome.privateArtwork.current(read.epoch))return;
 
                 const auto key=read.key;
+                if(!visibleVideoKeys().count(key))return;
+                videoCastCache.erase(key);
+                if(!suiteosd::MakeVideoRasterRoom(videoCastCache,videoCastBytes(read),kVideoCastBudget,24,
+                    [](const auto &v){return videoCastBytes(v);},[](const auto &){return false;}))return;
 
                 isyslog(
                     "SUITEOSD_MPAPI VIDEO_CAST available=%d people=%zu",
@@ -2478,7 +2489,8 @@ private:
             return;
 
         if(videoBackdrop.generation==videoGeneration &&
-           videoBackdrop.key==key)
+           videoBackdrop.key==key&&videoBackdrop.movieId==movie.externalId&&
+           videoBackdrop.reference==movie.backdropReference)
             return;
 
         // Reuse the authenticated candidate-image endpoint,
@@ -2494,15 +2506,16 @@ private:
         const int backdropHeight=
             std::clamp(Y(900),1,2160);
 
-        const auto profileRevision=gProfileRevision.load();
+        const auto profileRevision=videoProfileRevision;
+        const auto cacheEpoch=videoArtworkEpoch;
         auto *cache=&nativeHome;
         videoBackdropJob=suiteosd::dispatchAsync(
             "video_backdrop_submit",
-            [movie,key,generation,origin,profile,cache,profileRevision,
+            [movie,key,generation,origin,profile,cache,profileRevision,cacheEpoch,
              backdropWidth,backdropHeight]{
                 VideoBackdropRead read;
-                read.key=key;
-                read.generation=generation;
+                read.key=key;read.movieId=movie.externalId;read.reference=movie.posterReference;
+                read.generation=generation;read.profile=profileRevision;read.epoch=cacheEpoch;
 
                 try{
                     suiteosd::CoreAdminClient client(origin);
@@ -2514,7 +2527,7 @@ private:
                         return read;
 
                     read.image=cache->movieArtwork(client,movie,"backdrop",
-                        backdropWidth,backdropHeight,profileRevision,read.http,
+                        backdropWidth,backdropHeight,profileRevision,cacheEpoch,read.http,
                         [&](const std::string &bytes){
                             auto image=suiteosd::LoadArtworkBytes(bytes,1024,576);
                             scaleVideoBackdrop(image,backdropWidth,backdropHeight);
@@ -2527,7 +2540,7 @@ private:
                 }
 
                 return read;
-            });
+            },videoMetadataCancel);
     }
 
     void pollVideoBackdrop()
@@ -2542,6 +2555,7 @@ private:
 
                 if(videosActive &&
                    read.generation==videoGeneration &&
+                   read.profile==gProfileRevision.load()&&nativeHome.privateArtwork.current(read.epoch)&&
                    videoSelected>=0 &&
                    videoSelected<int(videoEntries.size()) &&
                    read.key==videoMetadataKey(
@@ -2577,6 +2591,8 @@ private:
            !videoBackdrop.image.valid())
             return nullptr;
 
+        const auto *movie=resolvedVideo(videoEntries[videoSelected]);
+        if(!movie||movie->externalId!=videoBackdrop.movieId||movie->backdropReference!=videoBackdrop.reference)return nullptr;
         return &videoBackdrop.image;
     }
 
@@ -2665,17 +2681,18 @@ private:
         const int posterWidth=std::clamp(X(350),1,768);
         const int posterHeight=std::clamp(Y(525),1,768);
 
-        const auto profileRevision=gProfileRevision.load();
+        const auto profileRevision=videoProfileRevision;
+        const auto cacheEpoch=videoArtworkEpoch;
         auto *cache=&nativeHome;
         task.key=key;
         task.generation=generation;
 
         task.job=suiteosd::dispatchAsync(
             "video_metadata_submit",
-            [entry,key,generation,origin,profile,cache,profileRevision,posterWidth,posterHeight]{
+            [entry,key,generation,origin,profile,cache,profileRevision,cacheEpoch,posterWidth,posterHeight]{
                 VideoMetadataRead read;
                 read.key=key;
-                read.generation=generation;
+                read.generation=generation;read.profile=profileRevision;read.epoch=cacheEpoch;
 
                 try{
                     suiteosd::CoreAdminClient client(origin);
@@ -2692,6 +2709,8 @@ private:
                         entry.metadata.year,
                         read.result);
 
+                    if((status.http==401||status.http==403)&&profileRevision==gProfileRevision.load())cache->denyMovieArtwork(cacheEpoch);
+                    if(!cache->privateArtwork.current(cacheEpoch))return read;
                     read.ok=status.ok;
 
                     if(read.ok &&
@@ -2700,7 +2719,7 @@ private:
 
                         try{
                         read.poster=cache->movieArtwork(client,read.result.movie,"poster",
-                            posterWidth,posterHeight,profileRevision,read.artworkHttp,
+                            posterWidth,posterHeight,profileRevision,cacheEpoch,read.artworkHttp,
                             [&](const std::string &bytes){
                                 return suiteosd::LoadArtworkBytes(bytes,posterWidth,posterHeight);
                             });
@@ -2714,7 +2733,7 @@ private:
                 }
 
                 return read;
-            });
+            },videoMetadataCancel);
         }
     }
 
@@ -2732,7 +2751,8 @@ private:
                 auto read=task.job.get();
 
                 if(videosActive &&
-                   read.generation==videoGeneration){
+                   read.generation==videoGeneration&&read.profile==gProfileRevision.load()&&
+                   nativeHome.privateArtwork.current(read.epoch)){
 
                     isyslog(
                         "SUITEOSD_MPAPI VIDEO_METADATA status=%s",
@@ -2749,7 +2769,9 @@ private:
                     read.cachedAt=
                         std::chrono::steady_clock::now();
 
-                    if(makeVideoMetadataCacheRoom()){
+                    if(!visibleVideoKeys().count(key))continue;
+                    videoMetadataCache.erase(key);
+                    if(makeVideoMetadataCacheRoom(videoRasterBytes(read.poster))){
                         videoMetadataCache[key]=std::move(read);
                         changed=true;
                     }
@@ -2910,6 +2932,7 @@ private:
 
     void refreshVideoEntries()
     {
+        retireVideoMetadata();
         ++videoGeneration;
         videoEntries.clear();
         videoLoading=true;
@@ -3121,6 +3144,7 @@ private:
 
     void drawVideoBrowser()
     {
+        syncVideoMetadataScope();
         if(videoDetails && !videoEntries.empty()){
             drawVideoDetails();
             return;
@@ -3427,6 +3451,8 @@ private:
                 refreshVideoEntries();
             }else{
                 videosActive=false;
+                retireVideoMetadata();
+                videoMetadataCache.clear();videoCastCache.clear();videoBackdrop={};
                 ++videoGeneration;
                 videoLoading=false;
                 videoReadPending=false;
@@ -3633,6 +3659,7 @@ private:
         suiteosd::CoreStatus detailStatus,artStatus;
         std::chrono::steady_clock::time_point fetched{},expires{};
         unsigned long generation=0,revision=0,detailRevision=0;
+        NativeHomeCache::ArtworkEpoch cacheEpoch=0;
         unsigned retries=0;
         bool reused=false,metadataOnly=false,detailAttempted=false;
         std::vector<HomePosterRead> genreBatch;
@@ -3929,6 +3956,9 @@ private:
         total+=bytes(searchPublicArt.poster)+bytes(searchPublicArt.fanart)+bytes(detailGalleryImage);
         for(const auto &v:searchPublicPortraits)total+=bytes(v.second);
         for(const auto &v:searchThumbs)total+=bytes(v.second);
+        for(const auto &v:videoMetadataCache)total+=videoRasterBytes(v.second.poster);
+        for(const auto &v:videoCastCache)total+=videoCastBytes(v.second);
+        total+=videoRasterBytes(videoBackdrop.image);
         total+=bytes(photoBackdrop);
         for(const auto &v:photoThumbnails)total+=bytes(v.second);
         return total;
@@ -9938,16 +9968,17 @@ private:
         const auto generation=homePosterGeneration,revision=homePosterRevision;
         const int w=X(HL::posterW),h=Y(HL::posterH);
         auto *privateArtwork=&nativeHome.privateArtwork;
+        const auto cacheEpoch=privateArtwork->epoch();
         std::vector<std::string> names;
         if(row.backendId=="default"&&row.preferredArtworkId.empty())for(const auto &rec:data.recordings)names.push_back(rec.fileName);
         if(!posterSubmitted)firstPosterSubmit=PerfClock::now();
         if(!metadataOnly){++posterSubmitted;if(retrying)++posterRetried;}
         const auto posterKey=homePosterKey(row);
         const auto traceId=traceArtworkId(posterKey);
-        homePosterJobs.emplace(posterKey,suiteosd::dispatchAsync(metadataOnly?"poster_metadata_submit":"poster_submit",[row,origin,profile,generation,revision,w,h,privateArtwork,retrying,metadataOnly,candidateTrace,traceId,names=std::move(names)]{
+        homePosterJobs.emplace(posterKey,suiteosd::dispatchAsync(metadataOnly?"poster_metadata_submit":"poster_submit",[row,origin,profile,generation,revision,w,h,privateArtwork,cacheEpoch,retrying,metadataOnly,candidateTrace,traceId,names=std::move(names)]{
             suiteosd::homeJobRail(candidateTrace.section,-1,candidateTrace.visible,traceId,generation,revision,
                                   metadataOnly?"metadata":retrying?"retry":"artwork");
-            HomePosterRead result;result.key=homePosterKey(row);result.generation=generation;result.revision=revision;
+            HomePosterRead result;result.key=homePosterKey(row);result.generation=generation;result.revision=revision;result.cacheEpoch=cacheEpoch;
             result.retries=retrying?1:0;
             result.metadataOnly=metadataOnly;
             result.detailAttempted=metadataOnly||row.preferredArtworkId.empty();
@@ -9967,11 +9998,11 @@ private:
             const auto scope=client.artworkCredentialScope();
             const NativeHomeCache::PrivateKey key{scope,row.backendId,homePosterIdentity(row),w,h};
             if(result.detailStatus.http==401||result.detailStatus.http==403){
-                privateArtwork->erase(key);return result;
+                privateArtwork->eraseFor(cacheEpoch,key);return result;
             }
             if(metadataOnly)return result;
             suiteosd::homeTrace("poster_cache_lookup_begin");
-            const auto cached=scope.empty()?decltype(privateArtwork->get(key)){}:privateArtwork->get(key);
+            const auto cached=scope.empty()?decltype(privateArtwork->get(key)){}:privateArtwork->getFor(cacheEpoch,key);
             suiteosd::homeTrace("poster_cache_lookup_end");
             std::string bytes;int maxAge=0;
             auto began=std::chrono::steady_clock::now();
@@ -10000,9 +10031,9 @@ private:
                 suiteosd::homeTrace("poster_scale_end");
                 result.fetched=std::chrono::steady_clock::now();
                 if(!scope.empty()&&maxAge>0){result.expires=began+std::chrono::seconds(maxAge);
-                    privateArtwork->put(key,{result.assetId,result.poster,result.expires});}
+                    privateArtwork->putFor(cacheEpoch,key,{result.assetId,result.poster,result.expires});}
             }else if(result.artStatus.http==401||result.artStatus.http==403||(result.artStatus.ok&&result.assetId.empty())){
-                privateArtwork->erase(key);
+                privateArtwork->eraseFor(cacheEpoch,key);
             }
             }catch(const std::exception &){
                 // A failed job is a resolved attempt for this revision, not a
@@ -10032,6 +10063,7 @@ private:
         return changed;
     }
     std::string applyHomePoster(HomePosterRead result){
+        if(result.cacheEpoch&&!nativeHome.privateArtwork.current(result.cacheEpoch)){++posterDiscarded;return {};}
         if(result.key.rfind("historymusic:art:",0)==0){
             if(result.generation!=historyArtworkGeneration||result.revision!=seenMusicHistoryRevision)return {};
             const auto key=result.key;
@@ -11165,6 +11197,7 @@ public:
     {
         const eKeys base = static_cast<eKeys>(key & ~k_Repeat);
         if(videosActive && !searchActive)return processVideoKey(key);
+        if(videosActive)syncVideoMetadataScope();
         const bool weatherChanged=seenWeatherRevision!=nativeHome.weatherRevision();
         if(weatherChanged){seenWeatherRevision=nativeHome.weatherRevision();syncWeatherNavigation();}
         if(weatherDetails){

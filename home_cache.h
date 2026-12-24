@@ -10,6 +10,9 @@
 #include <mutex>
 #include <string>
 #include <tuple>
+#include <atomic>
+#include <condition_variable>
+#include <memory>
 namespace suiteosd {
 // Small bounded concurrent working set; not a server-side request gate.
 inline constexpr std::size_t kHomePosterWorkers=4;
@@ -199,39 +202,139 @@ inline auto MovieArtworkCacheKey(const std::string &scope,const std::string &bac
     unsigned long profile,const std::string &variant,const std::string &asset,int w,int h){
     return std::make_tuple(scope,backend,"candidate:"+std::to_string(profile)+":"+variant+":"+asset,w,h);
 }
+// Bound a view's retained rasters without evicting visible entries just
+// to accept a completion from a previous viewport. The caller owns the map.
+template<class Map,class Weight,class Protected>
+bool MakeVideoRasterRoom(Map &items,std::size_t incoming,std::size_t budget,
+                         std::size_t limit,Weight weight,Protected keep){
+    if(incoming>budget||!limit)return false;
+    std::size_t total=0;
+    for(const auto &item:items)total+=weight(item.second);
+    while(items.size()>=limit||total>budget-incoming){
+        auto victim=std::find_if(items.begin(),items.end(),[&](const auto &item){return !keep(item.first);});
+        if(victim==items.end())return false;
+        total-=weight(victim->second);items.erase(victim);
+    }
+    return true;
+}
  // Private image bytes/pixels only: no rail, detail or artwork manifest.
  // A fresh authorized manifest must confirm the asset before a caller uses it.
  template<class Key,class Value> class PrivateArtworkCache {
  public:
     using Clock=std::chrono::steady_clock;
+    using Epoch=std::uint64_t;
     struct Entry {std::string asset;Value pixels;Clock::time_point expires{};};
  private:
+    using Stored=std::shared_ptr<const Entry>;
     std::mutex lock;
-    HomeLru<Key,Entry> items;
-    std::size_t budget;
-    static std::size_t bytes(const Entry &e){return e.pixels.argb.capacity()*sizeof(uint32_t);}
- public:
-    explicit PrivateArtworkCache(std::size_t limit):budget(limit){}
-    Entry get(const Key &key,Clock::time_point now=Clock::now()){
-        std::lock_guard<std::mutex> guard(lock);
+    std::condition_variable changed;
+    HomeLru<Key,Stored> items;
+    std::map<Key,Epoch> flights;
+    std::atomic<Epoch> epoch_{1};
+    bool denied=false;
+    const std::size_t budget;
+    static std::size_t bytes(const Stored &e){return e->pixels.argb.capacity()*sizeof(uint32_t);}
+    Stored findLocked(const Key &key,Clock::time_point now){
         auto it=items.find(key);
         if(it==items.end())return {};
-        if(now>=it->second.expires){items.erase(key);return {};}
+        if(now>=it->second->expires){items.erase(key);return {};}
         return it->second;
     }
-    void erase(const Key &key){std::lock_guard<std::mutex> guard(lock);items.erase(key);}
-    void put(const Key &key,Entry e,Clock::time_point now=Clock::now()){
-        std::lock_guard<std::mutex> guard(lock);
-        items.eraseIf([&](const auto &,const Entry &v){return v.expires<=now;});
+    void expireLocked(Clock::time_point now){
+        items.eraseIf([&](const auto &,const Stored &v){return v->expires<=now;});
+    }
+    void putLocked(const Key &key,Stored e,Clock::time_point now){
+        expireLocked(now);
         items.erase(key);
-        if(e.asset.empty()||!e.pixels.valid()||e.expires<=now||bytes(e)>budget)return;
+        if(e->asset.empty()||!e->pixels.valid()||e->expires<=now||bytes(e)>budget)return;
         while(items.size()&&(items.size()>=192||items.totalWeight(bytes)+bytes(e)>budget))items.evictOldest();
         items.emplace(key,std::move(e));
     }
-    void clear(){std::lock_guard<std::mutex> guard(lock);items.clear();}
-    void expire(Clock::time_point now=Clock::now()){
+    void invalidateLocked(){
+        ++epoch_;items.clear();flights.clear();changed.notify_all();
+    }
+ public:
+    explicit PrivateArtworkCache(std::size_t limit):budget(limit){}
+    Epoch epoch()const{return epoch_.load();}
+    bool current(Epoch expected)const{return epoch()==expected;}
+    Entry getFor(Epoch expected,const Key &key,Clock::time_point now=Clock::now()){
+        Stored value;
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            if(!current(expected))return {};
+            value=findLocked(key,now);
+        }
+        // Large raster copies are outside the mutex shared with OSD invalidation.
+        Entry copy=value?*value:Entry{};
+        return current(expected)?std::move(copy):Entry{};
+    }
+    Entry get(const Key &key,Clock::time_point now=Clock::now()){return getFor(epoch(),key,now);}
+    void eraseFor(Epoch expected,const Key &key){
         std::lock_guard<std::mutex> guard(lock);
-        items.eraseIf([&](const auto &,const Entry &e){return e.expires<=now;});
+        if(current(expected))items.erase(key);
+    }
+    void erase(const Key &key){eraseFor(epoch(),key);}
+    void putFor(Epoch expected,const Key &key,Entry e,Clock::time_point now=Clock::now()){
+        auto value=std::make_shared<const Entry>(std::move(e));
+        std::lock_guard<std::mutex> guard(lock);
+        if(current(expected))putLocked(key,std::move(value),now);
+    }
+    void put(const Key &key,Entry e,Clock::time_point now=Clock::now()){putFor(epoch(),key,std::move(e),now);}
+    void clear(){std::lock_guard<std::mutex> guard(lock);denied=false;invalidateLocked();}
+    // A denial invalidates once until a fresh authorized resolver succeeds.
+    // Repeated denied reads must not start an invalidation/reload loop.
+    bool revoke(Epoch expected){
+        std::lock_guard<std::mutex> guard(lock);
+        if(!current(expected)||denied)return false;
+        denied=true;invalidateLocked();return true;
+    }
+    void authorized(Epoch expected){
+        std::lock_guard<std::mutex> guard(lock);
+        if(current(expected))denied=false;
+    }
+    // Worker-only single flight for an exact, freshly authorized candidate.
+    // A no-store result is returned to its own caller only. Other callers
+    // may fetch it independently following the existing HTTP policy.
+    template<class Loader>
+    Entry getOrLoad(Epoch expected,const Key &key,const std::string &asset,Loader load){
+        {
+            std::unique_lock<std::mutex> guard(lock);
+            for(;;){
+                if(!current(expected))return {};
+                auto value=findLocked(key,Clock::now());
+                if(value&&value->asset==asset){
+                    guard.unlock();
+                    Entry copy=*value;
+                    return current(expected)?std::move(copy):Entry{};
+                }
+                if(!flights.count(key)){flights.emplace(key,expected);break;}
+                changed.wait(guard);
+            }
+        }
+        auto finish=[&]{
+            auto flight=flights.find(key);
+            if(flight!=flights.end()&&flight->second==expected)flights.erase(flight);
+            changed.notify_all();
+        };
+        try{
+            auto result=load();
+            // The retained copy is prepared outside the mutex.
+            Stored retained;
+            if(result.asset==asset&&result.pixels.valid()&&result.expires>Clock::now()&&
+               result.pixels.argb.capacity()*sizeof(uint32_t)<=budget)
+                retained=std::make_shared<const Entry>(result);
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                if(current(expected)&&retained)putLocked(key,std::move(retained),Clock::now());
+                finish();
+            }
+            return current(expected)?std::move(result):Entry{};
+        }catch(...){
+            std::lock_guard<std::mutex> guard(lock);finish();throw;
+        }
+    }
+    void expire(Clock::time_point now=Clock::now()){
+        std::lock_guard<std::mutex> guard(lock);expireLocked(now);
     }
     std::size_t pixelBytes(){std::lock_guard<std::mutex> guard(lock);return items.totalWeight(bytes);}
  };

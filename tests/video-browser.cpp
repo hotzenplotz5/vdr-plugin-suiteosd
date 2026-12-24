@@ -3,6 +3,10 @@
 #include <cassert>
 #include <fstream>
 #include <iostream>
+#include <future>
+#include <atomic>
+#include <stdexcept>
+#include <type_traits>
 
 using namespace suiteosd;
 
@@ -38,6 +42,83 @@ int main(int argc, char **argv)
     cache.clear();
     assert(cache.pixelBytes()==0&&!cache.get(portrait,now).pixels.valid());
     std::cout << "VIDEO_PRIVATE_ARTWORK_CACHE=PASS\n";
+
+    // Cacheable identical requests share a load, including simultaneous OSD
+    // worker calls; a no-store response never becomes a shared cache entry.
+    using Cache=PrivateArtworkCache<Key,Pixels>;
+    Cache concurrent(32);
+    const auto epoch=concurrent.epoch();
+    const std::string asset="movie:13:/cover.jpg";
+    std::atomic<int> loads{0};
+    std::promise<void> started,release;
+    auto ready=release.get_future().share();
+    auto loader=[&]{
+        ++loads;started.set_value();ready.wait();
+        return Cache::Entry{asset,{{1,2,3,4}},Cache::Clock::now()+std::chrono::seconds(30)};
+    };
+    auto first=std::async(std::launch::async,[&]{return concurrent.getOrLoad(epoch,key,asset,loader);});
+    started.get_future().wait();
+    auto second=std::async(std::launch::async,[&]{return concurrent.getOrLoad(epoch,key,asset,loader);});
+    assert(second.wait_for(std::chrono::milliseconds(20))==std::future_status::timeout);
+    release.set_value();
+    assert(first.get().pixels.valid()&&second.get().pixels.valid()&&loads==1);
+
+    auto transient=[&]{++loads;return Cache::Entry{asset,{{1}}, {}};};
+    assert(concurrent.getOrLoad(epoch,portrait,asset,transient).pixels.valid());
+    assert(concurrent.getOrLoad(epoch,portrait,asset,transient).pixels.valid());
+    assert(loads==3&&!concurrent.getFor(epoch,portrait).pixels.valid());
+    std::cout << "VIDEO_CACHE_SINGLE_FLIGHT=PASS\n";
+
+    // A prior worker must never repopulate the cache after invalidation,
+    // including when a new worker owns the exact same key.
+    std::promise<void> oldStarted,oldRelease;
+    auto oldReady=oldRelease.get_future().share();
+    auto old=std::async(std::launch::async,[&]{
+        return concurrent.getOrLoad(epoch,other,asset,[&]{
+            oldStarted.set_value();oldReady.wait();
+            return Cache::Entry{asset,{{9}},Cache::Clock::now()+std::chrono::seconds(30)};
+        });
+    });
+    oldStarted.get_future().wait();
+    auto waiter=std::async(std::launch::async,[&]{return concurrent.getOrLoad(epoch,other,asset,transient);});
+    assert(waiter.wait_for(std::chrono::milliseconds(20))==std::future_status::timeout);
+    concurrent.clear();
+    assert(waiter.wait_for(std::chrono::seconds(2))==std::future_status::ready&&!waiter.get().pixels.valid());
+    const auto newEpoch=concurrent.epoch();
+    assert(newEpoch!=epoch);
+    concurrent.putFor(epoch,other,{asset,{{9}},Cache::Clock::now()+std::chrono::seconds(30)});
+    assert(!concurrent.get(other).pixels.valid());
+    auto fresh=concurrent.getOrLoad(newEpoch,other,asset,[&]{
+        return Cache::Entry{asset,{{7}},Cache::Clock::now()+std::chrono::seconds(30)};
+    });
+    assert(fresh.pixels.argb==std::vector<uint32_t>{7});
+    oldRelease.set_value();
+    assert(!old.get().pixels.valid());
+    assert(concurrent.get(other).pixels.argb==std::vector<uint32_t>{7});
+    concurrent.revoke(newEpoch);
+    assert(!concurrent.get(other).pixels.valid());
+    const auto deniedEpoch=concurrent.epoch();
+    concurrent.revoke(deniedEpoch);
+    assert(concurrent.epoch()==deniedEpoch);
+    concurrent.authorized(deniedEpoch);
+    concurrent.revoke(deniedEpoch);
+    assert(concurrent.epoch()!=deniedEpoch);
+    const auto finalEpoch=concurrent.epoch();
+    try{
+        concurrent.getOrLoad(finalEpoch,key,asset,[]()->Cache::Entry{throw std::runtime_error("fixture");});
+        assert(false);
+    }catch(const std::runtime_error &){}
+    assert(concurrent.getOrLoad(finalEpoch,key,asset,transient).pixels.valid());
+    std::cout << "VIDEO_CACHE_INVALIDATION=PASS\n";
+
+    std::map<int,std::size_t> rasters{{1,8},{2,8},{3,8}};
+    const auto weight=[](std::size_t value){return value;};
+    const auto visible=[](int key){return key==1;};
+    assert(MakeVideoRasterRoom(rasters,8,24,3,weight,visible));
+    assert(rasters.count(1)&&!rasters.count(2)&&rasters.count(3));
+    assert(!MakeVideoRasterRoom(rasters,25,24,3,weight,visible));
+    assert(!MakeVideoRasterRoom(rasters,24,24,3,weight,visible)&&rasters.count(1));
+    std::cout << "VIDEO_VIEW_RASTER_BUDGET=PASS\n";
 
     struct MetadataCase {
         const char *filename;
