@@ -101,3 +101,23 @@ Stand: 24.12.2026 – Maintainer-Auftrag. Teilroadmap zu OSD.PERF und MP.6.10f.4
 - NP.5a auf yaVDR installiert. Acht Öffnungen, sechsmal explizit freigegebene Ansichts-Raster mit jeweils 0 Byte Rest, zweimal direktes Home-Ende. Gemeinsamer Cache 13,59 MiB. RSS desselben VDR nach 838,8 MiB wieder 424,5 MiB. Keine eindeutige Zuordnung des Peaks.
 - 441 snapshot_submit und 260 native_snapshot_unchanged_view in 180 s. Beiträge einzelner Auslöser bisher unbekannt. Nur EPG-Folgeänderungen im 750-ms-Fenster bündeln, letzten Stand beim nächsten Pump nach Ablauf übernehmen. Sofortige native Ereignisse und Timer bleiben unabhängig möglich. Keine periodischen Reads ohne Änderung.
 - PERF zählt native_schedule_change, native_refresh_schedule und native_refresh_immediate. NATIVE_SCHEDULE_COALESCING lokal bestanden. Auswirkung auf Snapshot-Anzahl, Scraper-Aufrufe, RSS und Navigation auf yaVDR offen.
+
+### NP.5b – yaVDR-Praxistest am 24.12.2026, 119298f
+
+Tests, Plugin-Build und Installation erfolgreich. VDR neu gestartet, Core unverändert. Alle drei geprüften Dienste am Messende aktiv.
+
+| Messwert über 180 Sekunden | NP.5a | NP.5b |
+|---|---:|---:|
+| Snapshot-Aufträge | 441 | 69 |
+| Unveränderte Ansichten | 260 | 3 |
+| Native Bildaufträge | 282 | 36 |
+| Scraper-Aufrufe | 273 | 22 |
+| Dekodierungsversuche | 412 | 123 |
+| Worker-Starts | 872 | 177 |
+| RSS-Maximum der Stichproben in MiB | 838,8 | 661,7 |
+
+88 EPG-Änderungen beobachtet, 62 EPG-Aktualisierungen und 7 unmittelbare Aktualisierungen erfasst. Unterschiedliche reale Nutzung und EPG-Last begrenzen den Vergleich. Die Differenzen lassen sich nicht allein der Bündelung zuschreiben.
+
+- RSS des VDR-Prozesses in den letzten 30 Sekunden von 660,0 auf 327,8 MiB gesunken. Bei allen fünf gemessenen Freigaben blieben 0 Byte Ansichts-Raster. Keine Aussage über Langzeitlecks.
+- Erste Ausgabe kalt 91,3 ms, warm 25,0 und 64,9 ms. Maximaler D-Pad-Wert 64,6 ms bei insgesamt 18 Eingaben.
+- Ein langsamer search_submit. Bei Wiederholung separat untersuchen. Offline-, Reconnect- und Profilwechseltests bleiben für NP.5 offen.
