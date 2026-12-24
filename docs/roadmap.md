@@ -741,6 +741,28 @@ Real TV photo from installed 0.9.69~dev confirms five-day native weather rail an
 - No rebuild/reinstall for this documentation-only record. Main is not merged by this update; product candidate remains the installed and tested SHA.
 
 
+## MP.6 – Native Videothek: Entwicklungsstand (24.12.2026)
+
+- MP.6.10a–e: Cover, parallele Metadatenabfragen, Filmtitel, Schauspielerportraits, gemeinsamer Aufnahmedetail-Renderer, Personensuche und Menüposition unter Aufnahmen auf yaVDR visuell bestätigt.
+- Navigationstest korrigiert: `272d1e0a6d5759c832b851909637556b07bf4eb3`; sechs lokale Regressionstestgruppen bestanden (Navigation nach Korrektur separat erneut geprüft).
+- MP.6.10f: doppelte Verzeichnisabfrage bei Wiedergaberückkehr vermeiden; OSD-übergreifende Cache-Wiederverwendung, Autorisierung, Invalidierung, Speichergrenzen und Kalt-/Warmmessung noch offen. Keine vollständige Release-Abnahme.
+
+## MP.7–MP.13 – Weitere native MediaPlayer-Roadmap
+
+Freigegebene Entwicklungsplanung vom 24.12.2026. MP.7 folgt auf MP.6.10f. Bestehende Core-APIs, native Owner, SSE, Metadaten, Suche und Cache-Infrastruktur wiederverwenden. Keine parallele Datenbank, kein zweiter TMDB-Client, keine neue Freigabestufe innerhalb der beauftragten Entwicklung.
+
+| Arbeitspaket | Umfang und Abnahme |
+| --- | --- |
+| MP.7 | Wiedergabefortschritt und Weiterschauen: vorhandene Historie und Identitäten nutzen; Resume, Stop, EOF, unbekannte Dauer und Geräte-/Kontowechsel prüfen. Keine erfundenen Endzustände. |
+| MP.8 | Videothek-Rails auf Home: vorhandene Rail-, Artwork- und Worker-Architektur nutzen; sichtbare Karten zuerst, keine blockierenden HTTP-Aufrufe beim Zeichnen. |
+| MP.9 | Genres, Sammlungen, Filter und Sortierung: vorhandene Metadaten und Navigation wiederverwenden; große Bestände, Auswahl und Rückkehr prüfen. |
+| MP.10 | Serienbibliothek: Staffeln und Episoden, eindeutige Identitäten und bestehende Serienmetadaten; keine Film-/Episoden-Verwechslung. |
+| MP.11 | Gemeinsame Suche über Videothek, Aufnahmen und EPG: bestehende Suche und Personensuche erweitern; korrekte Zielaktionen und Rückkehr. |
+| MP.12 | IPTV-VOD und Wiedergabelisten: MP.5 konkretisieren; bestehendes IPTV-Addon und MediaPlayer-Vertrag nutzen; Protokolle, Redirects, Zugangsdaten, Abbruch, Seek und unbekannte Dauer prüfen. |
+| MP.13 | Integration, Paketierung und Release für yaVDR und MLD: Regression, ABI, Paketinstallation und echte TV-Abnahme getrennt dokumentieren; Merge nur nach ausdrücklicher Freigabe. |
+
+Alle MP.7–MP.13 sind geplant, nicht implementiert oder abgenommen. MP.14 bleibt optional und kein Release-Blocker.
+
 ## MP.14 – Optional upstream MediaPlayer API extension
 
 Optional follow-up after the initial native
