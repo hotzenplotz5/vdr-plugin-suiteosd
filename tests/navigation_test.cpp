@@ -199,24 +199,51 @@ int main()
     assert(n.sideFocused);
     n.Move(Direction::Up, 6, 4);
     assert(n.sideIndex == 0);
-    // Every icon remains focusable; Videos is the last entry.
-    n.Move(Direction::Down, 6, 4);
-    for (int i = 0; i < 20; ++i) n.Move(Direction::Down, 6, 4);
-    assert(n.sideIndex == Navigation::kSidebarItems - 1);
-    assert(n.sideIndex == Navigation::kVideosItem);
+    // Visual sidebar order differs from semantic module IDs.
+    for (int i=0;i<20;++i)
+        n.Move(Direction::Down,6,4);
 
-    // Videos must activate its own module.
-    auto videoNavigation = n;
-    assert(videoNavigation.Move(Direction::Select, 6, 4)
-           == Activation::Module);
-    assert(videoNavigation.sideIndex == Navigation::kVideosItem);
+    assert(n.sideIndex==Navigation::kClassicMenuItem);
+
+    n.Move(Direction::Up,6,4);
+    assert(n.sideIndex==Navigation::kSearchItem);
+
+    for(int i=0;i<20;++i)
+        n.Move(Direction::Up,6,4);
+
+    assert(n.sideIndex==0);
+
+    // Videothek directly follows Aufnahmen.
+    for(int i=0;i<4;++i)
+        n.Move(Direction::Down,6,4);
+
+    assert(n.sideIndex==Navigation::kVideosItem);
+
+    auto videoNavigation=n;
+
+    assert(videoNavigation.Move(Direction::Select,6,4)
+           ==Activation::Module);
+
+    assert(videoNavigation.sideIndex==Navigation::kVideosItem);
     assert(!videoNavigation.sideFocused);
 
-    n.Move(Direction::Up, 6, 4);
-    assert(n.sideIndex == Navigation::kClassicMenuItem);
-    n.Move(Direction::Up, 6, 4);
-    assert(n.sideIndex == Navigation::kSearchItem);
-    for (int i = 0; i < 20; ++i) n.Move(Direction::Up, 6, 4);
+    n.Move(Direction::Up,6,4);
+    assert(n.sideIndex==Navigation::SidebarItemAt(3));
+
+    n.Move(Direction::Down,6,4);
+    assert(n.sideIndex==Navigation::kVideosItem);
+
+    n.Move(Direction::Down,6,4);
+    assert(n.sideIndex==Navigation::SidebarItemAt(5));
+
+    // Every semantic module must appear exactly once.
+    for(int i=0;i<Navigation::kSidebarItems;++i)
+        assert(Navigation::SidebarPosition(
+            Navigation::SidebarItemAt(i))==i);
+
+    for(int i=0;i<20;++i)
+        n.Move(Direction::Up,6,4);
+
     assert(n.sideIndex == 0);
     assert(n.Move(Direction::Select, 1, 4) == Activation::None);
     assert(n.section == 0 && !n.sideFocused);
@@ -371,7 +398,8 @@ int main()
         menu.Move(Direction::Up, 3, 6);
         for (int j = 0; j < index; ++j)
             menu.Move(Direction::Down, 1, 4);
-        assert(menu.sideIndex == index);
+        assert(menu.sideIndex ==
+               Navigation::SidebarItemAt(index));
         assert(menu.Move(Direction::Select, 1, 4) == Activation::Module);
     }
     suiteosd::HomeLru<int,std::string> weighted;
