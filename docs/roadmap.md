@@ -358,6 +358,8 @@ Die folgenden Slices konkretisieren die noch offenen Arbeiten aus OSD.8–11, OS
 
 ## OSD.PERF – Home Performance (27.11.2026)
 
+**Aktuelle systemübergreifende Performance-Parität:** [Teilroadmap Native Performance-Parität (NP.0–NP.6)](roadmap-native-performance-parity.md). Sie verknüpft Home-Rails, Aufnahmen, Videothek, die vorhandenen Web-Cache-Verträge und reale Vergleichsmessungen.
+
 **Nächstes eigenständiges Arbeitspaket; konkretisiert OSD.TV.3.** Geplant, noch nicht umgesetzt. Andere offene Roadmap-Slices bleiben erhalten. Ausgangspunkt: Produktcode [0.9.22-dev / 254ca5e](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/commit/254ca5e0fab2f20727f236a28cd04f60f4c0e7c4), [CI #240](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/45928351597) erfolgreich. Vor Umsetzung aktuellen main und real installierte Version unterscheiden.
 
 ### Ziel und nachgewiesene Ursachen
@@ -742,6 +744,8 @@ Real TV photo from installed 0.9.69~dev confirms five-day native weather rail an
 
 
 ## MP.6 – Native Videothek: Entwicklungsstand (24.12.2026)
+
+Die verbleibende warme Videothek- und allgemeine Home-/Aufnahmen-Performance wird in der [Teilroadmap NP.0–NP.6](roadmap-native-performance-parity.md) zusammengeführt. Funktionaler Merge-Checkpoint und Performance-Abnahme werden getrennt dokumentiert.
 
 - MP.6.10a–e: Cover, parallele Metadatenabfragen, Filmtitel, Schauspielerportraits, gemeinsamer Aufnahmedetail-Renderer, Personensuche und Menüposition unter Aufnahmen auf yaVDR visuell bestätigt.
 - Navigationstest korrigiert: `272d1e0a6d5759c832b851909637556b07bf4eb3`; sechs lokale Regressionstestgruppen bestanden (Navigation nach Korrektur separat erneut geprüft).
