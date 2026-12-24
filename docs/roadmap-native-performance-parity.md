@@ -68,3 +68,10 @@ Stand: 24.12.2026 – Maintainer-Auftrag. Teilroadmap zu OSD.PERF und MP.6.10f.4
 - NP.4 Videothek-Warmstart bleibt offen.
 - Kein direkter NP.3a-Vergleich und keine separate
   Wiedergabeabnahme durch diese Messung.
+
+### NP.4a – Dateizuordnung und erster Bildaufbau
+
+- Der Verzeichnisworker erfasst Pfad, Gerät, Inode, Größe, mtime und ctime mit Nanosekunden per lstat. Der bestehende Ansichtscache unterscheidet damit auch gleichnamige Filme. Die Wiedergabe prüft weiterhin den Pfad separat.
+- Sichtbare fehlende Aufträge starten vor dem ersten Flush. Abgelaufene Einträge werden beim Zeichnen und bei Detailaufträgen verworfen. Fast-Dispatch für laufende Worker ist bereits enthalten.
+- Lokaler C++17-Test VIDEO_INVENTORY_IDENTITY prüft Wiederholung, Umbenennung, Größenänderung und Austausch mit gleicher Größe und mtime. Plugin-Build und TV-Messung offen.
+- NP.4b offen: autorisierte kompakte Filmprojektion über das Schließen hinaus. Der bisherige Resolver-Aufruf liefert dem Client keinen eigenen Wiederverwendungsnachweis. Kein Übertragen des Recording-Scope auf Filmkandidaten. Warmstart und Zahl der Resolver-Aufrufe nach erneutem Öffnen noch zu messen.

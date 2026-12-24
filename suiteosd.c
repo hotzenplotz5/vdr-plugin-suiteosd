@@ -2172,8 +2172,7 @@ private:
     std::string videoMetadataKey(
         const suiteosd::VideoEntry &entry) const
     {
-        return entry.metadata.title+"\n"+
-            std::to_string(entry.metadata.year);
+        return entry.inventoryKey;
     }
 
     static constexpr size_t kVideoMetadataCacheLimit=24;
@@ -2421,7 +2420,7 @@ private:
         const auto key=videoMetadataKey(entry);
         const auto it=videoMetadataCache.find(key);
 
-        if(it==videoMetadataCache.end() ||
+        if(it==videoMetadataCache.end() || !videoMetadataFresh(it->second) ||
            !it->second.ok ||
            it->second.result.status!="matched")
             return;
@@ -2569,7 +2568,7 @@ private:
 
         const auto it=videoMetadataCache.find(key);
 
-        if(it==videoMetadataCache.end() ||
+        if(it==videoMetadataCache.end() || !videoMetadataFresh(it->second) ||
            !it->second.ok ||
            it->second.result.status!="matched")
             return;
@@ -2890,7 +2889,7 @@ private:
         const auto it=videoMetadataCache.find(
             videoMetadataKey(entry));
 
-        if(it==videoMetadataCache.end() ||
+        if(it==videoMetadataCache.end() || !videoMetadataFresh(it->second) ||
            !it->second.ok ||
            it->second.result.status!="matched")
             return nullptr;
@@ -2907,7 +2906,7 @@ private:
         const auto it=videoMetadataCache.find(
             videoMetadataKey(entry));
 
-        if(it==videoMetadataCache.end() ||
+        if(it==videoMetadataCache.end() || !videoMetadataFresh(it->second) ||
            !it->second.poster.valid())
             return nullptr;
 
@@ -3011,6 +3010,9 @@ private:
                 videoRestoreSelection.clear();
             }
 
+            // Start missing visible work before the first potentially slow flush.
+            syncVideoMetadataScope();
+            scheduleVideoMetadata();
             isyslog("SUITEOSD_MPAPI VIDEO_READ_COMPLETE entries=%zu",
                 videoEntries.size());
 

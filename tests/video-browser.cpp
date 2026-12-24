@@ -300,6 +300,24 @@ int main(int argc, char **argv)
     assert(browser.PlaybackPath(entries[2], uri));
     assert(uri == (root / "Film.MKV").string());
 
+    const auto original = entries[2].inventoryKey;
+    assert(!original.empty() && browser.Entries()[2].inventoryKey == original);
+    const auto file = entries[2].path;
+    const auto renamed = root / "Film.mp4";
+    video_fs::rename(file, renamed);
+    auto moved = browser.Entries()[2];
+    assert(moved.metadata.title == entries[2].metadata.title);
+    assert(moved.inventoryKey != original);
+    video_fs::resize_file(renamed, video_fs::file_size(renamed) + 1);
+    auto edited = browser.Entries()[2];
+    assert(edited.inventoryKey != moved.inventoryKey);
+    video_fs::copy_file(renamed, file);
+    video_fs::last_write_time(file, video_fs::last_write_time(renamed));
+    video_fs::rename(file, renamed);
+    assert(browser.Entries()[2].inventoryKey != edited.inventoryKey);
+    video_fs::rename(renamed, file);
+    std::cout << "VIDEO_INVENTORY_IDENTITY=PASS\n";
+
     assert(browser.Enter(entries[0]));
     assert(!browser.AtRoot());
 

@@ -7,6 +7,7 @@
 #include <regex>
 #include <string>
 #include <vector>
+#include <sys/stat.h>
 
 namespace suiteosd {
 
@@ -92,6 +93,8 @@ struct VideoEntry {
     std::string title;
     bool directory;
     VideoMetadata metadata{};
+    // Worker snapshot only. Never used to authorize playback or Core access.
+    std::string inventoryKey{};
 };
 
 inline bool IsVideoFile(const video_fs::path &path)
@@ -217,27 +220,26 @@ public:
         video_fs::directory_iterator end;
 
         while(!ec && it != end) {
-            std::error_code statusError;
-
             const auto path = it->path();
             const auto name = path.filename().string();
-            const auto st = it->symlink_status(statusError);
+            struct stat st{};
 
-            if(!statusError &&
-               !name.empty() &&
-               name.front() != '.') {
-
-                const bool dir =
-                    video_fs::is_directory(st);
-
-                if(dir ||
-                   (video_fs::is_regular_file(st) &&
-                    IsVideoFile(path))) {
+            if(!name.empty() && name.front() != '.' &&
+               ::lstat(path.c_str(), &st) == 0) {
+                const bool dir = S_ISDIR(st.st_mode);
+                if(dir || (S_ISREG(st.st_mode) && IsVideoFile(path))) {
                     VideoEntry entry{path, name, dir};
 
-                    if(!dir)
-                        entry.metadata =
-                            ParseVideoMetadata(path);
+                    if(!dir) {
+                        entry.metadata = ParseVideoMetadata(path);
+                        entry.inventoryKey = path.native();
+                        // NUL cannot occur in a POSIX path.
+                        entry.inventoryKey.push_back(char(0));
+                        entry.inventoryKey += std::to_string(st.st_dev) + ":" +
+                            std::to_string(st.st_ino) + ":" + std::to_string(st.st_size) + ":" +
+                            std::to_string(st.st_mtim.tv_sec) + ":" + std::to_string(st.st_mtim.tv_nsec) + ":" +
+                            std::to_string(st.st_ctim.tv_sec) + ":" + std::to_string(st.st_ctim.tv_nsec);
+                    }
 
                     result.push_back(entry);
                 }
