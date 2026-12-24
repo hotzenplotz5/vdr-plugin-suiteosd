@@ -307,7 +307,7 @@ public:
     CoreStatus publicMovieCandidateArtwork(
         const std::string &backend,
         const CoreMetadataCandidate &movie,
-        std::string &bytes);
+        std::string &bytes,int *privateMaxAge=nullptr);
 
     CoreStatus publicResolveMovie(
         const std::string &backend,

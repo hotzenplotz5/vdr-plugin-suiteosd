@@ -1538,6 +1538,40 @@ public:
     std::map<std::array<int,4>,suiteosd::CinemaPatch> glyphs;
     using PrivateKey=std::tuple<std::string,std::string,std::string,int,int>;
     suiteosd::PrivateArtworkCache<PrivateKey,suiteosd::Artwork> privateArtwork{32U*1024U*1024U};
+    // A successful authorized resolver read must confirm the exact candidate
+    // and reference before calling. Share the existing private raster budget.
+    template<class Decode>
+    suiteosd::Artwork movieArtwork(suiteosd::CoreAdminClient &client,
+        const suiteosd::CoreMetadataCandidate &movie,const char *variant,
+        int w,int h,unsigned long profile,int &http,Decode decode){
+        const auto scope=client.artworkCredentialScope();
+        const auto current=[&]{return profile==gProfileRevision.load();};
+        if(!current())return {};
+        const auto asset=movie.externalNamespace+":"+movie.externalId+":"+movie.posterReference;
+        const auto key=suiteosd::MovieArtworkCacheKey(scope,"default",profile,variant,asset,w,h);
+        if(!scope.empty()){
+            auto cached=privateArtwork.get(key);
+            if(cached.asset==asset&&cached.pixels.valid()&&current()){
+                suiteosd::homeTrace("video_artwork_cache_hit");
+                return std::move(cached.pixels);
+            }
+        }
+        suiteosd::homeTrace("video_artwork_cache_miss");
+        std::string bytes;int maxAge=0;
+        const auto began=Clock::now();
+        const auto status=client.publicMovieCandidateArtwork("default",movie,bytes,&maxAge);
+        http=status.http;
+        if(!status.ok){
+            if(http==401||http==403)privateArtwork.erase(key);
+            return {};
+        }
+        if(!current())return {};
+        auto pixels=decode(bytes);
+        if(!current())return {};
+        if(!scope.empty()&&maxAge>0&&pixels.valid())
+            privateArtwork.put(key,{asset,pixels,began+std::chrono::seconds(maxAge)});
+        return pixels;
+    }
     unsigned long long hits=0,misses=0,scraperCalls=0,scraperUs=0,completed=0;
     static std::string programmeKey(const Programme &p){
         return "epg:"+std::to_string(p.channelNumber)+":"+p.channel+":"+std::to_string(p.eventId)+":"+std::to_string(p.start);
@@ -2258,6 +2292,23 @@ private:
     suiteosd::DispatchFuture<VideoCastRead> videoCastJob;
     std::map<std::string,VideoCastRead> videoCastCache;
     suiteosd::CreditNavigation videoCastNav;
+    unsigned long videoProfileRevision=0,videoRecordingRevision=0;
+
+    void retireVideoMetadata(){
+        for(auto &task:videoMetadataJobs)nativeHome.retireDetail(std::move(task.job));
+        nativeHome.retireDetail(std::move(videoCastJob));
+        nativeHome.retireDetail(std::move(videoBackdropJob));
+    }
+    bool syncVideoMetadataScope(){
+        const auto profile=gProfileRevision.load();
+        const auto recordings=nativeHome.recordingRevision();
+        if(videoProfileRevision==profile&&videoRecordingRevision==recordings)return false;
+        videoProfileRevision=profile;videoRecordingRevision=recordings;
+        retireVideoMetadata();
+        videoMetadataCache.clear();videoCastCache.clear();videoBackdrop={};
+        videoCastNav.Close();
+        return true;
+    }
 
     void scheduleVideoCast()
     {
@@ -2295,10 +2346,12 @@ private:
 
         const int portraitWidth=std::max(1,X(88));
         const int portraitHeight=std::max(1,Y(126));
+        const auto profileRevision=gProfileRevision.load();
+        auto *cache=&nativeHome;
 
         videoCastJob=suiteosd::dispatchAsync(
             "video_cast_submit",
-            [key,movie,title,year,origin,profile,
+            [key,movie,title,year,origin,profile,cache,profileRevision,
              portraitWidth,portraitHeight]{
                 VideoCastRead read;
                 read.key=key;
@@ -2338,17 +2391,13 @@ private:
                             candidate.posterReference=
                                 member.profileReference;
 
-                            std::string bytes;
-
                             try{
-                                const auto artwork=
-                                    client.publicMovieCandidateArtwork(
-                                        "default",candidate,bytes);
-
-                                if(artwork.ok)
-                                    portrait.image=
-                                        suiteosd::LoadArtworkBytes(
-                                            bytes,portraitWidth,portraitHeight);
+                                int http=0;
+                                portrait.image=cache->movieArtwork(client,candidate,"portrait",
+                                    portraitWidth,portraitHeight,profileRevision,http,
+                                    [&](const std::string &bytes){
+                                        return suiteosd::LoadArtworkBytes(bytes,portraitWidth,portraitHeight);
+                                    });
                             }catch(...){}
                         }
 
@@ -2445,9 +2494,11 @@ private:
         const int backdropHeight=
             std::clamp(Y(900),1,2160);
 
+        const auto profileRevision=gProfileRevision.load();
+        auto *cache=&nativeHome;
         videoBackdropJob=suiteosd::dispatchAsync(
             "video_backdrop_submit",
-            [movie,key,generation,origin,profile,
+            [movie,key,generation,origin,profile,cache,profileRevision,
              backdropWidth,backdropHeight]{
                 VideoBackdropRead read;
                 read.key=key;
@@ -2462,24 +2513,14 @@ private:
                        !client.setDeviceCredential(saved))
                         return read;
 
-                    std::string bytes;
-
-                    const auto status=
-                        client.publicMovieCandidateArtwork(
-                            "default",movie,bytes);
-
-                    read.http=status.http;
-
-                    if(status.ok){
-                        read.image=suiteosd::LoadArtworkBytes(
-                            bytes,1024,576);
-                        scaleVideoBackdrop(
-                            read.image,
-                            backdropWidth,
-                            backdropHeight);
-
-                        prepareVideoBackdrop(read.image);
-                    }
+                    read.image=cache->movieArtwork(client,movie,"backdrop",
+                        backdropWidth,backdropHeight,profileRevision,read.http,
+                        [&](const std::string &bytes){
+                            auto image=suiteosd::LoadArtworkBytes(bytes,1024,576);
+                            scaleVideoBackdrop(image,backdropWidth,backdropHeight);
+                            prepareVideoBackdrop(image);
+                            return image;
+                        });
 
                 }catch(...){
                     read.image={};
@@ -2624,12 +2665,14 @@ private:
         const int posterWidth=std::clamp(X(350),1,768);
         const int posterHeight=std::clamp(Y(525),1,768);
 
+        const auto profileRevision=gProfileRevision.load();
+        auto *cache=&nativeHome;
         task.key=key;
         task.generation=generation;
 
         task.job=suiteosd::dispatchAsync(
             "video_metadata_submit",
-            [entry,key,generation,origin,profile,posterWidth,posterHeight]{
+            [entry,key,generation,origin,profile,cache,profileRevision,posterWidth,posterHeight]{
                 VideoMetadataRead read;
                 read.key=key;
                 read.generation=generation;
@@ -2656,20 +2699,11 @@ private:
                        !read.result.movie.posterReference.empty()){
 
                         try{
-                        std::string bytes;
-
-                        const auto artworkStatus=
-                            client.publicMovieCandidateArtwork(
-                                "default",
-                                read.result.movie,
-                                bytes);
-
-                        read.artworkHttp=artworkStatus.http;
-
-                        if(artworkStatus.ok){
-                            read.poster=suiteosd::LoadArtworkBytes(
-                                bytes,posterWidth,posterHeight);
-                        }
+                        read.poster=cache->movieArtwork(client,read.result.movie,"poster",
+                            posterWidth,posterHeight,profileRevision,read.artworkHttp,
+                            [&](const std::string &bytes){
+                                return suiteosd::LoadArtworkBytes(bytes,posterWidth,posterHeight);
+                            });
                         }catch(...){
                             read.poster={};
                         }
@@ -2887,6 +2921,7 @@ private:
 
     void openVideoBrowser(bool refresh=true)
     {
+        syncVideoMetadataScope();
         videosActive=true;
         videoDetails=false;
         videoDetailOffset=0;
@@ -3255,6 +3290,7 @@ private:
 
     eOSState processVideoKey(eKeys key)
     {
+        if(syncVideoMetadataScope())draw();
         pollVideoEntries();
         pollVideoMetadata();
         pollVideoBackdrop();
@@ -11049,6 +11085,7 @@ public:
         clearSearchEpgArtwork();
         nativeHome.retireDetail(std::move(cardJob));
         nativeHome.retireDetail(std::move(timelineRefreshJob));
+        retireVideoMetadata();
         nativeHome.closed();
         for(auto &entry:homePosterJobs)nativeHome.retireDetail(std::move(entry.second));
         nativeHome.retireDetail(std::move(homeReadJob));nativeHome.retireDetail(std::move(homeSeriesJob));nativeHome.retireDetail(std::move(seriesRepairJob));nativeHome.retireDetail(std::move(searchJob));

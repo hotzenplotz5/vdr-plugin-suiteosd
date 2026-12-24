@@ -321,7 +321,7 @@ int main() {
     len=sizeof(bindTo);
     assert(getsockname(pairFd,reinterpret_cast<sockaddr*>(&bindTo),&len)==0);
     std::thread pairMock([&]{
-        for(int i=0;i<84;++i){
+        for(int i=0;i<88;++i){
             const int fd=accept(pairFd,nullptr,nullptr);assert(fd>=0);
             const auto req=readRequest(fd);
             assert(!req.headers.count("cookie")&&!req.headers.count("x-csrf-token"));
@@ -514,6 +514,12 @@ int main() {
                     else if(i==76)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","positionSeconds":240,"hasProgress":true,"revision":9,"replayed":false})");
                     else if(i==77)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","positionSeconds":0,"hasProgress":false,"revision":8,"replayed":false})");
                     else answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","positionSeconds":0,"hasProgress":true,"revision":8,"replayed":false})");
+                }else if(i>=84){
+                    assert(req.path=="/api/v1/backends/default/metadata/artwork?externalNamespace=movie&externalId=13&posterReference=%2Fcover.jpg");
+                    if(i==84)answer(fd,"candidate","",200,"private, max-age=600");
+                    else if(i==85)answer(fd,"candidate","",200,"private, max-age=300, no-store");
+                    else if(i==86)answer(fd,"candidate","",200,"max-age=300");
+                    else answer(fd,R"({"code":"permission_denied"})","",403,"private, max-age=300");
                 }else if(i>=79){
                     const std::string base="/api/v1/addons/music/history?backendId=default&limit=9";
                     if(i==81){
@@ -828,6 +834,13 @@ int main() {
     assert(!reopened.publicMusicHistory("default",musicHistory).ok&&musicHistory.cards.empty());
     assert(reopened.publicMusicHistory("default",musicHistory).http==403&&musicHistory.cards.empty());
     assert(!suiteosd::MayRetainHomeProjectionOnError(HomeKind::MusicHistory,503));
+    suiteosd::CoreMetadataCandidate candidate;
+    candidate.kind="movie";candidate.externalNamespace="movie";
+    candidate.externalId="13";candidate.posterReference="/cover.jpg";
+    assert(reopened.publicMovieCandidateArtwork("default",candidate,imageBytes,&maxAge).ok&&imageBytes=="candidate"&&maxAge==300);
+    assert(reopened.publicMovieCandidateArtwork("default",candidate,imageBytes,&maxAge).ok&&imageBytes=="candidate"&&maxAge==0);
+    assert(reopened.publicMovieCandidateArtwork("default",candidate,imageBytes,&maxAge).ok&&imageBytes=="candidate"&&maxAge==0);
+    assert(reopened.publicMovieCandidateArtwork("default",candidate,imageBytes,&maxAge).http==403&&imageBytes.empty()&&maxAge==0);
     pairMock.join();
     assert(suiteosd::loadDeviceProfile(vault,issuedCopy.origin,credential)&&credential.secret==issuedCopy.secret);
     pairingClient.setOrigin("https://other.invalid");

@@ -1,4 +1,5 @@
 #include "../video_browser.h"
+#include "../home_cache.h"
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -8,6 +9,35 @@ using namespace suiteosd;
 int main(int argc, char **argv)
 {
     assert(argc == 2);
+
+    // Reopening an OSD uses the same process-owned raster cache. Verify its
+    // real key construction, TTL, bounded LRU and variant/scope separation.
+    struct Pixels {
+        std::vector<uint32_t> argb;
+        bool valid() const {return !argb.empty();}
+    };
+    const auto key=MovieArtworkCacheKey("device-a","default",1,"poster","movie:13:/cover.jpg",2,2);
+    using Key=std::decay_t<decltype(key)>;
+    PrivateArtworkCache<Key,Pixels> cache(32);
+    const auto now=std::chrono::steady_clock::now();
+    const auto expiry=now+std::chrono::seconds(5);
+    const auto other=MovieArtworkCacheKey("device-b","default",1,"poster","movie:13:/cover.jpg",2,2);
+    const auto next=MovieArtworkCacheKey("device-a","default",2,"poster","movie:13:/cover.jpg",2,2);
+    const auto backdrop=MovieArtworkCacheKey("device-a","default",1,"backdrop","movie:13:/cover.jpg",2,2);
+    const auto portrait=MovieArtworkCacheKey("device-a","default",1,"portrait","movie:13:/cover.jpg",2,2);
+    const auto foreign=MovieArtworkCacheKey("device-a","foreign",1,"poster","movie:13:/cover.jpg",2,2);
+    cache.put(key,{"movie:13:/cover.jpg",{{1,2,3,4}},expiry},now);
+    assert(cache.get(key,now).pixels.valid());
+    for(const auto &miss:{other,next,backdrop,portrait,foreign})
+        assert(!cache.get(miss,now).pixels.valid());
+    cache.put(backdrop,{"movie:13:/cover.jpg",{{1,2,3,4}},expiry},now);
+    assert(cache.get(key,now).pixels.valid()); // keep poster most recent
+    cache.put(portrait,{"movie:13:/cover.jpg",{{1,2,3,4}},expiry},now);
+    assert(!cache.get(backdrop,now).pixels.valid()&&cache.pixelBytes()<=32);
+    assert(!cache.get(key,expiry).pixels.valid());
+    cache.clear();
+    assert(cache.pixelBytes()==0&&!cache.get(portrait,now).pixels.valid());
+    std::cout << "VIDEO_PRIVATE_ARTWORK_CACHE=PASS\n";
 
     struct MetadataCase {
         const char *filename;

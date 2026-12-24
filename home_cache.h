@@ -9,6 +9,7 @@
 #include <chrono>
 #include <mutex>
 #include <string>
+#include <tuple>
 namespace suiteosd {
 // Small bounded concurrent working set; not a server-side request gate.
 inline constexpr std::size_t kHomePosterWorkers=4;
@@ -192,6 +193,12 @@ public:
         }
     }
 };
+// Candidate images are a different API identity from recording Artwork IDs.
+// The variant also isolates differently prepared pixels at the same size.
+inline auto MovieArtworkCacheKey(const std::string &scope,const std::string &backend,
+    unsigned long profile,const std::string &variant,const std::string &asset,int w,int h){
+    return std::make_tuple(scope,backend,"candidate:"+std::to_string(profile)+":"+variant+":"+asset,w,h);
+}
  // Private image bytes/pixels only: no rail, detail or artwork manifest.
  // A fresh authorized manifest must confirm the asset before a caller uses it.
  template<class Key,class Value> class PrivateArtworkCache {

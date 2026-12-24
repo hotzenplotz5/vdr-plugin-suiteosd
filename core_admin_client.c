@@ -109,6 +109,27 @@ std::string headerTrim(std::string s) {
     const auto end = s.find_last_not_of(" \t\r\n");
     return s.substr(begin, end - begin + 1);
 }
+int privateArtworkMaxAge(const std::string &cacheControl) {
+        // Honor the actual image response, not just the documented default.
+        std::string control=cacheControl;
+        std::transform(control.begin(),control.end(),control.begin(),[](unsigned char ch){return char(std::tolower(ch));});
+        bool isPrivate=false,noStore=false;int age=0;
+        size_t from=0;
+        while(from<control.size()){
+            const auto end=control.find(',',from);
+            const auto part=headerTrim(control.substr(from,end-from));
+            if(part=="private")isPrivate=true;
+            else if(part=="no-store"||part=="no-cache")noStore=true;
+            else if(part.rfind("max-age=",0)==0){
+                const auto seconds=part.substr(8);
+                if(!seconds.empty()&&seconds.size()<=9&&seconds.find_first_not_of("0123456789")==std::string::npos)
+                    age=std::min(300,std::stoi(seconds));
+            }
+            if(end==std::string::npos)break;
+            from=end+1;
+        }
+        return isPrivate&&!noStore?age:0;
+}
 struct Transfer {
     std::string body;
     std::string etag;
@@ -1269,9 +1290,10 @@ CoreStatus CoreAdminClient::publicManualMetadata(const CoreSearchRecording &row,
 CoreStatus CoreAdminClient::publicMovieCandidateArtwork(
         const std::string &backend,
         const CoreMetadataCandidate &movie,
-        std::string &bytes)
+        std::string &bytes,int *privateMaxAge)
 {
     bytes.clear();
+    if(privateMaxAge)*privateMaxAge=0;
 
     const auto &id=movie.externalId;
     const auto &poster=movie.posterReference;
@@ -1317,6 +1339,7 @@ CoreStatus CoreAdminClient::publicMovieCandidateArtwork(
     if(r.body.empty() || r.body.size()>8*1024*1024)
         return last_={false,r.http,"Ungültige Artwork-Größe"};
 
+    if(privateMaxAge)*privateMaxAge=privateArtworkMaxAge(r.cacheControl);
     bytes=std::move(r.body);
     return st;
 }
@@ -1703,25 +1726,7 @@ CoreStatus CoreAdminClient::publicRecordingArtwork(const CoreSearchRecording &ro
     const auto image=request("GET",imagePath+(homePreview?"&variant=home":""),"","","","","",false,true);
     if(!status(image).ok)return last_;
     if(privateMaxAge){
-        // Honor the actual image response, not just the documented default.
-        std::string control=image.cacheControl;
-        std::transform(control.begin(),control.end(),control.begin(),[](unsigned char ch){return char(std::tolower(ch));});
-        bool isPrivate=false,noStore=false;int age=0;
-        size_t from=0;
-        while(from<control.size()){
-            const auto end=control.find(',',from);
-            const auto part=headerTrim(control.substr(from,end-from));
-            if(part=="private")isPrivate=true;
-            else if(part=="no-store"||part=="no-cache")noStore=true;
-            else if(part.rfind("max-age=",0)==0){
-                const auto seconds=part.substr(8);
-                if(!seconds.empty()&&seconds.size()<=9&&seconds.find_first_not_of("0123456789")==std::string::npos)
-                    age=std::min(300,std::stoi(seconds));
-            }
-            if(end==std::string::npos)break;
-            from=end+1;
-        }
-        if(isPrivate&&!noStore)*privateMaxAge=age;
+        *privateMaxAge=privateArtworkMaxAge(image.cacheControl);
     }
     bytes=std::move(image.body);
     return last_;
