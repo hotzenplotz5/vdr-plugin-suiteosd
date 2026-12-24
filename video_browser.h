@@ -7,6 +7,8 @@
 #include <filesystem>
 #include <regex>
 #include <string>
+#include <string_view>
+#include <set>
 #include <vector>
 #include <sys/stat.h>
 
@@ -14,6 +16,14 @@ namespace suiteosd {
 
 namespace video_fs = std::filesystem;
 
+
+inline const char *VideoArtworkTrace(std::string_view variant, bool hit)
+{
+    if(variant=="poster")return hit?"video_poster_hit":"video_poster_miss";
+    if(variant=="portrait")return hit?"video_portrait_hit":"video_portrait_miss";
+    if(variant=="backdrop")return hit?"video_backdrop_hit":"video_backdrop_miss";
+    return "video_variant_unknown";
+}
 
 struct VideoMetadata {
     std::string title;
@@ -112,6 +122,12 @@ struct VideoEntry {
     // Worker snapshot only. Never used to authorize playback or Core access.
     std::string inventoryKey{};
 };
+
+inline bool VideoGridNeedsPaint(const VideoEntry &entry,
+    const std::set<std::string> *changed)
+{
+    return !changed || (!entry.directory && changed->count(entry.inventoryKey) != 0);
+}
 
 inline bool IsVideoFile(const video_fs::path &path)
 {

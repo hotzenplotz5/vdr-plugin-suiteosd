@@ -1626,6 +1626,7 @@ public:
         auto load=[&]()->decltype(privateArtwork)::Entry{
             if(!current())return {};
             suiteosd::homeTrace("video_artwork_cache_miss");
+            suiteosd::homeTrace(suiteosd::VideoArtworkTrace(variant,false));
             std::string bytes;int maxAge=0;
             const auto began=Clock::now();
             const auto status=client.publicMovieCandidateArtwork("default",movie,bytes,&maxAge);
@@ -1642,7 +1643,10 @@ public:
         };
         auto result=scope.empty()?load():privateArtwork.getOrLoad(epoch,key,asset,load);
         if(!current())return {};
-        if(http==0&&result.pixels.valid())suiteosd::homeTrace("video_artwork_cache_hit");
+        if(http==0&&result.pixels.valid()){
+            suiteosd::homeTrace("video_artwork_cache_hit");
+            suiteosd::homeTrace(suiteosd::VideoArtworkTrace(variant,true));
+        }
         return std::move(result.pixels);
     }
     unsigned long long hits=0,misses=0,scraperCalls=0,scraperUs=0,completed=0;
@@ -2860,7 +2864,7 @@ private:
 
     void pollVideoMetadata()
     {
-        bool changed=false;
+        std::set<std::string> changed;
 
         for(auto &task:videoMetadataJobs){
         if(task.job.valid() &&
@@ -2894,7 +2898,7 @@ private:
                     videoMetadataCache.erase(key);
                     if(makeVideoMetadataCacheRoom(videoRasterBytes(read.poster))){
                         videoMetadataCache[key]=std::move(read);
-                        changed=true;
+                        changed.insert(key);
                     }
                 }
             }catch(...){
@@ -2906,8 +2910,16 @@ private:
         }
 
         scheduleVideoMetadata();
-        if(changed)
+        if(changed.empty())return;
+        if(syncVideoMetadataScope() || !osd || videoLoading || !videoGrid || videoDetails || searchActive){
             draw();
+            return;
+        }
+        // The current page and focus were painted by the navigation path.
+        // Repaint complete panels, including placeholders, in one flush.
+        suiteosd::PerfStage render("video_grid_update_begin","video_grid_update_end");
+        drawVideoGrid(&changed);
+        flushHomeOsd();
     }
 
     const suiteosd::CoreMetadataCandidate *resolvedVideo(
@@ -3058,6 +3070,7 @@ private:
         retireVideoMetadata();
         ++videoGeneration;
         videoEntries.clear();
+        suiteosd::homeTrace("video_inventory_begin");
         videoLoading=true;
         videoReadPending=true;
 
@@ -3265,6 +3278,73 @@ private:
             fontSmall,kMuted,640);
     }
 
+    void drawVideoGrid(const std::set<std::string> *changed)
+    {
+        for(int cell=0;cell<videoPageSize();++cell){
+            const int index=videoFirst+cell;
+
+            if(index>=int(videoEntries.size()))
+                break;
+
+            const auto &entry=videoEntries[index];
+            if(!suiteosd::VideoGridNeedsPaint(entry,changed))continue;
+            suiteosd::homeTrace("video_grid_cell");
+            const auto &metadata=entry.metadata;
+
+            std::string displayTitle =
+                entry.directory || metadata.title.empty()
+                ? entry.title : metadata.title;
+
+
+            if(const auto *movie=resolvedVideo(entry)){
+                if(!movie->title.empty())
+                    displayTitle=movie->title;
+            }
+
+            std::string facts;
+
+            if(!entry.directory){
+                if(metadata.year > 0)
+                    facts=std::to_string(metadata.year);
+
+                if(!metadata.language.empty()){
+                    if(!facts.empty())facts+=" · ";
+                    facts+=metadata.language;
+                }
+            }
+
+
+            const int x=40+cell*254;
+            const int y=155;
+            const bool selected=index==videoSelected;
+
+            panel(x,y,238,440,selected,
+                selected?kHighlight:kSurface);
+
+            fill(x+9,y+9,x+228,y+338,
+                kBackground);
+
+            if(const auto *poster=videoPoster(entry)){
+                drawVideoPoster(*poster,
+                    x+9,y+9,220,330);
+            }else{
+                printFit(x+20,y+150,
+                    entry.directory?"Ordner":"Film",
+                    fontLarge,
+                    selected?kFocus:kMuted,198);
+            }
+
+            printFit(x+12,y+354,displayTitle,
+                fontBody,kText,214);
+
+            printFit(x+12,y+397,
+                entry.directory?"Öffnen":
+                    (facts.empty()?"Abspielen":facts),
+                fontSmall,kMuted,214);
+
+        }
+    }
+
     void drawVideoBrowser()
     {
         syncVideoMetadataScope();
@@ -3297,67 +3377,7 @@ private:
         }
 
         if(videoGrid){
-            for(int cell=0;cell<videoPageSize();++cell){
-                const int index=videoFirst+cell;
-
-                if(index>=int(videoEntries.size()))
-                    break;
-
-                const auto &entry=videoEntries[index];
-                const auto &metadata=entry.metadata;
-
-                std::string displayTitle =
-                    entry.directory || metadata.title.empty()
-                    ? entry.title : metadata.title;
-
-
-                if(const auto *movie=resolvedVideo(entry)){
-                    if(!movie->title.empty())
-                        displayTitle=movie->title;
-                }
-
-                std::string facts;
-
-                if(!entry.directory){
-                    if(metadata.year > 0)
-                        facts=std::to_string(metadata.year);
-
-                    if(!metadata.language.empty()){
-                        if(!facts.empty())facts+=" · ";
-                        facts+=metadata.language;
-                    }
-                }
-
-
-                const int x=40+cell*254;
-                const int y=155;
-                const bool selected=index==videoSelected;
-
-                panel(x,y,238,440,selected,
-                    selected?kHighlight:kSurface);
-
-                fill(x+9,y+9,x+228,y+338,
-                    kBackground);
-
-                if(const auto *poster=videoPoster(entry)){
-                    drawVideoPoster(*poster,
-                        x+9,y+9,220,330);
-                }else{
-                    printFit(x+20,y+150,
-                        entry.directory?"Ordner":"Film",
-                        fontLarge,
-                        selected?kFocus:kMuted,198);
-                }
-
-                printFit(x+12,y+354,displayTitle,
-                    fontBody,kText,214);
-
-                printFit(x+12,y+397,
-                    entry.directory?"Öffnen":
-                        (facts.empty()?"Abspielen":facts),
-                    fontSmall,kMuted,214);
-
-            }
+            drawVideoGrid(nullptr);
         }else{
         for(int row=0;row<10;++row){
             const int index=videoFirst+row;

@@ -13,6 +13,12 @@ using namespace suiteosd;
 int main(int argc, char **argv)
 {
     assert(argc == 2);
+    for(const std::string variant : {"poster","portrait","backdrop"}){
+        assert(VideoArtworkTrace(variant,true)=="video_"+variant+"_hit");
+        assert(VideoArtworkTrace(variant,false)=="video_"+variant+"_miss");
+    }
+    assert(std::string(VideoArtworkTrace("private",true))=="video_variant_unknown");
+    std::cout << "VIDEO_ARTWORK_VARIANTS=PASS\n";
     assert(VideoPosterNeeded(true,false,false));
     assert(!VideoPosterNeeded(false,false,true));
     assert(!VideoPosterNeeded(false,true,false));
@@ -319,6 +325,12 @@ int main(int argc, char **argv)
     auto moved = browser.Entries()[2];
     assert(moved.metadata.title == entries[2].metadata.title);
     assert(moved.inventoryKey != original);
+    const std::set<std::string> dirty{original};
+    assert(VideoGridNeedsPaint(entries[0],nullptr));
+    assert(!VideoGridNeedsPaint(entries[0],&dirty));
+    assert(VideoGridNeedsPaint(entries[2],&dirty));
+    assert(!VideoGridNeedsPaint(moved,&dirty));
+    std::cout << "VIDEO_GRID_PARTIAL_PAINT=PASS\n";
     video_fs::resize_file(renamed, video_fs::file_size(renamed) + 1);
     auto edited = browser.Entries()[2];
     assert(edited.inventoryKey != moved.inventoryKey);
