@@ -1,6 +1,7 @@
 #include "core_admin_client.h"
 #include <charconv>
 #include "home_perf.h"
+#include "home_cache.h"
 
 #include <curl/curl.h>
 #include <openssl/evp.h>
@@ -1004,7 +1005,9 @@ CoreStatus CoreAdminClient::testDevice() {
 }
 
 long CoreAdminClient::recordingEvents(const std::string &backend,const std::atomic<bool> &stop,
-                                      std::atomic<bool> &changed,const std::string &domain) {
+                                      std::atomic<bool> &changed,const std::string &domain,
+                                      RecordingProjectionFence *projectionFence) {
+    if(projectionFence)projectionFence->disconnected();
     if(stop.load()||device_.credentialId.empty()||!localSocket_.empty())return 0;
     initializeCurl();
     CURL *curl=curl_easy_init();if(!curl)return 0;
@@ -1013,19 +1016,30 @@ long CoreAdminClient::recordingEvents(const std::string &backend,const std::atom
         const std::string &domain;
         const std::atomic<bool> &stop;
         std::atomic<bool> &changed;
+        RecordingProjectionFence *projectionFence;
         std::string buffer,event,data,epoch;
         bool admitted=false;
         std::int64_t sequence=0;
         void frame(){
-            if(event=="resync"&&admitted)changed.store(true);
+            const auto priorSequence=sequence;
+            if(event=="resync"&&admitted){
+                changed.store(true);
+                if(projectionFence){admitted=false;projectionFence->disconnected();}
+            }
             else if(event=="hello"||event=="update"){
                 const auto root=parse(data);
                 if(stringOf(root.get(),"backendId")==backend){
                     const bool hello=event=="hello";
                     const auto incomingEpoch=stringOf(root.get(),"daemonEpoch");
                     const auto incomingSequence=integerOf(root.get(),"subscriptionSequence");
-                    if(hello){admitted=false;epoch=incomingEpoch;sequence=0;}
-                    else if(incomingEpoch!=epoch||incomingSequence<=sequence){
+                    if(hello){
+                        admitted=false;epoch=incomingEpoch;sequence=0;
+                        if(projectionFence)projectionFence->disconnected();
+                    }else if(incomingEpoch!=epoch||incomingSequence<=sequence||
+                             (projectionFence&&incomingSequence!=sequence+1)){
+                        if(projectionFence){
+                            admitted=false;projectionFence->disconnected();changed.store(true);
+                        }
                         event.clear();data.clear();return;
                     }
                     auto *domains=field(root.get(),hello?"authorizedDomains":"changedDomains");
@@ -1036,11 +1050,20 @@ long CoreAdminClient::recordingEvents(const std::string &backend,const std::atom
                                std::string(json_object_get_string(d))==domain){
                                 if(hello)admitted=!epoch.empty()&&incomingSequence==0;
                                 if(admitted){
-                                    sequence=incomingSequence;changed.store(true);
+                                    sequence=incomingSequence;
+                                    if(projectionFence){
+                                        if(hello)projectionFence->connected();
+                                        else projectionFence->changed();
+                                    }
+                                    changed.store(true);
                                 }
                             }
                         }
                 }
+            }
+            if(projectionFence&&((event=="hello"&&!admitted)||
+                (event=="update"&&(!admitted||sequence==priorSequence)))){
+                admitted=false;projectionFence->disconnected();changed.store(true);
             }
             event.clear();data.clear();
         }
@@ -1061,7 +1084,7 @@ long CoreAdminClient::recordingEvents(const std::string &backend,const std::atom
             }
             return count;
         }
-    } stream{backend,domain,stop,changed,{},{},{},{},false,0};
+    } stream{backend,domain,stop,changed,projectionFence,{},{},{},{},false,0};
     const auto url=origin_+"/api/v1/events?backendId="+queryEncode(backend)+"&domain="+queryEncode(domain);
     const auto auth="Authorization: VDR-Suite-Device "+device_.credentialId+"."+device_.secret;
     curl_slist *headers=nullptr;
@@ -1091,6 +1114,7 @@ long CoreAdminClient::recordingEvents(const std::string &backend,const std::atom
     curl_easy_setopt(curl,CURLOPT_PROTOCOLS,long(CURLPROTO_HTTP|CURLPROTO_HTTPS));
 #endif
     (void)curl_easy_perform(curl);
+    if(projectionFence)projectionFence->disconnected();
     long http=0;curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&http);
     curl_slist_free_all(headers);curl_easy_cleanup(curl);
     return http;

@@ -1158,7 +1158,20 @@ class NativeHomeCache {
     std::deque<Work> pending;
     suiteosd::DispatchFuture<Result> job;
     std::vector<std::function<bool()>> retiredReads;
-    std::future<void> publicPrime;
+    struct PrimeProjection {
+        suiteosd::HomeKind kind;
+        int year;
+        suiteosd::CoreHomePage page;
+        std::string credential;
+        Clock::time_point began;
+    };
+    struct PrimeReadback {
+        unsigned long profile=0;
+        std::uint64_t stream=0,version=0;
+        bool denied=false;
+        std::vector<PrimeProjection> pages;
+    };
+    std::future<PrimeReadback> publicPrime;
     std::atomic<bool> publicPrimeCancel{false};
     // Remember the profile whose successful preview cannot be retained.
     std::atomic<unsigned long> publicPrimeUncacheableProfile{0};
@@ -1171,13 +1184,16 @@ class NativeHomeCache {
     std::condition_variable reconnectWake;
     unsigned long profileRevision=0,recordingRevision_=0,progressRevision_=0;
     unsigned long scopeProfileRevision=0,progressScopeRevision_=0;
-    void stopStreams(){eventStop.store(true);reconnectWake.notify_all();}
+    suiteosd::RecordingProjectionFence recordingProjectionFence;
+    using ProjectionCache=suiteosd::HomeProjectionCache<std::pair<suiteosd::HomeKind,int>,suiteosd::CoreHomePage>;
+    ProjectionCache recordingProjections;
+    void stopStreams(){recordingProjectionFence.disconnected();eventStop.store(true);reconnectWake.notify_all();}
     void observeSuiteEvents(){
         const auto requested=gProfileRevision.load();
         // Invalidate actor-scoped views immediately, even while old streams stop.
         if(scopeProfileRevision!=requested){
             scopeProfileRevision=requested;++progressScopeRevision_;++progressRevision_;
-            publicPrimeCancel.store(true);privateArtwork.clear();
+            publicPrimeCancel.store(true);recordingProjections.clear();privateArtwork.clear();
         }
         if(profileRevision!=requested){
             stopStreams();
@@ -1200,7 +1216,8 @@ class NativeHomeCache {
                     long lastDenied=0;
                     bool disconnected=false;
                     while(!eventStop.load()){
-                        const auto http=client.recordingEvents("default",eventStop,changed,domain);
+                        const auto http=client.recordingEvents("default",eventStop,changed,domain,
+                            domain=="recordings"?&recordingProjectionFence:nullptr);
                         // Core disconnects Device SSE on a successful account binding
                         // mutation. A disconnect can also be routine expiration or
                         // transport failure: discard personal projections once per
@@ -1224,8 +1241,10 @@ class NativeHomeCache {
                 musicHistoryStream=std::async(std::launch::async,[this,subscribe]{subscribe("music",musicHistoryEvent);});
             }
         }
-        if(recordingDeniedEvent.exchange(false))privateArtwork.revoke(privateArtwork.epoch());
-        if(recordingEvent.exchange(false)){++recordingRevision_;publicPrimeRequested=true;}
+        if(recordingDeniedEvent.exchange(false)){
+            recordingProjections.clear();privateArtwork.revoke(privateArtwork.epoch());
+        }
+        if(recordingEvent.exchange(false)){recordingProjections.clear();++recordingRevision_;publicPrimeRequested=true;}
         if(progressScopeEvent.exchange(false)){++progressScopeRevision_;++progressRevision_;}
         if(progressEvent.exchange(false))++progressRevision_;
         if(musicHistoryScopeEvent.exchange(false)){++musicHistoryScopeRevision_;++musicHistoryRevision_;}
@@ -1330,7 +1349,7 @@ class NativeHomeCache {
         if(cSchedules::GetSchedulesRead(scheduleState,1)){scheduleState.Remove();nativeChanged.store(true);}
         if(cRecordings::GetRecordingsRead(recordingState,1)){recordingState.Remove();recordingChanged.store(true);}
         const bool changed=recordingChanged.exchange(false);
-        if(changed){publicPrimeRequested=true;nativePrimeRequested=true;}
+        if(changed){recordingProjections.clear();publicPrimeRequested=true;nativePrimeRequested=true;}
         if(nativeChanged.exchange(false)||changed){
             ++requestedSnapshotRevision;
             // Negative artwork entries may be reconsidered on a native change,
@@ -1544,6 +1563,30 @@ public:
     using PrivateKey=std::tuple<std::string,std::string,std::string,int,int>;
     suiteosd::PrivateArtworkCache<PrivateKey,suiteosd::Artwork> privateArtwork{32U*1024U*1024U};
     using ArtworkEpoch=decltype(privateArtwork)::Epoch;
+    using ProjectionStamp=ProjectionCache::Stamp;
+    static bool reusableProjection(suiteosd::HomeKind kind){
+        return kind==suiteosd::HomeKind::New||kind==suiteosd::HomeKind::Movies;
+    }
+    std::uint64_t projectionStream()const{
+        return profileRevision==gProfileRevision.load()?recordingProjectionFence.capture():0;
+    }
+    std::uint64_t projectionVersion()const{return recordingProjections.version();}
+    bool projectionCurrent(const ProjectionStamp &stamp)const{
+        return recordingProjections.current(stamp,gProfileRevision.load(),projectionStream());
+    }
+    auto warmProjection(suiteosd::HomeKind kind,int year){
+        return recordingProjections.get({kind,year},gProfileRevision.load(),projectionStream());
+    }
+    void rememberProjection(suiteosd::HomeKind kind,int year,const suiteosd::CoreHomePage &page,
+        const std::string &credential,unsigned long profile,std::uint64_t stream,std::uint64_t version,Clock::time_point began){
+        if(reusableProjection(kind)&&profile==gProfileRevision.load())
+            recordingProjections.put({kind,year},page,credential,profile,stream,projectionStream(),version,began);
+    }
+    void denyProjection(unsigned long profile,std::uint64_t stream){
+        if(profile==gProfileRevision.load()&&stream&&stream==projectionStream()){
+            recordingProjections.clear();privateArtwork.revoke(privateArtwork.epoch());
+        }
+    }
     void denyMovieArtwork(ArtworkEpoch epoch){
         if(privateArtwork.revoke(epoch))recordingEvent.store(true);
     }
@@ -1586,7 +1629,7 @@ public:
     }
     void reset(){
         ++generation;pending.clear();missing.clear();artwork.clear();logos.clear();focusPreviews.clear();backgrounds={};frames.clear();glyphs.clear();graphicsReady_=false;++graphicsRevision_;
-        dirty.clear();evicted.clear();nativePrimeRequested=true;publicPrimeCancel.store(true);publicPrimeRequested=true;privateArtwork.clear();
+        dirty.clear();evicted.clear();nativePrimeRequested=true;publicPrimeCancel.store(true);publicPrimeRequested=true;recordingProjections.clear();privateArtwork.clear();
     }
     void setSize(int w,int h){
         if(w==width&&h==height)return;
@@ -1690,31 +1733,46 @@ public:
         w.logoW=std::max(1,49*width/1600);w.logoH=std::max(1,30*height/900);
         return queue(std::move(w),visible);
     }
-    // A closed-menu pass consumes no-store projections only inside this job.
-    // Only explicitly cacheable decoded artwork survives it.
+    // Closed-menu priming reuses existing authorized reads. Retain only
+    // scoped compact first pages after the main-thread cursor fence check;
+    // older Core no-store projections remain worker-local.
     void startPublicPrime(){
         if(menu||stopped||publicPrime.valid()||!publicPrimeRequested||width<=0||height<=0)return;
         publicPrimeRequested=false;
         if(profileRevision && publicPrimeUncacheableProfile.load()==profileRevision)return;
         const auto primeProfile=profileRevision;
+        const auto primeStream=projectionStream(),primeVersion=projectionVersion();
         const auto cacheEpoch=privateArtwork.epoch();
         publicPrimeCancel.store(false);
         const std::string origin=gCoreUrl,profile=deviceProfilePath();
         const int w=HL::posterW*width/1600,h=HL::posterH*height/900;
         const auto now=time(nullptr);tm t{};const int year=localtime_r(&now,&t)?1900+t.tm_year:2026;
-        publicPrime=std::async(std::launch::async,[this,origin,profile,w,h,year,primeProfile,cacheEpoch]{
+        publicPrime=std::async(std::launch::async,[this,origin,profile,w,h,year,primeProfile,primeStream,primeVersion,cacheEpoch]{
+            PrimeReadback result;result.profile=primeProfile;result.stream=primeStream;result.version=primeVersion;
             suiteosd::CoreAdminClient client(origin);
             suiteosd::DeviceCredential credential;
-            if(!suiteosd::loadDeviceProfile(profile,origin,credential)||!client.setDeviceCredential(credential))return;
+            if(!suiteosd::loadDeviceProfile(profile,origin,credential)||!client.setDeviceCredential(credential))return result;
             const auto scope=client.artworkCredentialScope();
-            if(scope.empty())return;
+            if(scope.empty())return result;
             for(auto kind:{suiteosd::HomeKind::New,suiteosd::HomeKind::Movies}){
-                if(publicPrimeCancel.load()||!privateArtwork.current(cacheEpoch))return;
+                if(publicPrimeCancel.load()||!privateArtwork.current(cacheEpoch))return result;
                 suiteosd::CoreHomePage page;
-                if(!client.publicHomePage("default",kind,"",6,0,year,page).ok)continue;
+                const auto proofBegan=Clock::now();
+                const auto status=client.publicHomePage("default",kind,"",12,0,year,page);
+                if(!status.ok){
+                    // An explicit denial invalidates every warmed projection
+                    // from this pass (no partially admitted batch).
+                    if(status.http==401||status.http==403){result.denied=true;result.pages.clear();return result;}
+                    continue;
+                }
+                if(primeStream){
+                    auto compact=page;
+                    if(kind==suiteosd::HomeKind::Movies)suiteosd::GroupMovieCollectionCards(compact);
+                    result.pages.push_back({kind,year,std::move(compact),scope,proofBegan});
+                }
                 size_t count=0;
                 for(const auto &card:page.cards){
-                    if(publicPrimeCancel.load()||!privateArtwork.current(cacheEpoch))return;
+                    if(publicPrimeCancel.load()||!privateArtwork.current(cacheEpoch))return result;
                     if(count++>=6)break;
                     if(card.kind!=suiteosd::CoreHomeCard::Kind::Recording)continue;
                     const auto &row=card.recording;
@@ -1726,18 +1784,20 @@ public:
                     if(!row.preferredArtworkId.empty()&&cached.asset==row.preferredArtworkId&&
                         cached.pixels.valid()&&began<cached.expires)continue;
                     auto status=client.publicRecordingArtwork(row,bytes,&asset,cached.asset,&maxAge,{},true,row.preferredArtworkId);
-                    if(publicPrimeCancel.load()||!privateArtwork.current(cacheEpoch))return;
+                    if(publicPrimeCancel.load()||!privateArtwork.current(cacheEpoch))return result;
+                    if(status.http==401||status.http==403){result.denied=true;result.pages.clear();return result;}
                     if(!status.ok||bytes.empty()||asset.empty())continue;
                     if(maxAge<=0){
                         // No background working set can be populated for
                         // this profile's current uncacheable preview policy.
                         publicPrimeUncacheableProfile.store(primeProfile);
-                        return;
+                        return result;
                     }
                     auto pixels=suiteosd::CoverHomePoster(suiteosd::LoadArtworkBytes(bytes,std::min(1024,w*2),std::min(1024,h*2)),w,h,0);
                     if(!publicPrimeCancel.load())privateArtwork.putFor(cacheEpoch,key,{asset,std::move(pixels),began+std::chrono::seconds(maxAge)});
                 }
             }
+            return result;
         });
     }
     void takeChanges(std::vector<std::string> &keys,std::vector<std::uintptr_t> &ids){
@@ -1802,7 +1862,16 @@ public:
         }
         try{prepareBackground();}catch(const std::exception &){esyslog("suiteosd: background preparation failed");}
         if(publicPrime.valid()&&publicPrime.wait_for(std::chrono::seconds(0))==std::future_status::ready){
-            try{publicPrime.get();}catch(const std::exception &){esyslog("suiteosd: public artwork preparation failed");}
+            try{
+                auto prime=publicPrime.get();
+                if(prime.version==projectionVersion()&&prime.profile==gProfileRevision.load()&&
+                    prime.stream&&prime.stream==projectionStream()){
+                    if(prime.denied)denyProjection(prime.profile,prime.stream);
+                    else for(const auto &entry:prime.pages)
+                        rememberProjection(entry.kind,entry.year,entry.page,entry.credential,
+                            prime.profile,prime.stream,projectionVersion(),entry.began);
+                }
+            }catch(const std::exception &){esyslog("suiteosd: public artwork preparation failed");}
         }
         if(!menu&&!job.valid()&&pending.empty()){
             try{startPublicPrime();}catch(const std::exception &){esyslog("suiteosd: cannot launch public artwork preparation");}
@@ -3612,6 +3681,9 @@ private:
         suiteosd::CoreStatus lastReadFailure;
         suiteosd::HomeRailRetry retry;
         unsigned long requestId=0;
+        NativeHomeCache::ProjectionStamp warm{};
+        std::string warmCredential;
+        int warmSeedFirst=-1;
     };
     std::map<int,HomeRail> homeRails;
     unsigned long seenRecordingRevision=0,seenProgressRevision=0,seenProgressScopeRevision=0,seenHomeProfileRevision=0;
@@ -3629,8 +3701,14 @@ private:
         std::string origin,profile,key;
         bool localHistory=false;
         long long queuedNs=0;
+        unsigned long projectionProfile=0;
+        std::uint64_t projectionStream=0,projectionVersion=0;
     };
-    struct HomeReadback { HomeRead request; suiteosd::CoreStatus status; suiteosd::CoreHomePage page; };
+    struct HomeReadback {
+        HomeRead request; suiteosd::CoreStatus status; suiteosd::CoreHomePage page;
+        std::string projectionCredential;
+        std::chrono::steady_clock::time_point projectionBegan{};
+    };
     suiteosd::DispatchFuture<HomeReadback> homeReadJob,homeSeriesJob;
     std::deque<HomeRead> homeReadQueue;
     struct HomeReadFlight {
@@ -9268,6 +9346,12 @@ private:
             return;
         }
         auto request=std::move(*it);homeReadQueue.erase(it);
+        if(request.section>=0&&request.offset==0&&request.key.empty()&&NativeHomeCache::reusableProjection(request.kind)){
+            if(request.projectionProfile==gProfileRevision.load()&&request.origin==gCoreUrl&&request.profile==deviceProfilePath()){
+                request.projectionStream=nativeHome.projectionStream();
+                request.projectionVersion=nativeHome.projectionVersion();
+            }
+        }
         const auto cancel=std::make_shared<std::atomic<bool>>(false);
         flight={request,cancel};
         const bool visible=request.section<0||(request.section>=first&&request.section<first+HL::rows);
@@ -9290,6 +9374,10 @@ private:
             }
 
 
+            if(request.projectionStream){
+                result.projectionCredential=client.artworkCredentialScope();
+                result.projectionBegan=PerfClock::now();
+            }
             if(request.kind==suiteosd::HomeKind::Series)
                 result.status=client.publicSeriesPage("default",result.page,*cancel);
             else if(request.section>=0&&request.key.empty()&&(request.kind==suiteosd::HomeKind::Folders||request.kind==suiteosd::HomeKind::Genres))
@@ -9311,7 +9399,7 @@ private:
         rail.requestId=++homeReadSerial;
         HomeRead request;request.id=rail.requestId;request.section=section;
         request.kind=kind;request.key=key;request.offset=offset;request.year=currentYear();request.localHistory=localHistory;
-        request.origin=gCoreUrl;request.profile=deviceProfilePath();
+        request.origin=gCoreUrl;request.profile=deviceProfilePath();request.projectionProfile=gProfileRevision.load();
         if(traceLifetime.id&&suiteosd::homeTraceEnabled())request.queuedNs=suiteosd::monotonicNs();
         if(section>=0)homeReadQueue.erase(std::remove_if(homeReadQueue.begin(),homeReadQueue.end(),
             [&](const auto &old){return old.section==section;}),homeReadQueue.end());
@@ -9371,7 +9459,18 @@ private:
             randomFolderKey=folder->key;randomFolderTitle=folder->title;
             key=randomFolderKey;
         }
-        queueHomeRead(rail,section,homeRailKind(section),key,0);
+        const auto kind=homeRailKind(section);
+        if(!force&&key.empty()&&!rail.status.ok&&NativeHomeCache::reusableProjection(kind)){
+            if(auto warm=nativeHome.warmProjection(kind,currentYear())){
+                rail.page=std::move(warm->page);rail.status={true,200,"Privater Home-Cache"};
+                rail.attempted=true;rail.warm=warm->stamp;rail.warmCredential=std::move(warm->credential);
+                if(nativeHome.projectionCurrent(rail.warm)){
+                    suiteosd::homeTrace("rail_projection_cache_hit");return;
+                }
+                rail={};
+            }
+        }
+        queueHomeRead(rail,section,kind,key,0);
     }
     // Queue every visible rail immediately; a pending recommendation
     // dependency must not starve unrelated rows further down.
@@ -9477,6 +9576,14 @@ private:
                 rail->retry.finish(result.status.ok,result.status.http,result.status.message,suiteosd::monotonicNs());
             rail->lastReadFailure=result.status.ok?suiteosd::CoreStatus{}:result.status;
             const auto kind=result.request.kind;
+            if(result.request.projectionStream){
+                if(result.status.ok)
+                    nativeHome.rememberProjection(kind,result.request.year,result.page,result.projectionCredential,
+                        result.request.projectionProfile,result.request.projectionStream,result.request.projectionVersion,result.projectionBegan);
+                else if(result.status.http==401||result.status.http==403)
+                    nativeHome.denyProjection(result.request.projectionProfile,result.request.projectionStream);
+            }
+            const bool wasWarm=rail->warm.stream!=0;
             if(suiteosd::UseNativeHomeHistory(kind,result.status.ok,result.page.historyScope,
                     result.page.total,result.request.localHistory)){
                 suiteosd::CoreHomePage local;
@@ -9491,6 +9598,7 @@ private:
                 nativeHomePage(kind,result.request.key,result.request.offset,result.page))
                 result.status={true,0,"Lokaler VDR"};
             if(result.status.ok){
+                rail->warm={};rail->warmCredential.clear();rail->warmSeedFirst=-1;
                 changed=!rail->status.ok||rail->stale||!suiteosd::SameHomePage(rail->page,result.page);
                 if(!changed){rail->status=result.status;launchHomeRead();return false;}
                 auto preserve=[&](int index){
@@ -9506,10 +9614,11 @@ private:
                 *selected=locate(selection,*selected);*first=locate(scroll,*first);
                 if(*selected<*first)*first=*selected;
                 if(*selected>=*first+HL::columns)*first=*selected-HL::columns+1;
-            }else if(rail->status.ok&&suiteosd::MayRetainHomeProjectionOnError(result.request.kind,result.status.http)){
+            }else if(rail->status.ok&&suiteosd::MayRetainHomeProjectionOnError(result.request.kind,result.status.http)&&
+                     (!wasWarm||nativeHome.projectionCurrent(rail->warm))){
                 changed=true;rail->stale=true;
             }else{
-                changed=true;rail->page={};rail->status=result.status;rail->stale=false;*selected=*first=0;
+                changed=true;rail->page={};rail->warm={};rail->warmCredential.clear();rail->warmSeedFirst=-1;rail->status=result.status;rail->stale=false;*selected=*first=0;
             }
             if(changed&&result.request.section==suiteosd::Navigation::kGenres){
                 const int s=suiteosd::Navigation::kRecommendation;
@@ -9702,6 +9811,55 @@ private:
     HomePosterRead *publicHomePoster(const suiteosd::CoreSearchRecording &row) {
         auto it=publicHomePosters.find(homePosterKey(row));
         return it==publicHomePosters.end()?nullptr:&it->second;
+    }
+    bool discardWarmHomeProjections(){
+        bool changed=false;
+        for(auto &entry:homeRails){
+            auto &rail=entry.second;
+            if(!rail.warm.stream)continue;
+            if(!nativeHome.projectionCurrent(rail.warm)){
+                // Keep an already running authoritative refresh's request ID.
+                // Never issue a duplicate GET merely because its preview expired.
+                if(rail.loading){rail.page={};rail.status={};rail.warm={};rail.warmCredential.clear();rail.warmSeedFirst=-1;rail.stale=false;}
+                else rail={};
+                homeDirtySections.insert(entry.first);
+                nav.card[entry.first]=nav.firstCard[entry.first]=0;changed=true;
+            }else if(!rail.loading&&!rail.stale&&homeCollections.empty()&&!searchActive&&!photosActive&&
+                     !settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails&&
+                     entry.first>=nav.firstVisibleSection&&entry.first<nav.firstVisibleSection+HL::rows&&
+                     rail.warm.expires-PerfClock::now()<=std::chrono::seconds(1)){
+                // Refresh asynchronously shortly before the proof expires;
+                // short reopenings need no duplicate projection request.
+                loadHomeRail(entry.first,true);
+            }
+        }
+        if(changed&&homeAnimation.strip)destroyHomeAnimation();
+        return changed;
+    }
+    void seedWarmHomePosters(HomeRail &rail,int section){
+        const int first=nav.firstCard[section];
+        if(rail.warmSeedFirst==first)return;
+        rail.warmSeedFirst=first;
+        const auto &credential=rail.warmCredential;
+        const int end=std::min(first+HL::visibleColumns(nav.ExpandedSidebar()),int(rail.page.cards.size()));
+        const auto epoch=nativeHome.privateArtwork.epoch();
+        for(int i=std::max(0,first);i<end;++i){
+            if(!nativeHome.projectionCurrent(rail.warm))break;
+            const auto &row=rail.page.cards[i].recording;
+            if(row.backendId!="default"||row.id.rfind("rec_",0)!=0||row.preferredArtworkId.empty())continue;
+            const auto key=homePosterKey(row);
+            if(publicHomePosters.find(key)!=publicHomePosters.end())continue;
+            const NativeHomeCache::PrivateKey privateKey{credential,row.backendId,homePosterIdentity(row),X(HL::posterW),Y(HL::posterH)};
+            auto cached=nativeHome.privateArtwork.tryGetFor(epoch,privateKey,row.preferredArtworkId);
+            if(!cached.pixels.valid()||!nativeHome.projectionCurrent(rail.warm))continue;
+            HomePosterRead result;
+            result.key=key;result.assetId=cached.asset;result.requestedArtworkId=cached.asset;
+            result.attemptedArtworkIds.insert(cached.asset);result.poster=std::move(cached.pixels);
+            result.fetched=PerfClock::now();result.expires=cached.expires;result.generation=homePosterGeneration;
+            result.revision=homePosterRevision;result.cacheEpoch=epoch;result.artStatus={true,0,"Privater Artwork-Cache"};
+            if(firstPosterSubmit==PerfClock::time_point{})firstPosterSubmit=PerfClock::now();
+            applyHomePoster(std::move(result));
+        }
     }
     void scheduleVisibleHomePoster(){
         if(searchActive||photosActive||settingsActive||recordingsActive||
@@ -10376,6 +10534,17 @@ private:
         if(section==2){drawPrograms(2,y,"Was läuft als nächstes",data.next);return;}
         if(section==suiteosd::Navigation::kWeather){drawWeatherRail(y);return;}
         auto it=homeRails.find(section);
+        if(it!=homeRails.end()&&it->second.warm.stream){
+            if(nativeHome.projectionCurrent(it->second.warm))
+                seedWarmHomePosters(it->second,section);
+            if(!nativeHome.projectionCurrent(it->second.warm)){
+                // Do not paint a preview whose SSE/proof boundary changed
+                // between viewport preparation and this actual draw.
+                auto &rail=it->second;
+                if(rail.loading){rail.page={};rail.status={};rail.warm={};rail.warmCredential.clear();rail.warmSeedFirst=-1;rail.stale=false;}
+                else {rail={};loadHomeRail(section,true);}
+            }
+        }
         if(section==suiteosd::Navigation::kNew&&(it==homeRails.end()||!it->second.status.ok)){
             const bool allowRead=it!=homeRails.end()&&suiteosd::AllowNativeFallbackCardRead(
                 it->second.attempted,it->second.loading);
@@ -11258,6 +11427,7 @@ public:
         }
         if(homeDetailPending&&base!=kNone){homeDetailPending=false;invalidateSearchRead();notice.clear();}
         homeDirtySections.clear();
+        bool warmInvalidated=discardWarmHomeProjections();
         const auto musicRevision=suiteosd::musicHomeRevision.load();
         if(seenMusicRevision!=musicRevision){
             seenMusicRevision=musicRevision;
@@ -11337,9 +11507,10 @@ public:
         if(base==kNone){const auto state=finishHistoryPlay();if(state!=osContinue)return state;}
         const bool normalHomeChanged=finishHomeRead(homeReadJob,homeReadFlight);
         const bool seriesHomeChanged=finishHomeRead(homeSeriesJob,homeSeriesFlight);
+        warmInvalidated=discardWarmHomeProjections()||warmInvalidated;
         const bool seriesRepairChanged=finishSeriesRepair();
         scheduleSeriesRepair();
-        const bool homeChanged=normalHomeChanged||seriesHomeChanged||seriesRepairChanged||progressScopeChanged||historyScopeChanged;
+        const bool homeChanged=warmInvalidated||normalHomeChanged||seriesHomeChanged||seriesRepairChanged||progressScopeChanged||historyScopeChanged;
         const auto posterJobsBefore=homePosterJobs.size();
         const auto posterChanged=finishHomePosters();
         // Completion and visible pixel change are different facts. A stale,

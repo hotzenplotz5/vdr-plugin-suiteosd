@@ -1,4 +1,5 @@
 #include "../core_admin_client.h"
+#include "../home_cache.h"
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -632,8 +633,9 @@ int main() {
     assert(reopened.publicRecordingArtwork(imageRow,imageBytes,&assetId,known).ok&&imageBytes.empty()&&assetId==known);
     assert(reopened.publicRecordingArtwork(imageRow,imageBytes).http==403&&imageBytes.empty());
     std::atomic<bool> stop{false},changed{false};
-    reopened.recordingEvents("default",stop,changed);
-    assert(changed.load());
+    suiteosd::RecordingProjectionFence recordingFence;
+    reopened.recordingEvents("default",stop,changed,"recordings",&recordingFence);
+    assert(changed.load()&&!recordingFence.capture());
     // A real invalid response must not trigger an automatic old-route read.
     assert(reopened.publicRecordingArtwork(imageRow,imageBytes,nullptr,{},&maxAge,{},true).http==400&&imageBytes.empty());
     assert(reopened.publicRecordingArtwork(imageRow,imageBytes,nullptr,{},&maxAge,{},true,std::string(32,'b')).ok&&imageBytes=="preview"&&maxAge==300);
@@ -644,8 +646,8 @@ int main() {
     // SSE daemon epoch changes still notify the existing readback owner.
     // Preview uses the same documented route before and after reconnect.
     imageRow.backendId="default";changed.store(false);
-    reopened.recordingEvents("default",stop,changed);
-    assert(changed.load());
+    reopened.recordingEvents("default",stop,changed,"recordings",&recordingFence);
+    assert(changed.load()&&!recordingFence.capture());
     assert(reopened.publicRecordingArtwork(imageRow,imageBytes,nullptr,{},&maxAge,{},true).ok&&imageBytes=="preview"&&maxAge==0);
     assert(!reopened.publicRecordingArtwork(imageRow,imageBytes,nullptr,{},nullptr,{},false,"https://ignored.invalid").ok);
     assert(reopened.publicRecordingArtwork(imageRow,imageBytes,nullptr,{},nullptr,"poster",false,detail.posterArtworkId).ok&&imageBytes=="direct poster");

@@ -13,7 +13,77 @@
 #include <atomic>
 #include <condition_variable>
 #include <memory>
+#include <optional>
 namespace suiteosd {
+// Device SSE cursor for process-local projection previews. An odd serial
+// denotes an admitted uninterrupted stream; every transition/change fences
+// previously captured reads, including results arriving after disconnect.
+class RecordingProjectionFence {
+    std::atomic<std::uint64_t> serial_{0};
+    void advance(bool connected){
+        auto old=serial_.load();
+        while(!serial_.compare_exchange_weak(old,(old&~std::uint64_t(1))+2+(connected?1:0))){}
+    }
+public:
+    void connected(){advance(true);}
+    void disconnected(){advance(false);}
+    void changed(){
+        auto old=serial_.load();
+        while(!serial_.compare_exchange_weak(old,old+2)){}
+    }
+    std::uint64_t capture()const{
+        const auto value=serial_.load();return value&1?value:0;
+    }
+};
+
+// Main-thread-owned small presentation working set. The raster cache has
+// separate memory/authorization rules. Match the Web Home proof age (5s).
+template<class Key,class Page> class HomeProjectionCache {
+public:
+    using Clock=std::chrono::steady_clock;
+    struct Stamp {
+        unsigned long profile=0;
+        std::uint64_t stream=0,version=0;
+        Clock::time_point expires{};
+    };
+    struct Preview { Page page;std::string credential;Stamp stamp; };
+private:
+    std::map<Key,Preview> pages;
+    std::string scope,credential_;
+    unsigned long profile_=0;
+    std::uint64_t stream_=0,version_=1;
+public:
+    void clear(){pages.clear();scope.clear();credential_.clear();++version_;profile_=0;stream_=0;}
+    std::uint64_t version()const{return version_;}
+    bool current(const Stamp &s,unsigned long profile,std::uint64_t stream,
+                 Clock::time_point now=Clock::now())const{
+        return stream&&s.stream==stream&&s.profile==profile&&s.version==version_&&now<s.expires;
+    }
+    void put(const Key &key,const Page &page,const std::string &credential,
+             unsigned long profile,std::uint64_t captured,std::uint64_t live,std::uint64_t expectedVersion,
+             Clock::time_point began,Clock::time_point now=Clock::now()){
+        if(!captured||captured!=live||expectedVersion!=version_)return; // late HTTP result
+        if(page.recordingScope.empty()||credential.empty()){
+            clear();return;
+        }
+        if(profile_!=profile||stream_!=live||scope!=page.recordingScope||credential_!=credential){
+            clear();profile_=profile;stream_=live;scope=page.recordingScope;credential_=credential;
+        }
+        const auto expires=began+std::chrono::seconds(5);
+        if(now>=expires||!page.historyScope.empty()||page.cards.size()>12){
+            pages.erase(key);return;
+        }
+        if(pages.size()>=2&&!pages.count(key))pages.erase(pages.begin());
+        pages.insert_or_assign(key,Preview{page,credential,{profile,live,version_,expires}});
+    }
+    std::optional<Preview> get(const Key &key,unsigned long profile,std::uint64_t stream,
+                               Clock::time_point now=Clock::now()){
+        auto it=pages.find(key);
+        if(it==pages.end())return {};
+        if(!current(it->second.stamp,profile,stream,now)){pages.erase(it);return {};}
+        return it->second;
+    }
+};
 // Small bounded concurrent working set; not a server-side request gate.
 inline constexpr std::size_t kHomePosterWorkers=4;
 // While the authoritative New rail is pending, show cached native cards
@@ -269,6 +339,19 @@ bool MakeVideoRasterRoom(Map &items,std::size_t incoming,std::size_t budget,
         return current(expected)?std::move(copy):Entry{};
     }
     Entry get(const Key &key,Clock::time_point now=Clock::now()){return getFor(epoch(),key,now);}
+    // OSD fast path: never wait for a worker or its single flight. Copy only
+    // the already decoded, immutable exact raster after releasing the lock.
+    Entry tryGetFor(Epoch expected,const Key &key,const std::string &asset,Clock::time_point now=Clock::now()){
+        Stored value;
+        {
+            std::unique_lock<std::mutex> guard(lock,std::try_to_lock);
+            if(!guard.owns_lock()||!current(expected))return {};
+            value=findLocked(key,now);
+            if(!value||value->asset!=asset)return {};
+        }
+        Entry copy=*value;
+        return current(expected)?std::move(copy):Entry{};
+    }
     void eraseFor(Epoch expected,const Key &key){
         std::lock_guard<std::mutex> guard(lock);
         if(current(expected))items.erase(key);

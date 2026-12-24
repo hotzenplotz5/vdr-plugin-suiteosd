@@ -14,6 +14,52 @@ int main(int argc, char **argv)
 {
     assert(argc == 2);
 
+    // The existing NativeHome owner may reuse only a current, bounded,
+    // device-authorized projection in the same live recording SSE epoch.
+    {
+        struct Page {
+            std::string recordingScope,historyScope;
+            std::vector<int> cards;
+        };
+        RecordingProjectionFence fence;
+        HomeProjectionCache<int,Page> pages;
+        auto at=HomeProjectionCache<int,Page>::Clock::now();
+        Page page{"scope-a","",{1,2,3}};
+        auto put=[&](int key,const Page &p,unsigned long profile=7,const std::string &credential="cred-a"){
+            const auto stream=fence.capture();
+            pages.put(key,p,credential,profile,stream,stream,pages.version(),at,at);
+        };
+        put(1,page);assert(!pages.get(1,7,fence.capture(),at));
+        fence.connected();const auto live=fence.capture();assert(live);
+        put(1,page);put(2,page);
+        auto warm=pages.get(1,7,live,at);assert(warm&&warm->page.cards==page.cards&&warm->credential=="cred-a");
+        assert(pages.current(warm->stamp,7,live,at+std::chrono::seconds(4)));
+        assert(!pages.current(warm->stamp,7,live,at+std::chrono::seconds(5)));
+        assert(!pages.get(1,8,live,at)); // profile change
+        put(1,page);put(3,page);assert(!pages.get(1,7,live,at)); // at most two
+        auto before=pages.get(2,7,live,at);assert(before);
+        Page drift{"scope-b","",{9}};put(3,drift);
+        assert(!pages.current(before->stamp,7,live,at)&&!pages.get(2,7,live,at));
+        auto same=pages.get(3,7,live,at);assert(same);
+        put(1,drift,7,"cred-b");assert(!pages.current(same->stamp,7,live,at)); // credential partition
+        Page privateHistory{"scope-b","account",{4}};put(2,privateHistory,7,"cred-b");
+        assert(!pages.get(2,7,live,at));
+        Page large{"scope-b","",std::vector<int>(13,1)};put(2,large,7,"cred-b");
+        assert(!pages.get(2,7,live,at));
+        auto version=pages.version();
+        put(1,Page{},7,"cred-b");assert(!pages.get(1,7,live,at)); // missing live proof
+        pages.put(1,drift,"cred-b",7,live,live,version,at,at);
+        assert(!pages.get(1,7,live,at)); // retired request cannot resurrect
+        put(1,page);fence.changed();
+        assert(!pages.get(1,7,fence.capture(),at));
+        pages.put(1,page,"cred-a",7,live,fence.capture(),pages.version(),at,at);
+        assert(!pages.get(1,7,fence.capture(),at)); // racing update
+        put(1,page);fence.disconnected();assert(!fence.capture()&&!pages.get(1,7,0,at));
+        fence.connected();assert(fence.capture()!=live&&!pages.get(1,7,fence.capture(),at));
+        std::cout<<"NATIVE_HOME_PROJECTION_CACHE=PASS\n";
+    }
+
+
     // Reopening an OSD uses the same process-owned raster cache. Verify its
     // real key construction, TTL, bounded LRU and variant/scope separation.
     struct Pixels {
@@ -32,6 +78,10 @@ int main(int argc, char **argv)
     const auto foreign=MovieArtworkCacheKey("device-a","foreign",1,"poster","movie:13:/cover.jpg",2,2);
     cache.put(key,{"movie:13:/cover.jpg",{{1,2,3,4}},expiry},now);
     assert(cache.get(key,now).pixels.valid());
+    assert(cache.tryGetFor(cache.epoch(),key,"movie:13:/cover.jpg",now).pixels.valid());
+    assert(!cache.tryGetFor(cache.epoch(),key,"another-asset",now).pixels.valid());
+    assert(!cache.tryGetFor(cache.epoch(),key,"movie:13:/cover.jpg",expiry).pixels.valid());
+    cache.put(key,{"movie:13:/cover.jpg",{{1,2,3,4}},expiry},now);
     for(const auto &miss:{other,next,backdrop,portrait,foreign})
         assert(!cache.get(miss,now).pixels.valid());
     cache.put(backdrop,{"movie:13:/cover.jpg",{{1,2,3,4}},expiry},now);
@@ -39,8 +89,10 @@ int main(int argc, char **argv)
     cache.put(portrait,{"movie:13:/cover.jpg",{{1,2,3,4}},expiry},now);
     assert(!cache.get(backdrop,now).pixels.valid()&&cache.pixelBytes()<=32);
     assert(!cache.get(key,expiry).pixels.valid());
+    const auto retiredEpoch=cache.epoch();
     cache.clear();
     assert(cache.pixelBytes()==0&&!cache.get(portrait,now).pixels.valid());
+    assert(!cache.tryGetFor(retiredEpoch,portrait,"movie:13:/cover.jpg",now).pixels.valid());
     std::cout << "VIDEO_PRIVATE_ARTWORK_CACHE=PASS\n";
 
     // Cacheable identical requests share a load, including simultaneous OSD

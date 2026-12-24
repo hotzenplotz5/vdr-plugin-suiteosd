@@ -10,6 +10,7 @@
 #include "photo_home.h"
 
 namespace suiteosd {
+class RecordingProjectionFence;
 
 // Suite-owned operations use existing backend grants and owner contracts.
 // Browser-only administration retains Browser Session + CSRF; supported
@@ -291,7 +292,8 @@ public:
     CoreStatus testDevice();
     // One authorized SSE subscription. Only publish invalidation hints, never data.
     long recordingEvents(const std::string &backend, const std::atomic<bool> &stop,
-                         std::atomic<bool> &changed, const std::string &domain = "recordings");
+                         std::atomic<bool> &changed, const std::string &domain = "recordings",
+                         RecordingProjectionFence *projectionFence=nullptr);
     void forgetDevice() { device_ = {}; }
     std::string artworkCredentialScope() const;
     bool hasDeviceCredential() const { return !device_.credentialId.empty(); }
