@@ -2885,7 +2885,7 @@ private:
             startVideoRead();
     }
 
-    void openVideoBrowser()
+    void openVideoBrowser(bool refresh=true)
     {
         videosActive=true;
         videoDetails=false;
@@ -2899,7 +2899,8 @@ private:
         if(!videoBrowser.Open(videoDirectory()))
             videoNotice="Videoverzeichnis nicht verfügbar";
 
-        refreshVideoEntries();
+        if(refresh)
+            refreshVideoEntries();
     }
 
     void restoreVideoBrowser()
@@ -2911,7 +2912,7 @@ private:
            saved.source!=videoDirectory())
             return;
 
-        openVideoBrowser();
+        openVideoBrowser(false);
         videoGrid=saved.grid;
 
         // Walk only through validated browser entries.
