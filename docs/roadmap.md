@@ -799,7 +799,3 @@ Prefer upstream integration over fork divergence.
 ### MP.7b – Letzte gemeldete Position bei Rückkehr
 
 MP.7a Identitätstest auf yaVDR bestanden. SuiteOSD zeigt im unteren Hinweisbereich für den ausgewählten Film die letzte gültige aktive Position der eigenen Sitzung an. Unbekannte Dauer bleibt ausgeblendet. Inaktivität bedeutet keinen bestätigten EOF. Kein eigener persistenter Verlauf oder automatischer Seek. MP7_POSITION_EVENT prüft Sitzung, URI, Rücksprung und unbekannte Dauer. Tatsächliche Ereignisfrequenz, native Fortsetzung und EOF am TV offen.
-
-### MP.7b.1 – Fehlende Positionsanzeige nach Stop
-
-TV-Rückmeldung zu 2fa8758: keine sichtbare Position. Ergänzend zum Ereignis liest der VDR-Hauptthread bei eigener Videothek-Sitzung höchstens einmal pro Sekunde den nativen MediaPlayer-Status. Sitzung und URI müssen passen. Kein Netzwerkzugriff oder Seek. POSITION_RETURN und POSITION_SELECTED markieren die Übernahme ohne Filmnamen. TV-Prüfung offen, letzte Stichprobe kann von der Stopposition abweichen.
