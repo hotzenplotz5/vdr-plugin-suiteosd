@@ -14,6 +14,29 @@ int main(int argc, char **argv)
 {
     assert(argc == 2);
     {
+        VideoBookmarkReturn bookmark;
+        VideoPosition view{9000,20000};
+        VideoBookmarkEvent e{16,42,12000,20000};
+        assert(!bookmark.accept(&e));
+        bookmark.begin(42);
+        assert(!bookmark.take(42,view)); // Idle before the bookmark
+        unsigned shortPayload=4;
+        assert(!bookmark.accept(&shortPayload));
+        e.session=41; assert(!bookmark.accept(&e));
+        e.session=42; e.positionMs=22000; assert(!bookmark.accept(&e));
+        e.positionMs=12000; assert(bookmark.accept(&e));
+        assert(!bookmark.accept(&e) && !bookmark.take(41,view));
+        assert(bookmark.take(42,view) && view.position==12000);
+        assert(!bookmark.take(42,view));
+        bookmark.begin(43);
+        e={16,43,0,0};
+        assert(bookmark.accept(&e) && bookmark.take(43,view));
+        assert(view.label().empty());
+        bookmark.begin(44); e={16,44,5000,0}; assert(bookmark.accept(&e));
+        bookmark.begin(45); assert(!bookmark.take(44,view));
+        std::cout<<"MP7_BOOKMARK_RETURN=PASS\n";
+    }
+    {
         VideoPosition pos;
         pos.observe(0,0,true,5000,9000);
         assert(pos.label().empty());

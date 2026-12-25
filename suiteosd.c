@@ -2038,6 +2038,8 @@ struct VideoBrowserReturn {
 
 // Accessed exclusively from the VDR main thread.
 VideoBrowserReturn videoBrowserReturn;
+suiteosd::VideoBookmarkReturn videoBookmark;
+bool videoBookmarkDirty=false;
 
 class cSuiteHome final : public cOsdObject {
 private:
@@ -2159,6 +2161,7 @@ private:
     bool videoReadPending=false;
     suiteosd::VideoPlaybackReturnKey videoRestoreSelection,videoPositionKey;
     suiteosd::VideoPosition videoPosition;
+    unsigned videoReturnSession=0;
     int videoRestoreFirst=0;
 
 
@@ -3099,6 +3102,7 @@ private:
         videoFirst=0;
         videoNotice.clear();
 
+        videoReturnSession=0;
         videoPositionKey={};
         videoPosition={};
         videoBrowser=suiteosd::VideoBrowser{};
@@ -3150,6 +3154,11 @@ private:
 
         videoPositionKey=saved.selected;
         videoPosition=saved.position;
+        videoReturnSession=saved.session;
+        if(videoBookmark.take(videoReturnSession,videoPosition)){
+            videoBookmarkDirty=false;
+            isyslog("SUITEOSD_MPAPI BOOKMARK_APPLIED phase=return visible=%d",int(videoPosition.position>=1000));
+        }
         videoRestoreSelection=saved.selected;
         videoRestoreFirst=saved.first;
         refreshVideoEntries();
@@ -3485,6 +3494,12 @@ private:
 
     eOSState processVideoKey(eKeys key)
     {
+        if(videoBookmarkDirty && videoReturnSession &&
+           videoBookmark.take(videoReturnSession,videoPosition)){
+            videoBookmarkDirty=false;
+            isyslog("SUITEOSD_MPAPI BOOKMARK_APPLIED phase=late visible=%d",int(videoPosition.position>=1000));
+            draw();
+        }
         if(syncVideoMetadataScope())draw();
         pollVideoEntries();
         pollVideoMetadata();
@@ -12527,6 +12542,15 @@ class cPluginSuiteOsd final : public cPlugin {
     NativeHomeCache nativeHome;
 public:
     bool Service(const char *id,void *data) override {
+        // Both provider notifications are dispatched by the VDR main thread.
+        if(id&&std::strcmp(id,"MediaPlayer-Bookmark-v1.0")==0){
+            if(!data)return true;
+            if(videoBookmark.accept(data)){
+                videoBookmarkDirty=true;
+                isyslog("SUITEOSD_MPAPI BOOKMARK_ACCEPTED");
+            }
+            return true;
+        }
         if(id&&std::strcmp(id,"MediaPlayer-Event-v1.0")==0){
             if(data){
                 uint32_t size=0;
@@ -12548,6 +12572,8 @@ public:
                     ownedPosition={};
 
                     if(videoBrowserReturn.pending){
+                        videoBookmark.begin(mediaOwnedSession);
+                        videoBookmarkDirty=false;
                         videoBrowserReturn.session=mediaOwnedSession;
                         videoBrowserReturn.completed=false;
                     }

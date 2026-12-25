@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <regex>
 #include <string>
@@ -145,6 +147,40 @@ struct VideoPosition {
         };
         return duration>0?format(position)+" / "+format(duration):
             "Fortsetzen bei "+format(position);
+    }
+};
+
+// MediaPlayer-Bookmark-v1.0, copied from the provider's 16-byte wire ABI.
+struct VideoBookmarkEvent {
+    std::uint32_t size,session;
+    std::int32_t positionMs,durationMs;
+};
+static_assert(sizeof(VideoBookmarkEvent)==16);
+
+class VideoBookmarkReturn {
+    unsigned owner=0;
+    bool received=false;
+    VideoPosition value{};
+public:
+    void begin(unsigned session){owner=session;received=false;value={};}
+    bool accept(const void *payload){
+        if(!payload || !owner || received)return false;
+        std::uint32_t size=0;
+        std::memcpy(&size,payload,sizeof(size));
+        if(size!=sizeof(VideoBookmarkEvent))return false;
+        VideoBookmarkEvent e{};
+        std::memcpy(&e,payload,sizeof(e));
+        if(e.session!=owner || e.positionMs<0 || e.durationMs<0 ||
+           (e.durationMs && e.positionMs>e.durationMs))return false;
+        value.observe(e.session,owner,true,e.positionMs,e.durationMs);
+        received=true;
+        return true;
+    }
+    bool take(unsigned session,VideoPosition &out){
+        if(!received || !owner || session!=owner)return false;
+        out=value;
+        begin(0);
+        return true;
     }
 };
 
