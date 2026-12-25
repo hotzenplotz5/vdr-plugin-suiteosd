@@ -128,10 +128,11 @@ struct VideoPosition {
     int position=0,duration=0;
     void observe(unsigned session,unsigned owner,bool sameUri,int ms,int total){
         if(!owner || session!=owner)return;
-        if(!sameUri || ms<0 || (total>0 && ms>total)){
+        if(!sameUri || (total>0 && ms>total)){
             position=duration=0;
             return;
         }
+        if(ms<0)return; // unavailable sample within the same verified file
         position=ms;
         duration=std::max(0,total);
     }

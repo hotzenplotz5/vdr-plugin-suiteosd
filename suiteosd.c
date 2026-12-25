@@ -3049,6 +3049,7 @@ private:
                     });
 
                 if(found!=videoEntries.end()){
+                    isyslog("SUITEOSD_MPAPI POSITION_SELECTED valid=%d",int(videoPosition.position>=1000));
                     videoSelected=int(std::distance(
                         videoEntries.begin(),found));
 
@@ -12385,6 +12386,29 @@ public:
 class cPluginSuiteOsd final : public cPlugin {
     SuiteMediaPlayerV1 mediaEvent{};
     suiteosd::VideoPosition ownedPosition;
+    std::chrono::steady_clock::time_point nextPositionRead{};
+    void sampleOwnedPosition(){
+        uint32_t session;
+        {
+            std::lock_guard<std::mutex> lock(mediaEventMutex);
+            if(!mediaOwnedSession || !videoBrowserReturn.pending ||
+               videoBrowserReturn.session!=mediaOwnedSession)return;
+            const auto now=std::chrono::steady_clock::now();
+            if(now<nextPositionRead)return;
+            nextPositionRead=now+std::chrono::seconds(1);
+            session=mediaOwnedSession;
+        }
+        // Native status only. Service callbacks may re-enter Service().
+        SuiteMediaPlayerV1 status{};
+        if(!suiteosd::MediaPlayerCall(status) || status.result || !status.state ||
+           status.session!=session)return;
+        std::lock_guard<std::mutex> lock(mediaEventMutex);
+        if(session!=mediaOwnedSession)return;
+        ownedPosition.observe(session,mediaOwnedSession,
+            status.uri[0] && std::strncmp(status.uri.data(),mediaExpectedUri.data(),
+                                         status.uri.size())==0,
+            status.positionMs,status.durationMs);
+    }
     std::mutex mediaEventMutex;
     unsigned long mediaEventCount=0;
     uint32_t mediaOwnedSession=0;
@@ -12531,10 +12555,11 @@ public:
                    mediaEvent.session!=mediaPreviousSession &&
                    mediaEvent.state!=0 &&
                    mediaEvent.uri[0]!='\0' &&
-                   mediaEvent.uri==mediaExpectedUri){
+                   std::strncmp(mediaEvent.uri.data(),mediaExpectedUri.data(),mediaExpectedUri.size())==0){
 
                     mediaOwnedSession=mediaEvent.session;
                     ownedPosition={};
+                    nextPositionRead={};
 
                     if(videoBrowserReturn.pending){
                         videoBrowserReturn.session=mediaOwnedSession;
@@ -12551,7 +12576,7 @@ public:
                 if(mediaEvent.state!=0 && mediaOwnedSession &&
                    mediaEvent.session==mediaOwnedSession){
                     ownedPosition.observe(mediaEvent.session,mediaOwnedSession,
-                        mediaEvent.uri==mediaExpectedUri,mediaEvent.positionMs,mediaEvent.durationMs);
+                        std::strncmp(mediaEvent.uri.data(),mediaExpectedUri.data(),mediaExpectedUri.size())==0,mediaEvent.positionMs,mediaEvent.durationMs);
                 }
                 if(mediaOwnedSession &&
                    mediaEvent.session==mediaOwnedSession &&
@@ -12563,6 +12588,7 @@ public:
 
                     if(videoBrowserReturn.pending &&
                        videoBrowserReturn.session==mediaOwnedSession){
+                        isyslog("SUITEOSD_MPAPI POSITION_RETURN valid=%d",int(ownedPosition.position>=1000));
                         videoBrowserReturn.position=ownedPosition;
                         videoBrowserReturn.completed=true;
                     }
@@ -12611,6 +12637,7 @@ public:
             }
         }
         dispatchMediaPlayerRequest();
+        sampleOwnedPosition();
         suiteosd::SlowScope slow("MENU","main_thread_hook");
         nativeHome.tick();
     }
