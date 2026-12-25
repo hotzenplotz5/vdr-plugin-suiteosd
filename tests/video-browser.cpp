@@ -14,6 +14,23 @@ int main(int argc, char **argv)
 {
     assert(argc == 2);
     {
+        VideoPosition pos;
+        pos.observe(0,0,true,5000,9000);
+        assert(pos.label().empty());
+        pos.observe(5,5,true,65000,120000);
+        pos.observe(7,5,true,3000,4000);
+        assert(pos.label()=="Letzte Position: 1:05 / 2:00");
+        pos.observe(5,5,true,9000,-1);
+        assert(pos.label()=="Letzte Position: 0:09");
+        pos.observe(5,5,true,11000,10000);
+        assert(pos.label().empty());
+        pos.observe(5,5,true,10000,10000);
+        assert(pos.label()=="Letzte Position: 0:10 / 0:10");
+        pos.observe(5,5,false,5000,6000);
+        assert(pos.label().empty());
+        std::cout<<"MP7_POSITION_EVENT=PASS\n";
+    }
+    {
         ScheduleRefresh refresh;
         using namespace std::chrono;
         const auto start=steady_clock::time_point{};

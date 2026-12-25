@@ -795,3 +795,7 @@ MediaPlayer integration. Not a release blocker.
 
 Preserve the existing upstream v1.0 ABI.
 Prefer upstream integration over fork divergence.
+
+### MP.7b – Letzte gemeldete Position bei Rückkehr
+
+MP.7a Identitätstest auf yaVDR bestanden. SuiteOSD zeigt im unteren Hinweisbereich für den ausgewählten Film die letzte gültige aktive Position der eigenen Sitzung an. Unbekannte Dauer bleibt ausgeblendet. Inaktivität bedeutet keinen bestätigten EOF. Kein eigener persistenter Verlauf oder automatischer Seek. MP7_POSITION_EVENT prüft Sitzung, URI, Rücksprung und unbekannte Dauer. Tatsächliche Ereignisfrequenz, native Fortsetzung und EOF am TV offen.

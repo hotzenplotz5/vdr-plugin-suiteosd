@@ -123,6 +123,29 @@ struct VideoEntry {
     std::string inventoryKey{};
 };
 
+// One playback return only. The provider owns resume and completion.
+struct VideoPosition {
+    int position=0,duration=0;
+    void observe(unsigned session,unsigned owner,bool sameUri,int ms,int total){
+        if(!owner || session!=owner)return;
+        if(!sameUri || ms<0 || (total>0 && ms>total)){
+            position=duration=0;
+            return;
+        }
+        position=ms;
+        duration=std::max(0,total);
+    }
+    std::string label()const{
+        if(position<1000)return {};
+        auto format=[](int ms){
+            const int seconds=ms/1000;
+            return std::to_string(seconds/60)+":"+(seconds%60<10?"0":"")+
+                std::to_string(seconds%60);
+        };
+        return "Letzte Position: "+format(position)+(duration>0?" / "+format(duration):"");
+    }
+};
+
 struct VideoPlaybackReturnKey {
     std::string inventory;
     unsigned long profile=0,accountRevision=0;

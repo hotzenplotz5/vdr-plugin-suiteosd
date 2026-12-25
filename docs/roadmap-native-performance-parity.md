@@ -126,3 +126,5 @@ Tests, Plugin-Build und Installation erfolgreich. VDR neu gestartet, Core unver�
 
 - NP5C_OFFLINE_RECONNECT_PROFILE pr체ft Verbindungsabbruch, Profilwechsel im Offlinebetrieb, frischen autorisierten Abruf, versp채tete Antwort des alten Profils und erneuten Verbindungsabbruch. Die alte Antwort darf die neue Ansicht weder ersetzen noch invalidieren.
 - Lokaler Cache-Regressionstest bestanden. Bestehende HTTP-/SSE-Tests und Plugin-Build auf yaVDR noch zu best채tigen. Keine produktiven Zugangsdaten ge채ndert. Kein realer Netzausfall simuliert.
+
+NP.5c am 25.12.2026 auf yaVDR: Cache-, HTTP-/SSE-, Credential- und Browser-Tests bestanden. make meldete keinen Neubau. Keine produktive Netzunterbrechung durchgef체hrt.

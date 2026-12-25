@@ -2031,6 +2031,7 @@ struct VideoBrowserReturn {
     std::string source;
     std::filesystem::path directory;
     suiteosd::VideoPlaybackReturnKey selected;
+    suiteosd::VideoPosition position;
     int first=0;
     bool grid=true;
 };
@@ -2156,7 +2157,8 @@ private:
     unsigned long videoGeneration=0;
     bool videoLoading=false;
     bool videoReadPending=false;
-    suiteosd::VideoPlaybackReturnKey videoRestoreSelection;
+    suiteosd::VideoPlaybackReturnKey videoRestoreSelection,videoPositionKey;
+    suiteosd::VideoPosition videoPosition;
     int videoRestoreFirst=0;
 
 
@@ -3097,6 +3099,8 @@ private:
         videoFirst=0;
         videoNotice.clear();
 
+        videoPositionKey={};
+        videoPosition={};
         videoBrowser=suiteosd::VideoBrowser{};
         videoRestoreSelection={};
         if(!videoBrowser.Open(videoDirectory()))
@@ -3144,6 +3148,8 @@ private:
                 break;
         }
 
+        videoPositionKey=saved.selected;
+        videoPosition=saved.position;
         videoRestoreSelection=saved.selected;
         videoRestoreFirst=saved.first;
         refreshVideoEntries();
@@ -3435,6 +3441,10 @@ private:
 
         }
 
+        if(videoNotice.empty() && videoSelected>=0 && videoSelected<int(videoEntries.size()) &&
+           videoPositionKey.matches(videoEntries[videoSelected],gProfileRevision.load(),
+                                    nativeHome.progressScopeRevision()) && videoPosition.position>=1000)
+            printFit(52,770,videoPosition.label(),fontSmall,kFocus,1496);
         if(!videoNotice.empty())
             printFit(52,770,videoNotice,
                 fontSmall,kFocus,1496);
@@ -12374,6 +12384,7 @@ public:
 
 class cPluginSuiteOsd final : public cPlugin {
     SuiteMediaPlayerV1 mediaEvent{};
+    suiteosd::VideoPosition ownedPosition;
     std::mutex mediaEventMutex;
     unsigned long mediaEventCount=0;
     uint32_t mediaOwnedSession=0;
@@ -12523,12 +12534,12 @@ public:
                    mediaEvent.uri==mediaExpectedUri){
 
                     mediaOwnedSession=mediaEvent.session;
+                    ownedPosition={};
 
                     if(videoBrowserReturn.pending){
                         videoBrowserReturn.session=mediaOwnedSession;
                         videoBrowserReturn.completed=false;
                     }
-                    mediaExpectedUri.fill(0);
                     mediaAwaitingSession=false;
 
                     isyslog(
@@ -12536,6 +12547,12 @@ public:
                         mediaOwnedSession);
                 }
 
+                // Idle events may reset both counters. Never infer EOF from idle.
+                if(mediaEvent.state!=0 && mediaOwnedSession &&
+                   mediaEvent.session==mediaOwnedSession){
+                    ownedPosition.observe(mediaEvent.session,mediaOwnedSession,
+                        mediaEvent.uri==mediaExpectedUri,mediaEvent.positionMs,mediaEvent.durationMs);
+                }
                 if(mediaOwnedSession &&
                    mediaEvent.session==mediaOwnedSession &&
                    mediaEvent.state==0){
@@ -12546,9 +12563,11 @@ public:
 
                     if(videoBrowserReturn.pending &&
                        videoBrowserReturn.session==mediaOwnedSession){
+                        videoBrowserReturn.position=ownedPosition;
                         videoBrowserReturn.completed=true;
                     }
 
+                    mediaExpectedUri.fill(0);
                     mediaOwnedSession=0;
                 }
             }
