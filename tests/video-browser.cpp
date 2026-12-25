@@ -19,13 +19,15 @@ int main(int argc, char **argv)
         assert(pos.label().empty());
         pos.observe(5,5,true,65000,120000);
         pos.observe(7,5,true,3000,4000);
-        assert(pos.label()=="Letzte Position: 1:05 / 2:00");
+        assert(pos.label()=="1:05 / 2:00");
         pos.observe(5,5,true,9000,-1);
-        assert(pos.label()=="Letzte Position: 0:09");
+        assert(pos.label()=="Fortsetzen bei 0:09");
         pos.observe(5,5,true,11000,10000);
         assert(pos.label().empty());
         pos.observe(5,5,true,10000,10000);
-        assert(pos.label()=="Letzte Position: 0:10 / 0:10");
+        assert(pos.label()=="0:10 / 0:10");
+        pos.observe(5,5,true,3661000,7200000);
+        assert(pos.label()=="1:01:01 / 2:00:00");
         pos.observe(5,5,false,5000,6000);
         assert(pos.label().empty());
         std::cout<<"MP7_POSITION_EVENT=PASS\n";

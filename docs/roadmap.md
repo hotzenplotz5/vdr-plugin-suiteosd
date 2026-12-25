@@ -799,3 +799,8 @@ Prefer upstream integration over fork divergence.
 ### MP.7b – Letzte gemeldete Position bei Rückkehr
 
 MP.7a Identitätstest auf yaVDR bestanden. SuiteOSD zeigt im unteren Hinweisbereich für den ausgewählten Film die letzte gültige aktive Position der eigenen Sitzung an. Unbekannte Dauer bleibt ausgeblendet. Inaktivität bedeutet keinen bestätigten EOF. Kein eigener persistenter Verlauf oder automatischer Seek. MP7_POSITION_EVENT prüft Sitzung, URI, Rücksprung und unbekannte Dauer. Tatsächliche Ereignisfrequenz, native Fortsetzung und EOF am TV offen.
+
+### MP.7c – Fortschritt auf Filmkarten
+
+Gemeinsamer playbackMeter für Aufnahmen und Videothek in Raster und Liste. Zeit wie web/frontend/home-continue-watching.js, bei unbekannter Dauer nur Zeit. Keine periodischen Statusabfragen. MP.7b.1 zurückgenommen.
+Offen bleibt die verlässliche Quelle für die Stopposition. Der native EventKey enthält keine Position, Idle setzt sie zurück. Der bestehende continueWatching-SSE-Hinweis aktualisiert die autorisierte Aufnahmehistorie. Lokale Dateien haben keine kanonische recordingId. Keine Zuordnung per Titel, kein synthetischer Fortschritt. TV-Test offen.

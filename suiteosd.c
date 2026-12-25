@@ -3289,6 +3289,15 @@ private:
             fontSmall,kMuted,640);
     }
 
+    void playbackMeter(int x,int y,int width,double position,double duration){
+        if(duration>0 && position>=0)
+            cinemaProgress(x,y,width,int(100*std::clamp(position/duration,0.0,1.0)));
+    }
+    bool videoHasPosition(const suiteosd::VideoEntry &entry)const{
+        return videoPosition.position>=1000 &&
+            videoPositionKey.matches(entry,gProfileRevision.load(),nativeHome.progressScopeRevision());
+    }
+
     void drawVideoGrid(const std::set<std::string> *changed)
     {
         for(int cell=0;cell<videoPageSize();++cell){
@@ -3345,6 +3354,10 @@ private:
                     selected?kFocus:kMuted,198);
             }
 
+            if(videoHasPosition(entry)){
+                playbackMeter(x+9,y+334,220,videoPosition.position,videoPosition.duration);
+                facts=videoPosition.label();
+            }
             printFit(x+12,y+354,displayTitle,
                 fontBody,kText,214);
 
@@ -3432,6 +3445,10 @@ private:
                 fontSmall,kMuted,130);
 
 
+            if(videoHasPosition(entry)){
+                playbackMeter(210,y+48,1020,videoPosition.position,videoPosition.duration);
+                facts=videoPosition.label();
+            }
             printFit(1260,y+12,facts,
                 fontSmall,kMuted,270);
 
@@ -3441,10 +3458,6 @@ private:
 
         }
 
-        if(videoNotice.empty() && videoSelected>=0 && videoSelected<int(videoEntries.size()) &&
-           videoPositionKey.matches(videoEntries[videoSelected],gProfileRevision.load(),
-                                    nativeHome.progressScopeRevision()) && videoPosition.position>=1000)
-            printFit(52,770,videoPosition.label(),fontSmall,kFocus,1496);
         if(!videoNotice.empty())
             printFit(52,770,videoNotice,
                 fontSmall,kFocus,1496);
@@ -10629,9 +10642,7 @@ private:
                 }
                 portraitTitle(x,top,title,subtitle,!compact&&loaded&&!loaded->detail.subtitle.empty()?loaded->detail.subtitle:
                               native&&card.recording.id.empty()?homeRecordingEpisode(*local):card.seriesKey.empty()?card.subtitle:std::string{});
-                if(card.duration>0&&card.position>=0){
-                    cinemaProgress(x+9,top+HL::cardHeight-9,HL::cardWidth-18,int(100*std::clamp(double(card.position)/card.duration,0.0,1.0)));
-                }
+                playbackMeter(x+9,top+HL::cardHeight-9,HL::cardWidth-18,card.position,card.duration);
             }else{
                 const auto *loaded=!card.recording.preferredArtworkId.empty()?publicHomePoster(card.recording):nullptr;
                 if(traceRailDrawing)traceRailDrawing->record(!card.recording.preferredArtworkId.empty()||

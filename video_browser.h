@@ -139,10 +139,12 @@ struct VideoPosition {
         if(position<1000)return {};
         auto format=[](int ms){
             const int seconds=ms/1000;
-            return std::to_string(seconds/60)+":"+(seconds%60<10?"0":"")+
-                std::to_string(seconds%60);
+            auto two=[](int n){return (n<10?"0":"")+std::to_string(n);};
+            return (seconds>=3600?std::to_string(seconds/3600)+":":"")+
+                (seconds>=3600?two(seconds/60%60):std::to_string(seconds/60))+":"+two(seconds%60);
         };
-        return "Letzte Position: "+format(position)+(duration>0?" / "+format(duration):"");
+        return duration>0?format(position)+" / "+format(duration):
+            "Fortsetzen bei "+format(position);
     }
 };
 
