@@ -137,6 +137,16 @@ struct VideoPosition {
         position=ms;
         duration=std::max(0,total);
     }
+    // Upstream idle event: endPositionMs is exact, 0 means nothing to resume.
+    // A failure without a position keeps the last one seen.
+    void finish(bool finished,bool failed,int endMs){
+        if(finished){position=duration=0;return;}
+        if(endMs<=0){
+            if(!failed)position=duration=0;
+            return;
+        }
+        position=duration>0?std::min(endMs,duration):endMs;
+    }
     std::string label()const{
         if(position<1000)return {};
         auto format=[](int ms){

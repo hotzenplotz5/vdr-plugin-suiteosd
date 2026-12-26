@@ -3474,7 +3474,7 @@ private:
         fill(0,805,1600,900,0xff111111);
 
         printFit(52,830,
-            "OK: Öffnen / Abspielen",
+            "OK: Start · Rot: Anfang",
             fontBody,0xffeeeeee,420);
 
         printFit(495,830,
@@ -3669,12 +3669,12 @@ private:
 
             normalizeVideoSelection();
 
-        }else if(base==kOk&&!videoLoading&&
+        }else if((base==kOk||base==kRed)&&!videoLoading&&
                  !videoEntries.empty()){
             const auto entry=videoEntries[videoSelected];
 
             if(entry.directory){
-                if(videoBrowser.Enter(entry)){
+                if(base==kOk&&videoBrowser.Enter(entry)){
                     videoSelected=0;
                     videoFirst=0;
                     videoNotice.clear();
@@ -3686,6 +3686,7 @@ private:
                 if(videoBrowser.PlaybackPath(entry,uri)){
                     SuiteMediaPlayerV1 request;
                     request.command=1;
+                    request.value=base==kRed?-1:0;
 
                     std::string playbackTitle=
                         entry.metadata.title.empty()
@@ -12492,6 +12493,7 @@ class cPluginSuiteOsd final : public cPlugin {
                     isyslog("SUITEOSD_MPAPI STOP_REJECTED foreign_or_inactive_session");
                     return;
                 }
+                request.session=mediaOwnedSession;
             }
         }
 
@@ -12518,7 +12520,17 @@ class cPluginSuiteOsd final : public cPlugin {
                 std::chrono::seconds(15);
         }
 
-        const bool handled=suiteosd::MediaPlayerCall(request);
+        bool upstream=false;
+        const bool handled=suiteosd::MediaPlayerCall(request,&upstream);
+
+        // Upstream names the session in the reply. Bind it now: an immediate
+        // failure may produce only the idle event.
+        if(request.command==1 && upstream && handled &&
+           request.result==0 && request.session){
+            std::lock_guard<std::mutex> lock(mediaEventMutex);
+            if(mediaAwaitingSession)
+                acquireMediaSession(request.session);
+        }
 
         if(request.command==1 &&
            (!handled || request.result!=0)){
@@ -12539,26 +12551,28 @@ class cPluginSuiteOsd final : public cPlugin {
     }
 
 
-    NativeHomeCache nativeHome;
-public:
-    bool Service(const char *id,void *data) override {
-        // Both provider notifications are dispatched by the VDR main thread.
-        if(id&&std::strcmp(id,"MediaPlayer-Bookmark-v1.0")==0){
-            if(!data)return true;
-            if(videoBookmark.accept(data)){
-                videoBookmarkDirty=true;
-                isyslog("SUITEOSD_MPAPI BOOKMARK_ACCEPTED");
-            }
-            return true;
+    // Caller holds mediaEventMutex.
+    void acquireMediaSession(uint32_t session)
+    {
+        mediaOwnedSession=session;
+        ownedPosition={};
+
+        if(videoBrowserReturn.pending){
+            videoBookmark.begin(mediaOwnedSession);
+            videoBookmarkDirty=false;
+            videoBrowserReturn.session=mediaOwnedSession;
+            videoBrowserReturn.completed=false;
         }
-        if(id&&std::strcmp(id,"MediaPlayer-Event-v1.0")==0){
-            if(data){
-                uint32_t size=0;
-                std::memcpy(&size,data,sizeof(size));
-                if(size!=sizeof(SuiteMediaPlayerV1))
-                    return false;
-                std::lock_guard<std::mutex> lock(mediaEventMutex);
-                std::memcpy(&mediaEvent,data,sizeof(mediaEvent));
+        mediaAwaitingSession=false;
+
+        isyslog(
+            "SUITEOSD_MPAPI SESSION_ACQUIRED session=%u",
+            mediaOwnedSession);
+    }
+
+    // endReason is 0 for the legacy provider, which cannot tell.
+    void handleMediaEvent(uint32_t endReason,int32_t endPositionMs)
+    {
                 ++mediaEventCount;
 
                 if(mediaAwaitingSession &&
@@ -12568,20 +12582,7 @@ public:
                    mediaEvent.uri[0]!='\0' &&
                    mediaEvent.uri==mediaExpectedUri){
 
-                    mediaOwnedSession=mediaEvent.session;
-                    ownedPosition={};
-
-                    if(videoBrowserReturn.pending){
-                        videoBookmark.begin(mediaOwnedSession);
-                        videoBookmarkDirty=false;
-                        videoBrowserReturn.session=mediaOwnedSession;
-                        videoBrowserReturn.completed=false;
-                    }
-                    mediaAwaitingSession=false;
-
-                    isyslog(
-                        "SUITEOSD_MPAPI SESSION_ACQUIRED session=%u",
-                        mediaOwnedSession);
+                    acquireMediaSession(mediaEvent.session);
                 }
 
                 // Idle events may reset both counters. Never infer EOF from idle.
@@ -12595,8 +12596,15 @@ public:
                    mediaEvent.state==0){
 
                     isyslog(
-                        "SUITEOSD_MPAPI SESSION_ENDED session=%u",
-                        mediaOwnedSession);
+                        "SUITEOSD_MPAPI SESSION_ENDED session=%u reason=%u end_ms=%d",
+                        mediaOwnedSession,endReason,endPositionMs);
+
+                    if(endReason){
+                        ownedPosition.finish(endReason==suiteosd::kMediaEndFinished,
+                            endReason==suiteosd::kMediaEndFailed,endPositionMs);
+                        if(endReason==suiteosd::kMediaEndFailed)
+                            Skins.QueueMessage(mtWarning,"MediaPlayer: Wiedergabefehler");
+                    }
 
                     if(videoBrowserReturn.pending &&
                        videoBrowserReturn.session==mediaOwnedSession){
@@ -12607,6 +12615,46 @@ public:
                     mediaExpectedUri.fill(0);
                     mediaOwnedSession=0;
                 }
+    }
+
+    NativeHomeCache nativeHome;
+public:
+    bool Service(const char *id,void *data) override {
+        // Both provider notifications are dispatched by the VDR main thread.
+        if(id&&std::strcmp(id,"MediaPlayer-Bookmark-v1.0")==0){
+            if(!data)return true;
+            if(videoBookmark.accept(data)){
+                videoBookmarkDirty=true;
+                isyslog("SUITEOSD_MPAPI BOOKMARK_ACCEPTED");
+            }
+            return true;
+        }
+        if(id&&std::strcmp(id,"Mediaplayer-Event-v1.0")==0){
+            if(data){
+                uint32_t size=0;
+                std::memcpy(&size,data,sizeof(size));
+                if(size!=sizeof(MediaplayerServiceV1))
+                    return false;
+                MediaplayerServiceV1 event;
+                std::memcpy(&event,data,sizeof(event));
+                std::lock_guard<std::mutex> lock(mediaEventMutex);
+                mediaEvent=SuiteMediaPlayerV1{};
+                suiteosd::MediaPlayerFromUpstream(event,mediaEvent);
+                handleMediaEvent(event.state==0?event.endReason:0,event.endPositionMs);
+            }
+            return true;
+        }
+        if(id&&std::strcmp(id,"MediaPlayer-Event-v1.0")==0){
+            if(data){
+                uint32_t size=0;
+                std::memcpy(&size,data,sizeof(size));
+                if(size!=sizeof(SuiteMediaPlayerV1))
+                    return false;
+                SuiteMediaPlayerV1 event;
+                std::memcpy(&event,data,sizeof(event));
+                std::lock_guard<std::mutex> lock(mediaEventMutex);
+                mediaEvent=event;
+                handleMediaEvent(0,0);
             }
             return true;
         }

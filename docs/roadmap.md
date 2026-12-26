@@ -808,3 +808,7 @@ Offen bleibt die verlässliche Quelle für die Stopposition. Der native EventKey
 ### MP.7d/e – Bookmark-Ereignis für lokale Filme
 
 vaapivideo ef967c2 auf yaVDR gebaut, API-Marker und MP7_BOOKMARK_EVENT bestanden, keine Installation. SuiteOSD edfd2aa ebenfalls gebaut. MP.7e übernimmt die einmalige native Bookmark-Entscheidung für die zugeordnete Rückkehr, auch nach Idle. Null entfernt die vorläufige Anzeige ohne EOF zu behaupten. Datei, Profil und Fortschrittskontext werden beim Anzeigen geprüft. Kein Status-Polling. MP7_BOOKMARK_RETURN lokal bestanden. Beide Plugins zusammen am TV noch zu prüfen. Keine dauerhafte kontoabhängige Synchronisierung lokaler Dateien über Core/SSE.
+
+### MP.7f – Upstream-Mediaplayer 1.13.0
+
+SuiteOSD nutzt Mediaplayer-Control-v1.0 / Mediaplayer-Event-v1.0 (9388 Bytes) und fällt auf die 1.12.x-API zurück. Session aus der Play-Antwort, Endgrund und Endposition aus dem Abschlussereignis, Titel über label, Stop mit onlySession, Rot startet von Anfang an. Die Fork-Patches für Titel (7388721) und Bookmark (ef967c2) werden mit 1.13.0 nicht mehr benötigt; keine Upstream-Patches offen. MP7_UPSTREAM_API lokal bestanden. Build unter VDR 2.8.4 und TV-Abnahme offen. Offen bleiben: kontoabhängige Synchronisierung lokaler Videos über Core/SSE, Weiterschauen für die Videothek, Kennzeichnung vollständig gesehener Dateien.
