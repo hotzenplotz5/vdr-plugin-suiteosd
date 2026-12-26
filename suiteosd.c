@@ -2177,7 +2177,7 @@ private:
 
 
     struct VideoMetadataRead {
-        std::chrono::steady_clock::time_point cachedAt{};
+        std::chrono::steady_clock::time_point cachedAt{},attemptedAt{};
         unsigned long generation=0,profile=0;
         NativeHomeCache::ArtworkEpoch epoch=0;
         std::string key;
@@ -2409,8 +2409,7 @@ private:
     suiteosd::DispatchFuture<VideoCastRead> videoCastJob;
     std::map<std::string,VideoCastRead> videoCastCache;
     suiteosd::CreditNavigation videoCastNav;
-    unsigned long videoProfileRevision=0,videoRecordingRevision=0;
-    NativeHomeCache::ArtworkEpoch videoArtworkEpoch=0;
+    suiteosd::VideoMetadataScope videoMetadataScope;
     std::shared_ptr<std::atomic<bool>> videoMetadataCancel=std::make_shared<std::atomic<bool>>(false);
 
     void retireVideoMetadata(){
@@ -2422,10 +2421,9 @@ private:
     }
     bool syncVideoMetadataScope(){
         const auto profile=gProfileRevision.load();
-        const auto recordings=nativeHome.recordingRevision();
         const auto epoch=nativeHome.privateArtwork.epoch();
-        if(videoProfileRevision==profile&&videoRecordingRevision==recordings&&videoArtworkEpoch==epoch)return false;
-        videoProfileRevision=profile;videoRecordingRevision=recordings;videoArtworkEpoch=epoch;
+        if(!videoMetadataScope.update(profile,epoch))return false;
+        suiteosd::homeTrace("video_metadata_scope_changed");
         retireVideoMetadata();
         videoMetadataCache.clear();videoCastCache.clear();videoBackdrop={};
         videoCastNav.Close();
@@ -2448,7 +2446,7 @@ private:
         const auto key=videoMetadataKey(entry);
         const auto it=videoMetadataCache.find(key);
 
-        if(it==videoMetadataCache.end() || !videoMetadataFresh(it->second) ||
+        if(it==videoMetadataCache.end() || !videoMatchFresh(it->second) ||
            !it->second.ok ||
            it->second.result.status!="matched")
             return;
@@ -2469,8 +2467,8 @@ private:
         const int portraitWidth=std::clamp(X(88),1,256);
         const int portraitHeight=std::clamp(Y(126),1,384);
         const auto generation=videoGeneration;
-        const auto cacheEpoch=videoArtworkEpoch;
-        const auto profileRevision=videoProfileRevision;
+        const auto cacheEpoch=videoMetadataScope.artworkEpoch;
+        const auto profileRevision=videoMetadataScope.profile;
         auto *cache=&nativeHome;
 
         videoCastJob=suiteosd::dispatchAsync(
@@ -2597,7 +2595,7 @@ private:
 
         const auto it=videoMetadataCache.find(key);
 
-        if(it==videoMetadataCache.end() || !videoMetadataFresh(it->second) ||
+        if(it==videoMetadataCache.end() || !videoMatchFresh(it->second) ||
            !it->second.ok ||
            it->second.result.status!="matched")
             return;
@@ -2625,8 +2623,8 @@ private:
         const int backdropHeight=
             std::clamp(Y(900),1,2160);
 
-        const auto profileRevision=videoProfileRevision;
-        const auto cacheEpoch=videoArtworkEpoch;
+        const auto profileRevision=videoMetadataScope.profile;
+        const auto cacheEpoch=videoMetadataScope.artworkEpoch;
         auto *cache=&nativeHome;
         videoBackdropJob=suiteosd::dispatchAsync(
             "video_backdrop_submit",
@@ -2715,24 +2713,9 @@ private:
         return &videoBackdrop.image;
     }
 
-    static bool videoMetadataFresh(
-        const VideoMetadataRead &read)
-    {
-        const auto age=
-            std::chrono::steady_clock::now()-
-            read.cachedAt;
-
-        if(!read.ok)
-            return age<std::chrono::seconds(30);
-
-        if(read.result.status!="matched")
-            return age<std::chrono::minutes(5);
-
-        if(!read.posterDeferred && !read.result.movie.posterReference.empty() &&
-           !read.poster.valid())
-            return age<std::chrono::seconds(30);
-
-        return age<std::chrono::minutes(30);
+    static bool videoMatchFresh(const VideoMetadataRead &read){
+        return read.ok && read.result.status=="matched" &&
+            std::chrono::steady_clock::now()-read.cachedAt<std::chrono::minutes(30);
     }
 
     void scheduleVideoMetadata()
@@ -2746,6 +2729,7 @@ private:
             continue;
 
         int candidate=-1;
+        auto work=suiteosd::VideoMetadataWork::Resolve;
 
         const auto consider=[&](int i){
             if(candidate>=0 || i<0 ||
@@ -2770,15 +2754,15 @@ private:
             const auto cached=videoMetadataCache.find(key);
 
             if(cached!=videoMetadataCache.end()){
-                if(videoMetadataFresh(cached->second)){
-                    if(!cached->second.posterDeferred ||
-                       !suiteosd::VideoPosterNeeded(videoGrid,videoDetails,i==videoSelected))
-                        return;
-                    candidate=i;
-                    return;
-                }
-
-                videoMetadataCache.erase(cached);
+                const auto &read=cached->second;
+                const auto now=std::chrono::steady_clock::now();
+                work=suiteosd::NextVideoMetadataWork(read.ok,read.result.status=="matched",
+                    !read.result.movie.posterReference.empty(),read.poster.valid(),read.posterDeferred,
+                    suiteosd::VideoPosterNeeded(videoGrid,videoDetails,i==videoSelected),
+                    now-read.cachedAt,now-read.attemptedAt);
+                if(work==suiteosd::VideoMetadataWork::None)return;
+            }else{
+                work=suiteosd::VideoMetadataWork::Resolve;
             }
 
             candidate=i;
@@ -2793,11 +2777,10 @@ private:
         if(candidate<0)
             return;
 
-        if(!makeVideoMetadataCacheRoom())
-            return;
-
         const auto entry=videoEntries[candidate];
         const auto key=videoMetadataKey(entry);
+        if(!videoMetadataCache.count(key)&&!makeVideoMetadataCacheRoom())
+            return;
         const auto generation=videoGeneration;
 
         const std::string origin=gCoreUrl;
@@ -2805,15 +2788,15 @@ private:
         const int posterWidth=std::clamp(X(350),1,768);
         const int posterHeight=std::clamp(Y(525),1,768);
 
-        const auto profileRevision=videoProfileRevision;
-        const auto cacheEpoch=videoArtworkEpoch;
+        const auto profileRevision=videoMetadataScope.profile;
+        const auto cacheEpoch=videoMetadataScope.artworkEpoch;
         const bool wantPoster=suiteosd::VideoPosterNeeded(videoGrid,videoDetails,candidate==videoSelected);
         // Keep the title visible during promotion. No pixels or cast are copied.
         suiteosd::CoreMovieResolution prior;
         std::string priorScope;
         std::chrono::steady_clock::time_point priorTime{};
         const auto previous=videoMetadataCache.find(key);
-        if(previous!=videoMetadataCache.end() && previous->second.posterDeferred){
+        if(previous!=videoMetadataCache.end() && work==suiteosd::VideoMetadataWork::Poster){
             prior=previous->second.result;
             priorScope=previous->second.credentialScope;
             priorTime=previous->second.cachedAt;
@@ -2856,6 +2839,8 @@ private:
                             cache->denyMovieArtwork(cacheEpoch);
                         if(!cache->privateArtwork.current(cacheEpoch))return read;
                         read.ok=status.ok;
+                        if(read.ok)cache->privateArtwork.authorized(cacheEpoch);
+                        read.cachedAt=std::chrono::steady_clock::now();
                     }
 
                     if(read.ok && read.result.status=="matched" &&
@@ -2914,15 +2899,53 @@ private:
                         read.poster.valid()?1:0);
 
                     const auto key=read.key;
+                    read.attemptedAt=std::chrono::steady_clock::now();
                     if(read.cachedAt==std::chrono::steady_clock::time_point{})
-                        read.cachedAt=std::chrono::steady_clock::now();
+                        read.cachedAt=read.attemptedAt;
 
                     if(!visibleVideoKeys().count(key))continue;
-                    videoMetadataCache.erase(key);
-                    if(makeVideoMetadataCacheRoom(videoRasterBytes(read.poster))){
-                        videoMetadataCache[key]=std::move(read);
-                        changed.insert(key);
+                    auto old=videoMetadataCache.find(key);
+                    bool paint=read.ok&&read.result.status=="matched";
+                    if(old!=videoMetadataCache.end()){
+                        auto &previous=old->second;
+                        const bool sameScope=!read.credentialScope.empty()&&
+                            read.credentialScope==previous.credentialScope;
+                        if(!read.ok&&previous.ok&&sameScope){
+                            // A transient refresh failure must not blank a still
+                            // authorized view. The retry clock is independent.
+                            previous.attemptedAt=read.attemptedAt;
+                            continue;
+                        }
+                        const auto &a=previous.result.movie;
+                        const auto &b=read.result.movie;
+                        const bool oldMatch=previous.ok&&previous.result.status=="matched";
+                        const bool newMatch=read.ok&&read.result.status=="matched";
+                        const bool sameMovie=sameScope&&oldMatch&&newMatch&&
+                            a.externalNamespace==b.externalNamespace&&a.externalId==b.externalId;
+                        const bool samePoster=sameMovie&&a.posterReference==b.posterReference;
+                        if(samePoster&&previous.poster.valid()&&!read.poster.valid()){
+                            // Same newly confirmed reference: keep the current
+                            // visible raster on a failed or deferred fetch.
+                            read.poster=std::move(previous.poster);
+                            read.posterDeferred=false;
+                            paint=a.title!=b.title||a.originalTitle!=b.originalTitle||
+                                a.overview!=b.overview||a.releaseDate!=b.releaseDate||
+                                a.backdropReference!=b.backdropReference;
+                        }else{
+                            paint=oldMatch!=newMatch||
+                                (oldMatch&&newMatch&&(!sameMovie||a.title!=b.title||
+                                a.originalTitle!=b.originalTitle||a.overview!=b.overview||
+                                a.releaseDate!=b.releaseDate||a.backdropReference!=b.backdropReference))||
+                                previous.poster.width!=read.poster.width||
+                                previous.poster.height!=read.poster.height||
+                                previous.poster.argb!=read.poster.argb;
+                        }
+                        videoMetadataCache.erase(old);
                     }
+                    if(makeVideoMetadataCacheRoom(videoRasterBytes(read.poster)))
+                        videoMetadataCache[key]=std::move(read);
+                    else paint=true;
+                    if(paint)changed.insert(key);
                 }
             }catch(...){
                 esyslog(
@@ -2954,8 +2977,7 @@ private:
         const auto it=videoMetadataCache.find(
             videoMetadataKey(entry));
 
-        if(it==videoMetadataCache.end() || !videoMetadataFresh(it->second) ||
-           !it->second.ok ||
+        if(it==videoMetadataCache.end() || !it->second.ok ||
            it->second.result.status!="matched")
             return nullptr;
 
@@ -2971,8 +2993,7 @@ private:
         const auto it=videoMetadataCache.find(
             videoMetadataKey(entry));
 
-        if(it==videoMetadataCache.end() || !videoMetadataFresh(it->second) ||
-           !it->second.poster.valid())
+        if(it==videoMetadataCache.end() || !it->second.poster.valid())
             return nullptr;
 
         return &it->second.poster;

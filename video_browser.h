@@ -117,6 +117,36 @@ inline bool ReuseVideoViewMatch(const std::string &priorScope,
            age < std::chrono::minutes(30);
 }
 
+// The local file candidate view is not a recording-SSE projection.
+// Recording revisions (including the reconnect hello) are intentionally absent.
+struct VideoMetadataScope {
+    unsigned long profile=0;
+    std::uint64_t artworkEpoch=0;
+    bool update(unsigned long nextProfile,std::uint64_t nextEpoch){
+        if(profile==nextProfile && artworkEpoch==nextEpoch)return false;
+        profile=nextProfile;artworkEpoch=nextEpoch;
+        return true;
+    }
+};
+
+enum class VideoMetadataWork { None, Resolve, Poster };
+
+// A missing raster has a short retry interval, not a short metadata lifetime.
+// Retained results are scoped to this open view; actual resolver reuse still
+// requires ReuseVideoViewMatch (credential equality and a fresh match).
+inline VideoMetadataWork NextVideoMetadataWork(bool ok,bool matched,bool hasReference,
+    bool hasPoster,bool deferred,bool wantPoster,
+    std::chrono::steady_clock::duration matchAge,
+    std::chrono::steady_clock::duration attemptAge){
+    using namespace std::chrono;
+    if(!ok)return attemptAge>=seconds(30)?VideoMetadataWork::Resolve:VideoMetadataWork::None;
+    if(matchAge>=(matched?minutes(30):minutes(5)))
+        return attemptAge>=seconds(30)?VideoMetadataWork::Resolve:VideoMetadataWork::None;
+    if(matched&&hasReference&&!hasPoster&&wantPoster&&(deferred||attemptAge>=seconds(30)))
+        return VideoMetadataWork::Poster;
+    return VideoMetadataWork::None;
+}
+
 struct VideoEntry {
     video_fs::path path;
     std::string title;

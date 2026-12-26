@@ -949,3 +949,11 @@ Regression: mehrere Bookmarks, erneute Metadaten/Kartenzeichnung,
 SSE-Scopewechsel, EOF/Entfernung, alte Dauer unbekannt, Legacy-Fallback.
 TV-Abnahme offen: mindestens 60–90 s warten, OK/Rot, Grid/Liste/Detail,
 Stop und erneutes Öffnen; keine fremden Bookmarks für QA verändern.
+
+### MP7 – Folgekorrektur Cover-Refresh
+
+Siehe NP.4c / MP7 in roadmap-native-performance-parity.md: Recording-SSE
+nicht als globale Filmkandidaten-Invalidierung behandeln, fehlende Poster
+separat wiederholen, bestätigte Daten beim Refresh sichtbar belassen und
+identische Readbacks nicht neu zeichnen. Native Bookmark-Funktion
+unverändert. Kein VAAPI-/Core-Update für diese Folgekorrektur nötig.

@@ -80,6 +80,36 @@ int main()
     assert(std::string(suiteosd::VideoPlaybackHint(false,false))=="OK: Abspielen");
     wire.count=6; snapshot.replace(true,wire); assert(!snapshot.available());
     snapshot.replace(false,wire); assert(!snapshot.available());
+    // Stable video view across normal Recording SSE hello/update/reconnect.
+    suiteosd::VideoMetadataScope scope;
+    assert(scope.update(5,11));
+    assert(!scope.update(5,11)); // recording revision may have changed
+    assert(scope.update(5,12));  // explicit artwork revocation / epoch change
+    assert(scope.update(6,12));  // profile changed
+    using namespace std::chrono;
+    using Work=suiteosd::VideoMetadataWork;
+    using suiteosd::NextVideoMetadataWork;
+    // At 30, 60 and 90 seconds a resolved cover requires no work.
+    for(int age:{30,60,90}){
+        assert(NextVideoMetadataWork(true,true,true,true,false,true,
+            seconds(age),seconds(age))==Work::None);
+        // Missing cover retries only the raster, not the movie match.
+        assert(NextVideoMetadataWork(true,true,true,false,false,true,
+            seconds(age),seconds(30))==Work::Poster);
+        assert(NextVideoMetadataWork(true,true,true,false,false,false,
+            seconds(age),seconds(30))==Work::None);
+    }
+    assert(NextVideoMetadataWork(true,true,true,false,true,true,seconds(1),seconds(1))==Work::Poster);
+    assert(NextVideoMetadataWork(true,true,true,false,false,true,seconds(60),seconds(29))==Work::None);
+    assert(NextVideoMetadataWork(true,true,true,true,false,true,minutes(30),minutes(30))==Work::Resolve);
+    assert(NextVideoMetadataWork(true,true,true,true,false,true,minutes(31),seconds(1))==Work::None);
+    assert(NextVideoMetadataWork(true,false,false,false,false,true,minutes(5),minutes(5))==Work::Resolve);
+    assert(NextVideoMetadataWork(false,false,false,false,false,true,seconds(30),seconds(30))==Work::Resolve);
+    assert(NextVideoMetadataWork(false,false,false,false,false,true,seconds(29),seconds(29))==Work::None);
+    assert(suiteosd::ReuseVideoViewMatch("scope","scope","matched",seconds(90)));
+    assert(!suiteosd::ReuseVideoViewMatch("scope","other","matched",seconds(90)));
+    assert(!suiteosd::ReuseVideoViewMatch("scope","scope","matched",minutes(30)));
+    std::cout<<"VIDEO_COVER_REFRESH=PASS\n";
     std::cout<<"MP7_BOOKMARK_REFRESH=PASS\n";
     std::cout<<"MP7_UPSTREAM_API=PASS\n";
 }

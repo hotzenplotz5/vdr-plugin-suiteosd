@@ -128,3 +128,30 @@ Tests, Plugin-Build und Installation erfolgreich. VDR neu gestartet, Core unver�
 - Lokaler Cache-Regressionstest bestanden. Bestehende HTTP-/SSE-Tests und Plugin-Build auf yaVDR noch zu bestätigen. Keine produktiven Zugangsdaten geändert. Kein realer Netzausfall simuliert.
 
 NP.5c am 25.12.2026 auf yaVDR: Cache-, HTTP-/SSE-, Credential- und Browser-Tests bestanden. make meldete keinen Neubau. Keine produktive Netzunterbrechung durchgeführt.
+
+### NP.4c / MP7 – Kein pauschales Cover-Neuladen im geöffneten Raster
+
+- TV-Befund: nach etwa 30–60 s erneutes Laden der Videothek-Cover und
+  Metadaten. Der Code invalidierte das gesamte lokale Film-Working-Set
+  bei jeder Recording-SSE-Revision (auch Reconnect/Hello); der kurze
+  Poster-Retry löschte außerdem den bereits autorisierten Titel-Match.
+- Recording-SSE-Projektionen bleiben separat invalidiert. Die lokale
+  Videothek behält ihr Working-Set bei unverändertem Profil und
+  Artwork-Epoch; explizite Denials, Profilwechsel und echte Epoch-Wechsel
+  verwerfen weiterhin Raster und Jobs. Lokale Dateischlüssel und
+  Speichergrenzen unverändert. Kein neuer Cache oder Core-Endpunkt.
+- Fehlende sichtbare Poster separat nach 30 s versuchen; den Match unter
+  der bisherigen Credential-/30-min-Grenze wiederverwenden. Fehlende
+  Matches nach 5 min, erfolgreiche Matches nach 30 min erneut prüfen;
+  fehlgeschlagene Refreshs mit identischem Credential-Scope behalten
+  die letzte erfolgreiche Anzeige im geöffneten View. Kein erneutes
+  Abrufen oder Dekodieren erfolgreicher Cover bei normalen SSE-Updates.
+- Beim autorisierten Refresh bleibt ein vorhandenes Raster derselben
+  exakten Kandidatenreferenz während des Abrufs und bei transientem
+  Fehlschlag sichtbar. Geänderte Referenzen werden nicht übernommen;
+  unveränderte Readbacks lösen keine neue Kachelzeichnung aus.
+  Keine Ausweitung über das Schließen hinaus; HTTP-Cache-Control und
+  erneute Autorisierung bleiben unverändert.
+- Regression VIDEO_COVER_REFRESH: 30/60/90 s, fehlendes/deferred Poster,
+  Retry- und Match-Fristen, Credential- und Epoch-Wechsel.
+  Vollständiger Build/TV-Abnahme offen.
