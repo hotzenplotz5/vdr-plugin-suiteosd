@@ -854,3 +854,29 @@ Review von c07eef5 und vaapivideo 6271a59: Claude fand keinen Produktfehler;
 unabhaengige Teiltests bestanden. Vollbuild, Paketinstallation und echte
 VDR-/TV-Abnahme NOT_VERIFIED. Optische/akustische Qualitaet, HDR-Ausgabe,
 image-nex, mp3-DVD-LPCM24 und SuiteOSD-Navigation bleiben MANUAL_REQUIRED.
+
+### MP.7 QA – yaVDR-Journal und Korrektur (26.12.2026)
+
+Realer Paketbau, Installation, MPSTATUS/Event-Empfang, zwei Kanalwechsel und
+Videostart PASS (072fff5cc055 / 837084b30b22). Pause-Abnahme abgebrochen:
+HITK Pause wurde quittiert, danach neuer Timer 4 mit Flags 11 (Sofortaufnahme,
+Recording), MediaPlayer-Endgrund Interrupted (4), Position 4640 ms und natives
+Replay=1. Das passt zum VDR-2.8.4-Dispatch in vdr.c (kPause/kPlayPause ohne
+Control bzw. mit Menü kann PauseLiveVideo auslösen); der exakte Menü-/Control-
+Zustand zur fraglichen Millisekunde ist nicht belegt. Upstream cVaapiControl
+verarbeitet kPause/kDown korrekt, wenn die Taste diesen Control erreicht.
+
+QA verwendet jetzt ausschließlich sitzungsgebundenes MCTL (Pause, Resume,
+relativer Seek und Stop) für den MediaPlayer, ohne HITK-Fallback. 900 bestätigt
+nur die Warteschlange; MPSTATUS prüft tatsächliche Zustands-/Positionsänderungen
+und den Stop-Endgrund Command (3). Interrupted (4) ohne Entry-Fehler bedeutet
+unvollständige Abnahme, SKIP mit Nichtnull-Exit 3 (vorherige FAIL bleiben FAIL);
+ein Entry-Fehler bleibt FAIL. Aufnahmeschutz/Unterbrechung beendet weitere
+Bedienaktionen und erhält die Testmedien. Keine Timeränderung, kein Stop eines
+fremden Replays und keine Kanalrestauration bei Unterbrechung. Normale
+VDR-Timeshift-Bedienung wird nicht verändert. MCTL muss vor --run vorhanden sein.
+
+20 Python-Regressionen einschließlich Sessionwechsel zwischen Status und
+Command, interrupted mit REPLAY=1, Entry-Fehler, fehlendem MCTL und Verbot
+globaler HITK; QA_SHELL und ROLLBACK lokal PASS. Erneute Paketinstallation und
+Laufzeitprüfung mit MCTL auf yaVDR offen; keine Aussage zur TV-/Tonqualität.

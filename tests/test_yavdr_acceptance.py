@@ -2,7 +2,7 @@ import os, sys, unittest, subprocess
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
-from yavdr_acceptance import Abort, Acceptance, svdrpsend
+from yavdr_acceptance import Abort, Acceptance, Interrupted, svdrpsend
 
 
 class FakeVdr:
@@ -34,13 +34,18 @@ class FakeVdr:
                 self.channel = self.channel + 1 if a[1] == "+" else int(a[1])
             return 250, f"{self.channel} Test"
         if a[0] == "HITK":
-            key = a[1]
-            self.keys.append(key)
-            self.state = {"Pause": 3, "Play": 2}.get(key, self.state)
-            self.position += {"Right": 10000, "Yellow": 60000}.get(key, 0)
-            if key == "Stop":
-                self.state, self.bookmarks[self.path], self.reason = 0, self.position, 2
-            return 250, "Key accepted"
+            raise AssertionError("Global HITK must never be used")
+        if a[1:3] == ("vaapivideo", "MCTL"):
+            self.keys.append(a[3:])
+            if int(a[3]) != self.session or not self.state:
+                return 550, "Other session"
+            action = a[4]
+            self.state = {"pause": 3, "resume": 2}.get(action, self.state)
+            if action == "seek":
+                self.position += int(a[5])
+            if action == "stop":
+                self.state, self.bookmarks[self.path], self.reason = 0, self.position, 3
+            return 900, "Media command queued"
         if a[1:3] == ("vaapivideo", "PLAY"):
             self.path = "/foreign" if self.foreign_start else a[3]
             self.session, self.state, self.events = self.session + 1, 2, self.events + 1
@@ -71,6 +76,51 @@ class AcceptanceTest(unittest.TestCase):
         self.assertEqual(self.failed(t), [])
         self.assertEqual(vdr.bookmarks, {})
 
+    def test_video_only_session_control(self):
+        vdr, t = make()
+        t.video("/x/video.mkv")
+        self.assertEqual(vdr.keys, [("1", "pause"), ("1", "resume"), ("1", "seek", "10000")])
+
+    def test_interrupted_replay_does_not_wait_or_touch_recording(self):
+        vdr, t = make()
+        t.play("/x/v", "v")
+        vdr.state, vdr.reason, vdr.replay = 0, 4, 1
+        with self.assertRaises(Interrupted):
+            t.wait_own(lambda s: s["STATE"] == 3, 5)
+        self.assertEqual(vdr.now, 0)
+        vdr.timers = (250, "4 11:9:x")
+        with self.assertRaises(Interrupted):
+            t.cleanup("/must-not-delete")
+        self.assertEqual(vdr.keys, [])
+        self.assertEqual(t.results[-1], ("SKIP", "cleanup"))
+
+    def test_interrupted_entry_error_is_failure(self):
+        vdr, t = make()
+        t.play("/x/v", "v")
+        vdr.state, vdr.reason, vdr.entry_error = 0, 4, 1
+        with self.assertRaises(Abort) as error:
+            t.wait_own(lambda s: False, 5)
+        self.assertNotIsInstance(error.exception, Interrupted)
+
+    def test_session_replaced_between_read_and_command(self):
+        vdr, t = make()
+        t.play("/x/v", "v")
+        def race(*args):
+            if args[1:3] == ("vaapivideo", "MCTL"):
+                vdr.session += 1
+            return vdr.svdrp(*args)
+        t.svdrp = race
+        self.assertFalse(t.control("pause"))
+        self.assertEqual(vdr.state, 2)
+        self.assertEqual(vdr.keys, [("1", "pause")])
+
+    def test_missing_control_rejected(self):
+        vdr, t = make()
+        t.svdrp = lambda *a: (504, "Unknown command")
+        with self.assertRaises(Abort):
+            t.require_control()
+        self.assertEqual(vdr.keys, [])
+
     def test_bookmark_flow_frees_slot(self):
         vdr, t = make()
         vdr.length = 100000
@@ -89,7 +139,7 @@ class AcceptanceTest(unittest.TestCase):
 
     def test_no_keys_without_own_session(self):
         vdr, t = make()
-        self.assertFalse(t.key("Stop"))
+        self.assertFalse(t.control("stop"))
         vdr.state, vdr.session, t.session = 2, 5, 4
         t.path = vdr.path = "/x/v"
         t.stop_own()
@@ -120,7 +170,7 @@ class AcceptanceTest(unittest.TestCase):
         with self.assertRaises(Abort):
             t.play("/x/v", "v")
         self.assertEqual(t.session, 0)
-        self.assertFalse(t.key("Stop"))
+        self.assertFalse(t.control("stop"))
         self.assertEqual(vdr.keys, [])
 
     def test_risk_after_start_blocks_key_and_restore(self):
@@ -128,7 +178,7 @@ class AcceptanceTest(unittest.TestCase):
         t.play("/x/v", "v")
         vdr.timers = (250, "1 9:1:x")
         with self.assertRaises(Abort):
-            t.key("Stop")
+            t.control("stop")
         t.original_channel, t.last_channel = "1", "2"
         with self.assertRaises(Abort):
             t.restore_channel()

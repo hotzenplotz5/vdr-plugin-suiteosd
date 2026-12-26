@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
 """Integrationsabnahme vaapivideo 1.13.0 + SuiteOSD auf yaVDR.
 
-Nur vorhandene Schnittstellen: svdrpsend (CHAN, HITK, LSTT, NEXT, PLUG),
-PLUG vaapivideo PLAY/STAT, PLUG suiteosd MPSTATUS, /proc und journalctl.
+Nur vorhandene Schnittstellen: svdrpsend (CHAN, LSTT, NEXT, PLUG),
+PLUG vaapivideo PLAY/STAT/MCTL, PLUG suiteosd MPSTATUS, /proc und journalctl.
 Ohne --run wird nur gelesen. Aufnahmen werden nie angefasst.
 """
 import argparse, os, re, shutil, signal, subprocess, sys, tempfile, time
 
 MARGIN = 900  # s Abstand zum naechsten Timer
 IDLE, OPENING, PLAYING, PAUSED = 0, 1, 2, 3
-FINISHED, VIEWER = 1, 2
+FINISHED, COMMAND, INTERRUPTED = 1, 3, 4
 
 
 class Abort(Exception):
     pass
+
+
+class Interrupted(Abort):
+    """Abnahme nicht vollstaendig; keine weiteren Bedienaktionen."""
 
 
 def svdrpsend(*args):
@@ -57,7 +61,9 @@ class Acceptance:
         code, text = self.svdrp("NEXT", "rel")
         if code == 250:
             m = re.match(r"\d+ (-?\d+)", text)
-            if not m or int(m.group(1)) < MARGIN:
+            if not m:
+                return "NEXT Antwort nicht lesbar"
+            if int(m.group(1)) < MARGIN:
                 return "Timer laeuft oder startet in weniger als 15 Minuten"
         elif code != 550 or text.strip() != "No active timers":
             return f"NEXT Code {code}: {text}"
@@ -66,6 +72,8 @@ class Acceptance:
     def guard(self):
         risk = self.recording_risk()
         if risk:
+            if risk in ("Aufnahme laeuft", "Timer laeuft oder startet in weniger als 15 Minuten"):
+                raise Interrupted(risk)
             raise Abort(risk)
 
     # --- Player -------------------------------------------------------
@@ -93,7 +101,14 @@ class Acceptance:
         state = self.status()
         if not self.own(state):
             raise Abort("eigene Sitzung nicht mehr nachweisbar")
+        self.check_interrupted(state)
         return state
+
+    def check_interrupted(self, state):
+        if self.own(state) and state["STATE"] == IDLE and state["END_REASON"] == INTERRUPTED:
+            if state["ENTRY_ERROR"]:
+                raise Abort(f"Unterbrochene Sitzung mit Entry-Fehler {state['ENTRY_ERROR']}")
+            raise Interrupted(f"MediaPlayer-Sitzung {self.session}: interrupted (4), REPLAY={state['REPLAY']}; Ursache nicht sicher")
 
     def wait(self, predicate, timeout):
         end = self.clock() + timeout
@@ -122,6 +137,7 @@ class Acceptance:
             if self.session and not self.own(state):
                 raise Abort("PLAY-Sitzung wurde ersetzt")
             self.session = state["SESSION"]
+            self.check_interrupted(state)
             return state["STATE"] != OPENING
 
         state = self.wait(started, 20)
@@ -133,17 +149,22 @@ class Acceptance:
         self.report("PASS", name + "-start")
         return state
 
-    def key(self, key):
+    def control(self, action, *args):
         self.guard()
         state = self.status()
+        self.check_interrupted(state)
         if state["STATE"] == IDLE or not self.own(state):
             return False
-        return self.svdrp("HITK", key)[0] == 250
+        # The provider rechecks onlySession on the main thread. A successful
+        # queue response is NOT a successful pause/seek/stop.
+        return self.svdrp("PLUG", "vaapivideo", "MCTL", str(self.session),
+                          action, *map(str, args))[0] == 900
 
     def wait_own(self, predicate, timeout):
         def match(state):
             if not self.own(state):
                 raise Abort("Testwiedergabe wurde ersetzt")
+            self.check_interrupted(state)
             return predicate(state)
         return self.wait(match, timeout)
 
@@ -154,8 +175,8 @@ class Acceptance:
                           f"endReason={state['END_REASON']}" if state else "Timeout")
 
     def stop_own(self):
-        if self.session and self.key("Stop"):
-            return self.finish("stop-eigene-sitzung", 10, VIEWER)
+        if self.session and self.control("stop"):
+            return self.finish("stop-eigene-sitzung", 10, COMMAND)
         return False
 
     # --- Phasen -------------------------------------------------------
@@ -170,6 +191,11 @@ class Acceptance:
             raise Abort("Ausgabegeraet nicht bereit")
         self.status()
         self.report("PASS", "mediaplayer-api-status")
+
+    def require_control(self):
+        code, text = self.svdrp("PLUG", "vaapivideo", "HELP", "MCTL")
+        if code != 214 or "MCTL" not in text:
+            raise Abort("Sessiongebundenes MCTL fehlt; kein Fallback auf globale Tasten")
 
     def channel(self):
         code, text = self.svdrp("CHAN")
@@ -213,19 +239,19 @@ class Acceptance:
         if not state or not self.check("video-start", state["STATE"] == PLAYING and state["KIND"] == 1):
             return
         self.check("suiteosd-empfaengt-events", self.status()["EVENTS"] > events)
-        if not self.check("pause-key", self.key("Pause")):
+        if not self.check("pause-command-queued", self.control("pause")):
             return
         paused = self.wait_own(lambda s: s["STATE"] == PAUSED, 5)
         if not self.check("pause", paused is not None):
             return
         self.sleep(2)
         self.check("pause-position-steht", abs(self.own_status()["POSITION_MS"] - paused["POSITION_MS"]) < 1000)
-        if not self.check("resume-key", self.key("Play")):
+        if not self.check("resume-command-queued", self.control("resume")):
             return
         if not self.check("resume", self.wait_own(lambda s: s["STATE"] == PLAYING, 5) is not None):
             return
         before = self.own_status()["POSITION_MS"]
-        if not self.check("seek-key", self.key("Right")):
+        if not self.check("seek-command-queued", self.control("seek", 10000)):
             return
         self.check("seek-plus-10s", self.wait_own(lambda s: s["STATE"] == PLAYING and
                                                  s["POSITION_MS"] >= before + 8000, 8) is not None)
@@ -248,7 +274,7 @@ class Acceptance:
         if not self.play(path, "bookmark", 1):
             return
         for _ in range(4):
-            if not self.check("bookmark-seek", self.key("Right")):
+            if not self.check("bookmark-seek", self.control("seek", 10000)):
                 return
             self.sleep(1)
         saved = self.own_status()["POSITION_MS"]
@@ -260,7 +286,7 @@ class Acceptance:
                            abs(s["POSITION_MS"] - saved) <= 8000, 8)
         self.check("wiederaufnahme-am-bookmark", saved >= 30000 and ok is not None, f"gespeichert={saved}ms")
         # Bis zum Ende: gibt den Bookmark-Platz der Testdatei wieder frei.
-        if not self.check("bookmark-ende-seek", self.key("Yellow")):
+        if not self.check("bookmark-ende-seek", self.control("seek", 60000)):
             return
         self.finish("bookmark-testdatei-zu-ende", 90)
 
@@ -302,6 +328,27 @@ class Acceptance:
         for line in errors[:10]:
             self.out("  LOG " + line)
         self.report("MANUAL_REQUIRED" if errors else "PASS", "journal-fehlerzeilen", str(len(errors)))
+
+    def cleanup(self, directory):
+        try:
+            self.guard()
+            state = self.status()
+            self.check_interrupted(state)
+            if state["STATE"] != IDLE and self.own(state):
+                if state["KIND"] == 1 and not self.allow_bookmarks:
+                    if not self.finish("cleanup-natuerliches-ende", 90):
+                        raise Abort("Video nicht beendet; kein Stop ohne Bookmark-Freigabe")
+                elif not self.stop_own():
+                    raise Abort("Testwiedergabe nicht beendet")
+            self.restore_channel()
+            self.idle()
+        except Interrupted:
+            self.report("SKIP", "cleanup", f"Unterbrochen; Testmedien bleiben: {directory}")
+            raise
+        except (Abort, OSError, subprocess.TimeoutExpired) as error:
+            self.report("FAIL", "cleanup", f"{error}; Testmedien bleiben: {directory}")
+        else:
+            shutil.rmtree(directory)
 
     def manual(self):
         for name in ("live-bild-nach-zapping", "videobild-und-ton", "flac-und-pcm24-hoerbar",
@@ -370,6 +417,7 @@ def main():
             test.report("SKIP", "wiedergabe", "ohne --run")
             test.manual()
             return test.summary()
+        test.require_control()
         test.guard()
         test.idle()
         pid, since = vdr_pid(), time.strftime("%Y-%m-%d %H:%M:%S")
@@ -399,24 +447,19 @@ def main():
             journal = subprocess.run(["journalctl", "-u", "vdr", "--since", since, "--no-pager", "-o", "cat"],
                                      capture_output=True, text=True)
             test.journal_result(journal)
-        finally:
-            try:
-                state = test.status()
-                if state["STATE"] != IDLE and test.own(state):
-                    if state["KIND"] == 1 and not test.allow_bookmarks:
-                        # Stopping a video could displace an existing bookmark.
-                        if not test.finish("cleanup-natuerliches-ende", 90):
-                            raise Abort("Video nicht beendet; kein Stop ohne Bookmark-Freigabe")
-                    elif not test.stop_own():
-                        raise Abort("Testwiedergabe nicht beendet")
-                test.restore_channel()
-                test.idle()
-            except (Abort, OSError, subprocess.TimeoutExpired) as error:
-                test.report("FAIL", "cleanup", f"{error}; Testmedien bleiben: {directory}")
-            else:
-                shutil.rmtree(directory)
+        except Interrupted:
+            test.report("SKIP", "cleanup", f"Unterbrochen; keine Bedienaktion; Testmedien bleiben: {directory}")
+            raise
+        except BaseException:
+            test.cleanup(directory)
+            raise
+        else:
+            test.cleanup(directory)
         test.manual()
         return test.summary()
+    except Interrupted as error:
+        test.report("SKIP", "abbruch", str(error))
+        return test.summary() or 3  # unvollstaendige Abnahme ist niemals Erfolg
     except (Abort, subprocess.TimeoutExpired, OSError) as error:
         test.report("FAIL", "abbruch", str(error))
         test.summary()
