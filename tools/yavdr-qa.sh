@@ -2,6 +2,7 @@
 # Build exact committed sources, optionally install both with verified rollback.
 # INSTALL=1 RUN=1 ./tools/yavdr-qa.sh VV_CHECKOUT OSD_CHECKOUT
 # BOOKMARKS=1 explicitly permits the optional five-slot bookmark test.
+# SUDO_FD_COUNT=1 permits noninteractive sudo only for the read-only FD count.
 set +e; set +u; set +o pipefail
 
 die(){ echo "FAIL $*" >&2; exit 1; }
@@ -26,14 +27,18 @@ find_package(){
 }
 
 installed_plugin(){
-    local package=$1 plugin=$2 f count=0 chosen=
+    local package=$1 plugin=$2 f count=0 chosen= abi listing
+    # Sourcing the helper outside its CLI must also work (ABI may be unset).
+    abi=${ABI:-$(pkg-config --variable=apiversion vdr)}
+    [ -n "$abi" ] || { echo "FAIL PAKET_ABI $package" >&2; return 1; }
+    listing=$(dpkg-query -L "$package") || return 1
     while IFS= read -r f; do
-        case "$f" in */libvdr-"$plugin".so."$ABI")
+        case "$f" in /*/libvdr-"$plugin".so."$abi")
             [ -f "$f" ] || return 1
             chosen=$f; count=$((count+1));;
         esac
-    done < <(dpkg-query -L "$package")
-    [ "$count" = 1 ] || return 1
+    done <<< "$listing"
+    [ "$count" = 1 ] || { echo "FAIL PAKET_BIBLIOTHEK $package Anzahl=$count ABI=$abi" >&2; return 1; }
     printf '%s\n' "$chosen"
 }
 
@@ -74,15 +79,45 @@ backup_package(){
 }
 
 verify_installed(){
-    local deb=$1 package=$2 plugin=$3 version lib
+    local deb=$1 package=$2 plugin=$3 version actual status arch lib
     version=$(dpkg-deb -f "$deb" Version) || return 1
-    [ "$(dpkg-query -W -f='${Status} ${Version}' "$package")" = "install ok installed $version" ] || return 1
+    arch=$(dpkg-deb -f "$deb" Architecture) || return 1
+    matches_package "$deb" "$package" "$version" "$arch" || return 1
+    actual=$(dpkg-query -W -f='${Version}' "$package") || return 1
+    status=$(dpkg-query -W -f='${Status}' "$package") || return 1
+    [ "$actual" = "$version" ] || {
+        echo "FAIL PAKET_VERSION $package expected=$version actual=$actual" >&2; return 1;
+    }
+    [ "$status" = "install ok installed" ] || {
+        echo "FAIL PAKET_STATUS $package $status" >&2; return 1;
+    }
+    [ "$(dpkg-query -W -f='${Architecture}' "$package")" = "$arch" ] || {
+        echo "FAIL PAKET_ARCHITEKTUR $package" >&2; return 1;
+    }
     lib=$(installed_plugin "$package" "$plugin") || return 1
-    same_library "$deb" "$lib"
+    same_library "$deb" "$lib" || {
+        echo "FAIL PAKET_BYTES $package $lib" >&2; return 1;
+    }
+    echo "PASS PAKETIDENTITAET $package $version $lib"
+}
+
+qa_version(){
+    local base=$1 sha=$2 installed=$3
+    # 'v' sorts after every legacy hexadecimal SHA. Nanoseconds order builds
+    # independently of the hash; the installed same-base QA version is a floor.
+    python3 - "$base" "$sha" "$installed" <<'PYVERSION'
+import re, sys, time
+base, sha, installed = sys.argv[1:]
+stamp = time.time_ns()
+previous = re.fullmatch(re.escape(base) + r"\+qa\.v([0-9]+)\.[0-9a-f]{12}", installed)
+if previous:
+    stamp = max(stamp, int(previous.group(1)) + 1)
+print(f"{base}+qa.v{stamp}.{sha[:12]}")
+PYVERSION
 }
 
 build(){
-    local source=$1 package=$2 dir=$3 sha version arch
+    local source=$1 package=$2 dir=$3 sha version arch installed
     sha=$(git -C "$source" rev-parse --verify HEAD) || return 1
     mkdir -p "$dir/source" || return 1
     # Build exactly HEAD; do not rewrite or discard any working-tree file.
@@ -98,7 +133,8 @@ build(){
     else
         return 1
     fi
-    version="$version+qa.${sha:0:12}"
+    installed=$(dpkg-query -W -f='${Version}' "$package" 2>/dev/null)
+    version=$(qa_version "$version" "$sha" "$installed") || return 1
     {
         printf '%s (%s) resolute; urgency=medium\n\n  * QA-Build %s\n\n -- QA <qa@localhost>  %s\n\n' \
             "$package" "$version" "$sha" "$(date -R)"
@@ -116,7 +152,7 @@ build(){
 wait_vdr(){
     local i
     for i in $(seq 1 30); do
-        systemctl is-active --quiet vdr && svdrpsend PLUG vaapivideo STAT 2>/dev/null | grep -Eq '^900[ -]' && return 0
+        systemctl is-active --quiet vdr && svdrpsend PLUG vaapivideo STAT 2>/dev/null | grep -Eq '^900[ -]Decoder: Ready' && return 0
         sleep 1
     done
     return 1
@@ -144,6 +180,8 @@ transaction(){
     # Roll back on failed installation, start, or actual library/status readback.
     sudo systemctl stop vdr || return 1
     if sudo dpkg -i "$VVDEB" "$OSDDEB" &&
+       verify_installed "$VVDEB" vdr-plugin-vaapivideo vaapivideo &&
+       verify_installed "$OSDDEB" vdr-plugin-suiteosd suiteosd &&
        sudo systemctl start vdr && wait_vdr &&
        verify_installed "$VVDEB" vdr-plugin-vaapivideo vaapivideo &&
        verify_installed "$OSDDEB" vdr-plugin-suiteosd suiteosd &&
@@ -195,6 +233,7 @@ fi
 if [ "${RUN:-0}" = 1 ]; then
     args=(--run)
     [ "${BOOKMARKS:-0}" = 1 ] && args+=(--allow-bookmarks)
+    [ "${SUDO_FD_COUNT:-0}" = 1 ] && args+=(--sudo-fd-count)
     python3 "$ACC" "${args[@]}"
 else
     python3 "$ACC"

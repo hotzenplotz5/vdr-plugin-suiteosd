@@ -21,6 +21,50 @@ matches_package "$WORK/exact.deb" vdr-test-qa 1.2.3 amd64 || fail exact
 [ "$(find_package "$WORK" vdr-test-qa 1.2.3 amd64)" = "$WORK/exact.deb" ] || fail select
 cp "$WORK/exact.deb" "$WORK/duplicate.deb"
 ! find_package "$WORK" vdr-test-qa 1.2.3 amd64 || fail ambiguous
+# Test the real identity verifier with a small Debian package and mocked database.
+LIB="$WORK/installed/libvdr-test.so.14"
+mkdir -p "$(dirname "$LIB")" "$WORK/pkg$(dirname "$LIB")"
+printf 'plugin bytes' > "$LIB"
+cp "$LIB" "$WORK/pkg$LIB"
+dpkg-deb --root-owner-group --build "$WORK/pkg" "$WORK/identity.deb" >/dev/null || fail "build identity fixture"
+VERSION=1.2.3 STATUS="install ok installed" ARCH=amd64
+dpkg-query(){
+    case "$*" in
+        '-W -f=${Version} vdr-test-qa') echo "$VERSION" ;;
+        '-W -f=${Status} vdr-test-qa') echo "$STATUS" ;;
+        '-W -f=${Architecture} vdr-test-qa') echo "$ARCH" ;;
+        '-L vdr-test-qa') printf '%s\n' "$LIB" ;;
+        *) return 1 ;;
+    esac
+}
+pkg-config(){ [ "$*" = "--variable=apiversion vdr" ] && echo 14; }
+unset ABI
+verify_installed "$WORK/identity.deb" vdr-test-qa test || fail identity
+VERSION=1.2.4
+! verify_installed "$WORK/identity.deb" vdr-test-qa test || fail "wrong version"
+VERSION=1.2.3 STATUS="install ok unpacked"
+! verify_installed "$WORK/identity.deb" vdr-test-qa test || fail "wrong status"
+STATUS="install ok installed" ARCH=arm64
+! verify_installed "$WORK/identity.deb" vdr-test-qa test || fail "wrong architecture"
+ARCH=amd64 ABI=99
+! verify_installed "$WORK/identity.deb" vdr-test-qa test || fail "wrong ABI"
+unset ABI
+printf 'modified bytes' > "$LIB"
+! verify_installed "$WORK/identity.deb" vdr-test-qa test || fail "wrong bytes"
+unset -f dpkg-query pkg-config
+
+# Hash ordering must not govern Debian versions, even with an installed future stamp.
+for LEGACY in 837084b30b22 ffffffffffff 999999999999; do
+    V=$(qa_version 1.13.0 3df5235f8712 "1.13.0+qa.$LEGACY") || fail "qa version"
+    dpkg --compare-versions "$V" gt "1.13.0+qa.$LEGACY" || fail "legacy ordering"
+done
+V1=$(qa_version '0.9.70~dev' ffffffffffff '') || fail "qa version 1"
+V2=$(qa_version '0.9.70~dev' 000000000000 "$V1") || fail "qa version 2"
+dpkg --compare-versions "$V2" gt "$V1" || fail "hash changed backwards"
+FUTURE=1.13.0+qa.v99999999999999999999.ffffffffffff
+V3=$(qa_version 1.13.0 000000000000 "$FUTURE") || fail "qa future"
+dpkg --compare-versions "$V3" gt "$FUTURE" || fail "installed version floor"
+
 VVDEB=new-vv OSDDEB=new-osd OLD_VV=old-vv OLD_OSD=old-osd ACC=unused
 calls=()
 sudo(){

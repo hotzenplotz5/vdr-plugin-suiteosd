@@ -1,8 +1,8 @@
 import os, sys, unittest, subprocess
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
-from yavdr_acceptance import Abort, Acceptance, Interrupted, svdrpsend
+from yavdr_acceptance import Abort, Acceptance, Interrupted, resource_sample, svdrpsend
 
 
 class FakeVdr:
@@ -206,6 +206,54 @@ class AcceptanceTest(unittest.TestCase):
         t.svdrp = lambda *a: (250, "RESULT=0 STATE=0")
         with self.assertRaises(Abort):
             t.status()
+
+    def test_resource_fd_denial_preserves_rss_and_threads(self):
+        with patch("yavdr_acceptance.vdr_pid", return_value=123), \
+             patch("builtins.open", mock_open(read_data="VmRSS: 1234 kB\nThreads: 8\nFDSize: 64\n")), \
+             patch("yavdr_acceptance.os.listdir", side_effect=PermissionError), \
+             patch("yavdr_acceptance.subprocess.run") as run:
+            self.assertEqual(resource_sample(123), (1234, 8, None))
+            run.assert_not_called()
+
+    def test_resource_opt_in_sudo_reads_names_only(self):
+        with patch("yavdr_acceptance.vdr_pid", return_value=123), \
+             patch("builtins.open", mock_open(read_data="VmRSS: 1234 kB\nThreads: 8\n")), \
+             patch("yavdr_acceptance.os.listdir", side_effect=PermissionError), \
+             patch("yavdr_acceptance.subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, "0\n1\n9\n", "")
+            self.assertEqual(resource_sample(123, True), (1234, 8, 3))
+            run.assert_called_once_with(["sudo", "-n", "--", "/usr/bin/ls", "-1", "--", "/proc/123/fd"],
+                                        capture_output=True, text=True, timeout=5)
+            run.return_value = subprocess.CompletedProcess([], 1, "", "denied")
+            self.assertEqual(resource_sample(123, True), (1234, 8, None))
+            run.return_value = subprocess.CompletedProcess([], 0, "not a descriptor\n", "")
+            self.assertEqual(resource_sample(123, True), (1234, 8, None))
+
+    def test_resource_pid_change_rejected(self):
+        with patch("yavdr_acceptance.vdr_pid", side_effect=[123, 124]), \
+             patch("builtins.open", mock_open(read_data="VmRSS: 1234 kB\nThreads: 8\n")), \
+             patch("yavdr_acceptance.os.listdir", return_value=["0"]):
+            with self.assertRaises(OSError):
+                resource_sample(123)
+
+    def test_resource_cycles_continue_when_fd_unreadable(self):
+        _, t = make()
+        with patch.object(t, "simple", return_value=True) as play, \
+             patch("yavdr_acceptance.resource_sample",
+                   side_effect=[(100, 8, None), (100, 8, None), (200, 9, None)]):
+            t.resources("/x/short", 123, 3)
+        self.assertEqual(play.call_count, 4)
+        self.assertIn(("SKIP", "keine-fd-zunahme"), t.results)
+        self.assertIn(("PASS", "keine-thread-zunahme"), t.results)
+        self.assertIn(("PASS", "speicher-rss"), t.results)
+
+    def test_resource_fd_growth_detected(self):
+        _, t = make()
+        with patch.object(t, "simple", return_value=True), \
+             patch("yavdr_acceptance.resource_sample",
+                   side_effect=[(100, 8, 10), (100, 8, 10), (200, 9, 16)]):
+            t.resources("/x/short", 123, 3)
+        self.assertIn(("FAIL", "keine-fd-zunahme"), t.results)
 
     def test_journal_failure_not_pass(self):
         _, t = make()

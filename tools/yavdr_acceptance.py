@@ -29,6 +29,34 @@ def svdrpsend(*args):
     return body[0][0], "\n".join(t for _, _, t in body)
 
 
+def resource_sample(pid, sudo_fds=False):
+    """Read only the current VDR process; FD count is optional, not FDSize."""
+    if type(pid) is not int or pid <= 0 or vdr_pid() != pid:
+        raise OSError("VDR-PID nicht mehr aktuell")
+    with open(f"/proc/{pid}/status") as f:
+        text = f.read()
+    rss = int(re.search(r"^VmRSS:\s+(\d+)", text, re.M).group(1))
+    threads = int(re.search(r"^Threads:\s+(\d+)", text, re.M).group(1))
+    fd_path = f"/proc/{pid}/fd"
+    fds = None
+    try:
+        fds = len(os.listdir(fd_path))
+    except PermissionError:
+        if sudo_fds:
+            # Never elevate the test runner or read FD targets. No password prompt.
+            try:
+                result = subprocess.run(["sudo", "-n", "--", "/usr/bin/ls", "-1", "--", fd_path],
+                                        capture_output=True, text=True, timeout=5)
+                names = result.stdout.splitlines()
+                if result.returncode == 0 and all(re.fullmatch(r"[0-9]+", name) for name in names):
+                    fds = len(names)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+    if vdr_pid() != pid:
+        raise OSError("VDR-PID waehrend Messung geaendert")
+    return rss, threads, fds
+
+
 class Acceptance:
     def __init__(self, svdrp=svdrpsend, sleep=time.sleep, clock=time.monotonic, out=print):
         self.svdrp, self.sleep, self.clock, self.out = svdrp, sleep, clock, out
@@ -290,13 +318,9 @@ class Acceptance:
             return
         self.finish("bookmark-testdatei-zu-ende", 90)
 
-    def resources(self, path, pid, cycles):
+    def resources(self, path, pid, cycles, sudo_fds=False):
         def sample():
-            with open(f"/proc/{pid}/status") as f:
-                text = f.read()
-            return (int(re.search(r"VmRSS:\s+(\d+)", text).group(1)),
-                    int(re.search(r"Threads:\s+(\d+)", text).group(1)),
-                    len(os.listdir(f"/proc/{pid}/fd")))
+            return resource_sample(pid, sudo_fds)
         try:
             sample()
         except (OSError, AttributeError) as error:
@@ -315,8 +339,12 @@ class Acceptance:
         except (OSError, AttributeError) as error:
             self.report("SKIP", "ressourcen", str(error))
             return
-        rss, threads, fds = (b - a for a, b in zip(first, last))
-        self.check("keine-fd-zunahme", fds <= 5, f"delta={fds}")
+        rss, threads = (last[i] - first[i] for i in (0, 1))
+        if first[2] is None or last[2] is None:
+            self.report("SKIP", "keine-fd-zunahme", "FD-Liste nicht lesbar; optional --sudo-fd-count")
+        else:
+            fds = last[2] - first[2]
+            self.check("keine-fd-zunahme", fds <= 5, f"delta={fds}")
         self.check("keine-thread-zunahme", threads <= 2, f"delta={threads}")
         self.report("PASS" if rss <= 81920 else "MANUAL_REQUIRED", "speicher-rss", f"delta={rss} KiB")
 
@@ -401,6 +429,9 @@ def main():
                         help="Stop/Wiederaufnahme testen; kann den aeltesten der 5 Bookmarks verdraengen")
     parser.add_argument("--check-recordings", action="store_true", help="nur Aufnahmeschutz pruefen")
     parser.add_argument("--cycles", type=int, default=10)
+    parser.add_argument("--sudo-fd-count", action="store_true",
+                        help="nur FD-Liste bei fehlenden Leserechten per sudo -n lesen (kein Passwortprompt)")
+    parser.add_argument("--check-resources", action="store_true", help="nur RSS, Threads und FD-Zahl lesen")
     args = parser.parse_args()
     if args.cycles < 1:
         parser.error("--cycles muss positiv sein")
@@ -408,6 +439,14 @@ def main():
     test.allow_bookmarks = args.allow_bookmarks
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     try:
+        if args.check_resources:
+            rss, threads, fds = resource_sample(vdr_pid(), args.sudo_fd_count)
+            print(f"PASS RSS_KIB={rss} THREADS={threads}")
+            if fds is None:
+                print("SKIP FD_COUNT nicht lesbar")
+            else:
+                print(f"PASS FD_COUNT={fds}")
+            return 0
         if args.check_recordings:
             test.guard()
             print("PASS keine Aufnahme laeuft oder steht an")
@@ -441,7 +480,7 @@ def main():
             else:
                 test.report("SKIP", "stop-und-wiederaufnahme", "nur mit --allow-bookmarks")
             if media["short"]:
-                test.resources(media["short"], pid, args.cycles)
+                test.resources(media["short"], pid, args.cycles, args.sudo_fd_count)
             test.live_tv()
             test.check("vdr-ohne-neustart", pid > 0 and vdr_pid() == pid)
             journal = subprocess.run(["journalctl", "-u", "vdr", "--since", since, "--no-pager", "-o", "cat"],
@@ -460,7 +499,7 @@ def main():
     except Interrupted as error:
         test.report("SKIP", "abbruch", str(error))
         return test.summary() or 3  # unvollstaendige Abnahme ist niemals Erfolg
-    except (Abort, subprocess.TimeoutExpired, OSError) as error:
+    except (Abort, subprocess.TimeoutExpired, OSError, AttributeError) as error:
         test.report("FAIL", "abbruch", str(error))
         test.summary()
         return 2

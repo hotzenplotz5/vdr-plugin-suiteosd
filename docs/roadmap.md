@@ -880,3 +880,47 @@ VDR-Timeshift-Bedienung wird nicht verändert. MCTL muss vor --run vorhanden sei
 Command, interrupted mit REPLAY=1, Entry-Fehler, fehlendem MCTL und Verbot
 globaler HITK; QA_SHELL und ROLLBACK lokal PASS. Erneute Paketinstallation und
 Laufzeitprüfung mit MCTL auf yaVDR offen; keine Aussage zur TV-/Tonqualität.
+
+### MP.7 QA – reale yaVDR-Abnahme und Abschluss (26.12.2026)
+
+**INSTALLATION=PASS, QA_EXIT=0, PASS=33 FAIL=0 SKIP=3 MANUAL_REQUIRED=9**
+auf Ubuntu 26.04.1 / VDR 2.8.4 / Plugin-ABI 14. Installierte Kombination:
+SuiteOSD 0.9.70~dev+qa.072fff5cc055 (Produktstand 072fff5cc055),
+VAAPI 1.13.0+qa.3df5235f8712 (Produktstand 3df5235f8712);
+QA-Skript 303c1dbf8a34011a1c3a2e62421cef98014dd179.
+Paket- und installierte VAAPI-Bibliothek vor/nach VDR-Start identisch:
+SHA256 33ef86c179cf811ddf6ea6998ff47f966c8564a572c04d8fbf880240a6fba480;
+geladene Bibliothek per Prozessmapping bestätigt. Audio-/Render-Gruppen
+auch im laufenden VDR nachgewiesen. Alle drei Dienste aktiv.
+
+Automatisiert PASS: Zapping, Video, Event-Empfang, MCTL Pause (Position
+steht), Resume, Seek +10s, natürliches Ende (Finished=1), Bild und
+sitzungsgebundener Stop (Command=3), FLAC24/PCM24, HDR10-/HLG-Dekodierung,
+VDR während QA ohne Neustart, keine Journal-Fehlerzeilen. Keine erneute
+Sofortaufnahme im Test. Nicht als Nachweis der physischen Fernbedienung
+oder optischen/akustischen Ausgabe zu verstehen.
+
+SKIP: Bookmark-Freigabe nicht gesetzt, FD-Liste des VDR nicht lesbar,
+FirstPicture-Legacy-Fallback live nicht schaltbar (Unit bereits PASS).
+MANUAL_REQUIRED (9): Live-Bild, Video/Ton, hörbare FLAC/PCM24-Ausgabe,
+HDR10/HLG am TV, SDR-Fallback, image-nex HDR, mp3-DVD-LPCM24, OSD-Navigation
+und Rückkehr, OK-Fortsetzen/Rot-Neustart. Diese bleiben ausdrücklich offen.
+
+QA-Nacharbeit ohne Produkt-Rebuild: Versions-, Status-, Architektur-,
+ABI-/Pfad- und bytegenauer Bibliotheksvergleich getrennt mit Diagnose,
+vor und nach dem VDR-Start; ABI auch beim Sourcen des Helfers ermittelt.
+Die zuvor fehlgeschlagene Sammelprüfung ist im Einzelfall nicht vollständig
+rekonstruiert (bei einem Folgeblock war ABI nicht gesetzt); der explizite
+Vergleich funktionierte auf yaVDR. Neue QA-Versionen ordnen innerhalb
+derselben Basis nach Zeitstempel in Nanosekunden statt SHA, mit installiertem
+gleichbasigem QA-Stand als Untergrenze (+qa.v<Zeit>.<SHA12>; auch größer
+als alte hexadezimale QA-Suffixe). Bereits gebaute Pakete bleiben unverändert.
+
+Ressourcenprüfung zählt RSS und Threads auch bei fehlenden FD-Leserechten;
+FD-Wachstum wird nur bei zwei echten FD-Zählungen bewertet, sonst SKIP.
+Optional --sudo-fd-count bzw. SUDO_FD_COUNT=1 erlaubt nur nichtinteraktives,
+lesendes sudo ls für /proc/<VDR-PID>/fd, kein Root-QA-Prozess und keine
+Rechteänderung. --check-resources liefert eine rein lesende Momentaufnahme.
+UNIT: 25 Python-Tests und Shell-Paket-/Versions-/Rollback-Regression PASS.
+Die neue Ressourcenmessung über Wiederholungszyklen auf realem VDR bleibt
+offen; keine nachträgliche Umwertung der drei historischen SKIP.
