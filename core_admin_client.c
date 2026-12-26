@@ -1,6 +1,7 @@
 #include "core_admin_client.h"
 #include <charconv>
 #include "home_perf.h"
+#include "home_cache.h"
 
 #include <curl/curl.h>
 #include <openssl/evp.h>
@@ -86,6 +87,12 @@ bool safeId(const std::string &id) {
                       c == ':' || c == '-';
            });
 }
+std::string readNativeMatchProof(json_object *obj) {
+    auto *value=field(obj,"nativeMatchProof");
+    if(!value||!json_object_is_type(value,json_type_string)||json_object_get_string_len(value)!=64)return {};
+    const std::string proof(json_object_get_string(value),64);
+    return proof.find_first_not_of("0123456789abcdef")==std::string::npos?proof:std::string{};
+}
 bool safeOrigin(const std::string &origin) {
     if (origin.empty() || origin.size() > 250 || origin.back() == '/' ||
         origin.find('@') != std::string::npos ||
@@ -135,6 +142,8 @@ struct Transfer {
     std::string etag;
     std::string cookie;
     std::string cacheControl;
+    std::string homeBackend,homeRecordingScope;
+    bool sawHomeBackend=false,sawHomeRecordingScope=false;
     std::string serverTiming;
     bool timing=false;
     bool tooLarge = false;
@@ -153,8 +162,17 @@ size_t receiveBody(char *bytes, size_t n, size_t size, void *ctx) {
 size_t receiveHeader(char *bytes, size_t n, size_t size, void *ctx) {
     auto &x = *static_cast<Transfer *>(ctx);
     const size_t count = n * size;
-    if (count > 8192) return count;
+    if (count > 8192) {
+        x.homeBackend.clear();x.homeRecordingScope.clear();
+        x.sawHomeBackend=true;x.sawHomeRecordingScope=true;
+        return count;
+    }
     const std::string line(bytes, count);
+    // Only the final HTTP response may authorize a presentation cache.
+    if(line.rfind("HTTP/",0)==0){
+        x.homeBackend.clear();x.homeRecordingScope.clear();
+        x.sawHomeBackend=false;x.sawHomeRecordingScope=false;
+    }
     const auto col = line.find(':');
     if (col == std::string::npos) return count;
     const std::string name = line.substr(0, col);
@@ -164,6 +182,16 @@ size_t receiveHeader(char *bytes, size_t n, size_t size, void *ctx) {
             x.etag = value;
     } else if (strcasecmp(name.c_str(), "Server-Timing") == 0 && x.timing) {
         if(x.serverTiming.size()+count<=8192)x.serverTiming+=","+headerTrim(line.substr(col+1));
+    } else if (strcasecmp(name.c_str(), "X-VDR-Suite-Home-Backend") == 0 ||
+               strcasecmp(name.c_str(), "X-VDR-Suite-Home-Recording-Scope") == 0) {
+        const bool backend=strcasecmp(name.c_str(), "X-VDR-Suite-Home-Backend")==0;
+        auto &seen=backend?x.sawHomeBackend:x.sawHomeRecordingScope;
+        auto &value=backend?x.homeBackend:x.homeRecordingScope;
+        const auto candidate=headerTrim(line.substr(col+1));
+        if(seen||candidate.size()>128||candidate.find_first_of("\r\n")!=std::string::npos)
+            value.clear();
+        else value=candidate;
+        seen=true;
     } else if (strcasecmp(name.c_str(), "Cache-Control") == 0) {
         x.cacheControl += "," + headerTrim(line.substr(col+1));
     } else if (name.size() == 10 &&
@@ -727,6 +755,8 @@ CoreAdminClient::Reply CoreAdminClient::request(
     reply.etag = std::move(receive.etag);
     reply.cookie = std::move(receive.cookie);
     reply.cacheControl=std::move(receive.cacheControl);
+    reply.homeBackend=std::move(receive.homeBackend);
+    reply.homeRecordingScope=std::move(receive.homeRecordingScope);
     curl_easy_reset(curl);
     curl_slist_free_all(headers);
     return reply;
@@ -967,6 +997,7 @@ bool CoreAdminClient::setDeviceCredential(const DeviceCredential &credential) {
         !wireSecret(credential.secret)) return false;
     logout();
     device_ = credential;
+    compactNativeMatchUnsupported_=false;
     return true;
 }
 CoreStatus CoreAdminClient::testDevice() {
@@ -981,7 +1012,9 @@ CoreStatus CoreAdminClient::testDevice() {
 }
 
 long CoreAdminClient::recordingEvents(const std::string &backend,const std::atomic<bool> &stop,
-                                      std::atomic<bool> &changed,const std::string &domain) {
+                                      std::atomic<bool> &changed,const std::string &domain,
+                                      RecordingProjectionFence *projectionFence) {
+    if(projectionFence)projectionFence->disconnected();
     if(stop.load()||device_.credentialId.empty()||!localSocket_.empty())return 0;
     initializeCurl();
     CURL *curl=curl_easy_init();if(!curl)return 0;
@@ -990,19 +1023,30 @@ long CoreAdminClient::recordingEvents(const std::string &backend,const std::atom
         const std::string &domain;
         const std::atomic<bool> &stop;
         std::atomic<bool> &changed;
+        RecordingProjectionFence *projectionFence;
         std::string buffer,event,data,epoch;
         bool admitted=false;
         std::int64_t sequence=0;
         void frame(){
-            if(event=="resync"&&admitted)changed.store(true);
+            const auto priorSequence=sequence;
+            if(event=="resync"&&admitted){
+                changed.store(true);
+                if(projectionFence){admitted=false;projectionFence->disconnected();}
+            }
             else if(event=="hello"||event=="update"){
                 const auto root=parse(data);
                 if(stringOf(root.get(),"backendId")==backend){
                     const bool hello=event=="hello";
                     const auto incomingEpoch=stringOf(root.get(),"daemonEpoch");
                     const auto incomingSequence=integerOf(root.get(),"subscriptionSequence");
-                    if(hello){admitted=false;epoch=incomingEpoch;sequence=0;}
-                    else if(incomingEpoch!=epoch||incomingSequence<=sequence){
+                    if(hello){
+                        admitted=false;epoch=incomingEpoch;sequence=0;
+                        if(projectionFence)projectionFence->disconnected();
+                    }else if(incomingEpoch!=epoch||incomingSequence<=sequence||
+                             (projectionFence&&incomingSequence!=sequence+1)){
+                        if(projectionFence){
+                            admitted=false;projectionFence->disconnected();changed.store(true);
+                        }
                         event.clear();data.clear();return;
                     }
                     auto *domains=field(root.get(),hello?"authorizedDomains":"changedDomains");
@@ -1013,11 +1057,20 @@ long CoreAdminClient::recordingEvents(const std::string &backend,const std::atom
                                std::string(json_object_get_string(d))==domain){
                                 if(hello)admitted=!epoch.empty()&&incomingSequence==0;
                                 if(admitted){
-                                    sequence=incomingSequence;changed.store(true);
+                                    sequence=incomingSequence;
+                                    if(projectionFence){
+                                        if(hello)projectionFence->connected();
+                                        else projectionFence->changed();
+                                    }
+                                    changed.store(true);
                                 }
                             }
                         }
                 }
+            }
+            if(projectionFence&&((event=="hello"&&!admitted)||
+                (event=="update"&&(!admitted||sequence==priorSequence)))){
+                admitted=false;projectionFence->disconnected();changed.store(true);
             }
             event.clear();data.clear();
         }
@@ -1038,7 +1091,7 @@ long CoreAdminClient::recordingEvents(const std::string &backend,const std::atom
             }
             return count;
         }
-    } stream{backend,domain,stop,changed,{},{},{},{},false,0};
+    } stream{backend,domain,stop,changed,projectionFence,{},{},{},{},false,0};
     const auto url=origin_+"/api/v1/events?backendId="+queryEncode(backend)+"&domain="+queryEncode(domain);
     const auto auth="Authorization: VDR-Suite-Device "+device_.credentialId+"."+device_.secret;
     curl_slist *headers=nullptr;
@@ -1068,6 +1121,7 @@ long CoreAdminClient::recordingEvents(const std::string &backend,const std::atom
     curl_easy_setopt(curl,CURLOPT_PROTOCOLS,long(CURLPROTO_HTTP|CURLPROTO_HTTPS));
 #endif
     (void)curl_easy_perform(curl);
+    if(projectionFence)projectionFence->disconnected();
     long http=0;curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&http);
     curl_slist_free_all(headers);curl_easy_cleanup(curl);
     return http;
@@ -1199,11 +1253,13 @@ CoreStatus CoreAdminClient::publicPeopleSearch(const std::string &backendId,cons
 }
 std::string matchNativeRecording(const CoreSearchRecording &recording,const std::string &proof,
         const std::vector<std::string> &nativeNames) {
-    if(recording.id.rfind("rec_",0)!=0||recording.backendId!="default"||proof.size()!=64)return {};
+    if(!ReuseRecordingCardDetail(recording.backendId,recording.id)||proof.size()!=64||
+       proof.find_first_not_of("0123456789abcdef")!=std::string::npos)return {};
     const std::string prefix="suiteosd-native-match/1\n"+recording.backendId+"\n"+recording.id+"\n";
     static constexpr char hex[]="0123456789abcdef";
     std::string matched;
     for(const auto &name:nativeNames){
+        if(name.empty())continue;
         const auto input=prefix+name;
         unsigned char digest[EVP_MAX_MD_SIZE];unsigned int length=0;
         if(EVP_Digest(input.data(),input.size(),digest,&length,EVP_sha256(),nullptr)!=1||length!=32U)return {};
@@ -1581,7 +1637,7 @@ CoreStatus CoreAdminClient::publicRecordingDetail(const CoreSearchRecording &row
     next.title=stringOf(root.get(),"title");
     if(next.title.empty())next.title=row.title;
     next.backendId=row.backendId;
-    next.nativeMatchProof=stringOf(root.get(),"nativeMatchProof");
+    next.nativeMatchProof=readNativeMatchProof(root.get());
     auto *meta=field(root.get(),"metadata");
     const auto provider=stringOf(meta,"providerTitle"),series=stringOf(meta,"seriesTitle");
     next.metadataSeriesTitle=series;next.metadataProviderTitle=provider;
@@ -1685,6 +1741,28 @@ std::string CoreAdminClient::artworkCredentialScope() const {
     unsigned char digest[EVP_MAX_MD_SIZE];unsigned int length=0;
     if(EVP_Digest(input.data(),input.size(),digest,&length,EVP_sha256(),nullptr)!=1||length!=32U)return {};
     return std::string(reinterpret_cast<const char*>(digest),length);
+}
+CoreStatus CoreAdminClient::resolveHomeRecording(const CoreSearchRecording &row,
+        const std::vector<std::string> &nativeNames,CoreSearchEvent &detail,std::string &nativeId) {
+    detail={};nativeId.clear();
+    if(!hasDeviceCredential()||!safeId(row.id)||row.id.rfind("rec_",0)!=0)
+        return last_={false,0,"Ungültige Aufnahme-ID oder Geräteanmeldung"};
+    nativeId=matchNativeRecording(row,row.nativeMatchProof,nativeNames);
+    if(!nativeId.empty()){
+        detail.backendId=row.backendId;detail.title=row.title;detail.subtitle=row.subtitle;
+        detail.description=row.description;detail.startTime=row.startTime;
+        detail.nativeMatchProof=row.nativeMatchProof;
+        auto &meta=detail.recordingMetadata;
+        meta.title=row.title;meta.episode=row.subtitle;meta.overview=row.description;
+        meta.season=row.cardSeason;meta.episodeNumber=row.cardEpisode;
+        detail.posterArtworkId=row.preferredArtworkId;
+        homeTrace("compact_native_match");
+        return last_={true,200,""};
+    }
+    const auto status=publicRecordingDetail(row,detail,true);
+    if(status.ok)nativeId=matchNativeRecording(row,detail.nativeMatchProof,nativeNames);
+    homeTrace("compact_native_detail_fallback");
+    return status;
 }
 CoreStatus CoreAdminClient::publicRecordingArtwork(const CoreSearchRecording &row,std::string &bytes,
     std::string *assetId,const std::string &knownAsset,int *privateMaxAge,const std::string &requestedKind,bool homePreview,const std::string &exactArtworkId) {
@@ -1806,6 +1884,8 @@ CoreStatus CoreAdminClient::publicMusicArtwork(const std::string &backend,std::i
 }
 CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind kind,
     const std::string &key,int limit,int offset,int year,CoreHomePage &page) {
+    // An unsuccessful refresh must not retain an earlier authorization proof.
+    page.recordingScope.clear();
     if(!hasDeviceCredential()||!safeId(backend)||limit<1||limit>((kind==HomeKind::Genre||kind==HomeKind::Folders||kind==HomeKind::Root)?100:30)||offset<0)
         return (last_={false,0,"Geräteanmeldung oder Home-Abfrage ungültig"});
     const auto scope="?backendId="+queryEncode(backend);
@@ -1842,7 +1922,17 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
     case HomeKind::Movies: route="/api/v1/recordings"+scope+"&view=movies&movieReleaseYearFrom="+
         std::to_string(year-4)+"&movieReleaseYearTo="+std::to_string(year)+pagination;break;
     }
-    const auto r=request("GET",route);
+    const bool nativeMatch=backend=="default"&&(kind==HomeKind::Genre||kind==HomeKind::Folders||
+        kind==HomeKind::Root||kind==HomeKind::New||kind==HomeKind::Movies||kind==HomeKind::MovieCollection);
+    const bool requestedProof=nativeMatch&&!compactNativeMatchUnsupported_;
+    auto r=request("GET",route+(requestedProof?"&nativeMatch=1":""));
+    // Older Core query parsers reject the additive parameter as invalid_request.
+    // Retry only that specific compatibility error, never 401/403 or provider
+    // errors; keep the result of the same authenticated route.
+    if(requestedProof&&r.http==400&&status(r).message=="invalid_request"){
+        r=request("GET",route);
+        if(r.ok())compactNativeMatchUnsupported_=true;
+    }
     if(!status(r).ok)return last_;
     const auto root=parse(r.body);
     auto *items=field(root.get(),"items"),*paging=field(root.get(),"page");
@@ -1850,6 +1940,13 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
     if(!json_object_is_type(items,json_type_array))return invalid();
     const auto n=json_object_array_length(items);
     CoreHomePage next;
+    // The Core's opaque scoped projection proof is not an access token.
+    // Older cores and ambiguous/mismatched headers leave this page online-only.
+    const auto &proof=r.homeRecordingScope;
+    if(!history&&r.homeBackend==backend&&proof.size()==68&&proof.rfind("vsr-",0)==0&&
+       std::all_of(proof.begin()+4,proof.end(),[](unsigned char c){
+           return (c>='0'&&c<='9')||(c>='a'&&c<='f');
+       }))next.recordingScope=proof;
     size_t begin=0,end=n;
     if(history){
         if(stringOf(root.get(),"backendId")!=backend||n>100)return invalid();
@@ -1889,6 +1986,15 @@ CoreStatus CoreAdminClient::publicHomePage(const std::string &backend,HomeKind k
             card.recording=readSearchRecording(item);
             card.recording.backendId=backend;card.recording.nativeId.clear();
             card.recording.startTime=stringOf(item,"recordedAt");
+            if(requestedProof&&!compactNativeMatchUnsupported_){
+                card.recording.nativeMatchProof=readNativeMatchProof(item);
+                auto *metadata=field(item,"cardMetadata");
+                const auto number=[&](const char *key){
+                    return int(std::clamp<std::int64_t>(integerOf(metadata,key,0),0,std::numeric_limits<int>::max()));
+                };
+                card.recording.cardSeason=number("seasonNumber");
+                card.recording.cardEpisode=number("episodeNumber");
+            }
             card.key=card.recording.id;card.title=card.recording.title;
             card.subtitle=card.recording.subtitle;
             card.position=integerOf(item,"positionSeconds");
@@ -1980,6 +2086,8 @@ void GroupMovieCollectionCards(CoreHomePage &page) {
     }
     // Preserve the authoritative recording count and next offset. The visible
     // page is grouped; opening a group fetches its complete current membership.
+    for(auto &card:cards)if(card.kind==CoreHomeCard::Kind::MovieCollection)
+        card.recording.nativeMatchProof.clear();
     page.cards=std::move(cards);
 }
 
@@ -1992,13 +2100,18 @@ CoreStatus CoreAdminClient::publicHomeDirectory(const std::string &backend,HomeK
     CoreHomePage result;
     CoreHomeCard root;root.kind=CoreHomeCard::Kind::Root;root.key="root";root.title="Hauptverzeichnis";
     std::set<std::string> seen;
+    std::int64_t proofTotal=-1;
     for(int offset=0;!cancel.load();){
         CoreHomePage chunk;
         const auto status=publicHomePage(backend,kind,"",limit,offset,0,chunk);
         if(!status.ok)return status;
+        if(offset==0){result.recordingScope=chunk.recordingScope;proofTotal=chunk.total;}
+        else if(result.recordingScope!=chunk.recordingScope)result.recordingScope.clear();
+        if(chunk.total!=proofTotal||chunk.nextOffset>proofTotal||
+            chunk.hasMore!=(chunk.nextOffset<proofTotal))result.recordingScope.clear();
         const auto before=seen.size();
         for(auto &card:chunk.cards){
-            if(!seen.insert(card.key).second)continue;
+            if(!seen.insert(card.key).second){result.recordingScope.clear();continue;}
             if(genres){
                 if(card.count>0)result.cards.push_back(std::move(card));
             }else if(card.kind==CoreHomeCard::Kind::Recording)root.children.push_back(std::move(card));
@@ -2067,11 +2180,14 @@ CoreStatus CoreAdminClient::publicSeriesPage(const std::string &backend,CoreHome
     std::map<std::string,CoreHomeCard> groups;
     std::set<std::string> seen;
     std::int64_t expected=-1;
+    std::string recordingScope;
     auto invalid=[&](){return (last_={false,0,"Inkonsistente öffentliche Serienseite"});};
     for(int offset=0;!cancel.load();){
         CoreHomePage members;
         const auto status=publicHomePage(backend,HomeKind::Genre,"series",100,offset,0,members);
         if(!status.ok)return status;
+        if(offset==0)recordingScope=members.recordingScope;
+        else if(recordingScope!=members.recordingScope)recordingScope.clear();
         if(expected<0)expected=members.total;
         if(expected!=members.total||expected>std::numeric_limits<int>::max()||offset>expected||
             members.cards.size()!=size_t(std::min<std::int64_t>(100,expected-offset))||
@@ -2120,10 +2236,12 @@ CoreStatus CoreAdminClient::publicSeriesPage(const std::string &backend,CoreHome
         const int cmp=std::strcoll(a.title.c_str(),b.title.c_str());
         return cmp!=0?cmp<0:a.key<b.key;
     };
-    CoreHomePage result;
+    CoreHomePage result;result.recordingScope=std::move(recordingScope);
     for(auto &entry:groups){
         auto &group=entry.second;
+        group.recording.nativeMatchProof.clear();
         for(auto &season:group.children){
+            season.recording.nativeMatchProof.clear();
             std::sort(season.children.begin(),season.children.end(),[&](const auto &a,const auto &b){
                 if(a.episodeOrder!=b.episodeOrder){
                     if(!a.episodeOrder)return false;
@@ -2177,6 +2295,7 @@ CoreStatus CoreAdminClient::repairPublicSeriesCard(CoreHomeCard &group){
             // Preserve explicit/manual covers and pair artwork with its owner ID.
             auto row=member->recording;row.preferredArtworkId=poster;
             if(member->recording.preferredArtworkId.empty())member->recording=row;
+            row.nativeMatchProof.clear(); // representative artwork is not a recording card
             if(season->recording.preferredArtworkId.empty())season->recording=row;
             if(group.recording.preferredArtworkId.empty())group.recording=row;
         }

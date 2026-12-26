@@ -10,6 +10,7 @@
 #include "photo_home.h"
 
 namespace suiteosd {
+class RecordingProjectionFence;
 
 // Suite-owned operations use existing backend grants and owner contracts.
 // Browser-only administration retains Browser Session + CSRF; supported
@@ -69,6 +70,9 @@ struct CoreSearchRecording {
     bool artworkAvailable=false;
     std::string portraitRecordingId,portraitArtworkId;
     bool canonicalTitle=false;
+    // Only populated from authenticated compact recording cards (not search or groups).
+    std::string nativeMatchProof;
+    int cardSeason=0,cardEpisode=0;
 };
 struct CoreMetadataCandidate {
     std::string kind,providerId,externalNamespace,externalId,parentExternalId;
@@ -200,6 +204,7 @@ struct CoreHomePage {
     int nextOffset = 0;
     bool hasMore = false;
     std::string historyScope; // account, device, local (native projection), or empty (older Core)
+    std::string recordingScope; // current authorized projection proof; empty = online only
 };
 // Only Home card presentation groups movies. Raw recording pages remain
 // available to the native recording browser and all recording actions.
@@ -214,6 +219,7 @@ inline bool SameHomeCards(const std::vector<CoreHomeCard> &a,const std::vector<C
             return std::tie(c.kind,c.key,c.title,c.subtitle,c.posterUrl,c.count,c.position,c.duration,c.completed,
                 c.recording.id,c.recording.backendId,c.recording.nativeId,c.recording.title,c.recording.subtitle,
                 c.recording.startTime,c.recording.artworkUrl,c.recording.preferredArtworkId,c.recording.description,c.recording.canonicalTitle,
+                c.recording.nativeMatchProof,c.recording.cardSeason,c.recording.cardEpisode,
                 c.movieCollectionKey,c.movieCollectionTitle,c.music.rail,c.music.key,c.music.id,c.music.artworkTrackId,c.music.sourceAlias,c.music.albumArtist,c.photo.source,c.photo.sourceTitle,c.photo.path,c.historyTrackId,c.historyAlbumId,c.historyAlbum);
         };
         if(projection(x)!=projection(y)||!SameHomeCards(x.children,y.children))return false;
@@ -246,6 +252,7 @@ class CoreAdminClient {
     DeviceCredential device_;
     CoreStatus last_;
     void *requestHandle_ = nullptr;
+    bool compactNativeMatchUnsupported_ = false;
     void resetTransport();
     struct Reply {
         long http = 0;
@@ -253,6 +260,7 @@ class CoreAdminClient {
         std::string etag;
         std::string cookie;
         std::string cacheControl;
+        std::string homeBackend,homeRecordingScope;
         std::string error;
         bool ok() const { return http >= 200 && http < 300 && error.empty(); }
     };
@@ -289,7 +297,8 @@ public:
     CoreStatus testDevice();
     // One authorized SSE subscription. Only publish invalidation hints, never data.
     long recordingEvents(const std::string &backend, const std::atomic<bool> &stop,
-                         std::atomic<bool> &changed, const std::string &domain = "recordings");
+                         std::atomic<bool> &changed, const std::string &domain = "recordings",
+                         RecordingProjectionFence *projectionFence=nullptr);
     void forgetDevice() { device_ = {}; }
     std::string artworkCredentialScope() const;
     bool hasDeviceCredential() const { return !device_.credentialId.empty(); }
@@ -330,6 +339,11 @@ public:
         const NativeReplayPosition &observed,const std::string &operationId);
     CoreStatus publicRecordingDetail(const CoreSearchRecording &row, CoreSearchEvent &detail,
                                      bool nativeMatch = false);
+    // A compact proof is equality evidence, not an authorization token.
+    // The existing authorized detail route is used only if equality cannot
+    // be established from the card. Never infer a native path from a title.
+    CoreStatus resolveHomeRecording(const CoreSearchRecording &row,
+        const std::vector<std::string> &nativeNames,CoreSearchEvent &detail,std::string &nativeId);
     CoreStatus publicRecordingArtwork(const CoreSearchRecording &row, std::string &bytes,
         std::string *assetId=nullptr,const std::string &knownAsset={},int *privateMaxAge=nullptr,
         const std::string &kind={},bool homePreview=false,const std::string &exactArtworkId={});

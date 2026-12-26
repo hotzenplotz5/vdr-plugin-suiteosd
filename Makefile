@@ -90,6 +90,17 @@ check-recording-browser:
 	./recording-browser-test settings-navigation-test
 	rm -f recording-browser-test
 
+.PHONY: check-yavdr-acceptance
+check-yavdr-acceptance:
+	python3 tests/test_yavdr_acceptance.py
+	bash tests/test_yavdr_qa.sh
+
+.PHONY: check-mediaplayer
+check-mediaplayer:
+	$(CXX) -std=c++17 -Wall -Wextra -Itests/stub -o mediaplayer-upstream-test tests/mediaplayer_upstream_test.cpp
+	./mediaplayer-upstream-test
+	rm -f mediaplayer-upstream-test
+
 .PHONY: check-skin-registration
 check-skin-registration:
 	$(CXX) -std=c++17 -Wall -Wextra -pedantic -o skin-registration-test tests/skin_registration_test.cpp

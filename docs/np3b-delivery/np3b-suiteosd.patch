@@ -1,0 +1,533 @@
+diff --git a/core_admin_client.h b/core_admin_client.h
+--- a/core_admin_client.h
++++ b/core_admin_client.h
+@@ -70,6 +70,9 @@
+     bool artworkAvailable=false;
+     std::string portraitRecordingId,portraitArtworkId;
+     bool canonicalTitle=false;
++    // Only populated from authenticated compact recording cards (not search or groups).
++    std::string nativeMatchProof;
++    int cardSeason=0,cardEpisode=0;
+ };
+ struct CoreMetadataCandidate {
+     std::string kind,providerId,externalNamespace,externalId,parentExternalId;
+@@ -216,6 +219,7 @@
+             return std::tie(c.kind,c.key,c.title,c.subtitle,c.posterUrl,c.count,c.position,c.duration,c.completed,
+                 c.recording.id,c.recording.backendId,c.recording.nativeId,c.recording.title,c.recording.subtitle,
+                 c.recording.startTime,c.recording.artworkUrl,c.recording.preferredArtworkId,c.recording.description,c.recording.canonicalTitle,
++                c.recording.nativeMatchProof,c.recording.cardSeason,c.recording.cardEpisode,
+                 c.movieCollectionKey,c.movieCollectionTitle,c.music.rail,c.music.key,c.music.id,c.music.artworkTrackId,c.music.sourceAlias,c.music.albumArtist,c.photo.source,c.photo.sourceTitle,c.photo.path,c.historyTrackId,c.historyAlbumId,c.historyAlbum);
+         };
+         if(projection(x)!=projection(y)||!SameHomeCards(x.children,y.children))return false;
+@@ -248,6 +252,7 @@
+     DeviceCredential device_;
+     CoreStatus last_;
+     void *requestHandle_ = nullptr;
++    bool compactNativeMatchUnsupported_ = false;
+     void resetTransport();
+     struct Reply {
+         long http = 0;
+@@ -334,6 +339,11 @@
+         const NativeReplayPosition &observed,const std::string &operationId);
+     CoreStatus publicRecordingDetail(const CoreSearchRecording &row, CoreSearchEvent &detail,
+                                      bool nativeMatch = false);
++    // A compact proof is equality evidence, not an authorization token.
++    // The existing authorized detail route is used only if equality cannot
++    // be established from the card. Never infer a native path from a title.
++    CoreStatus resolveHomeRecording(const CoreSearchRecording &row,
++        const std::vector<std::string> &nativeNames,CoreSearchEvent &detail,std::string &nativeId);
+     CoreStatus publicRecordingArtwork(const CoreSearchRecording &row, std::string &bytes,
+         std::string *assetId=nullptr,const std::string &knownAsset={},int *privateMaxAge=nullptr,
+         const std::string &kind={},bool homePreview=false,const std::string &exactArtworkId={});
+diff --git a/core_admin_client.c b/core_admin_client.c
+--- a/core_admin_client.c
++++ b/core_admin_client.c
+@@ -86,6 +86,12 @@
+                return std::isalnum(c) != 0 || c == '.' || c == '_' ||
+                       c == ':' || c == '-';
+            });
++}
++std::string readNativeMatchProof(json_object *obj) {
++    auto *value=field(obj,"nativeMatchProof");
++    if(!value||!json_object_is_type(value,json_type_string)||json_object_get_string_len(value)!=64)return {};
++    const std::string proof(json_object_get_string(value),64);
++    return proof.find_first_not_of("0123456789abcdef")==std::string::npos?proof:std::string{};
+ }
+ bool safeOrigin(const std::string &origin) {
+     if (origin.empty() || origin.size() > 250 || origin.back() == '/' ||
+@@ -991,6 +997,7 @@
+         !wireSecret(credential.secret)) return false;
+     logout();
+     device_ = credential;
++    compactNativeMatchUnsupported_=false;
+     return true;
+ }
+ CoreStatus CoreAdminClient::testDevice() {
+@@ -1246,11 +1253,13 @@
+ }
+ std::string matchNativeRecording(const CoreSearchRecording &recording,const std::string &proof,
+         const std::vector<std::string> &nativeNames) {
+-    if(recording.id.rfind("rec_",0)!=0||recording.backendId!="default"||proof.size()!=64)return {};
++    if(!ReuseRecordingCardDetail(recording.backendId,recording.id)||proof.size()!=64||
++       proof.find_first_not_of("0123456789abcdef")!=std::string::npos)return {};
+     const std::string prefix="suiteosd-native-match/1\n"+recording.backendId+"\n"+recording.id+"\n";
+     static constexpr char hex[]="0123456789abcdef";
+     std::string matched;
+     for(const auto &name:nativeNames){
++        if(name.empty())continue;
+         const auto input=prefix+name;
+         unsigned char digest[EVP_MAX_MD_SIZE];unsigned int length=0;
+         if(EVP_Digest(input.data(),input.size(),digest,&length,EVP_sha256(),nullptr)!=1||length!=32U)return {};
+@@ -1628,7 +1637,7 @@
+     next.title=stringOf(root.get(),"title");
+     if(next.title.empty())next.title=row.title;
+     next.backendId=row.backendId;
+-    next.nativeMatchProof=stringOf(root.get(),"nativeMatchProof");
++    next.nativeMatchProof=readNativeMatchProof(root.get());
+     auto *meta=field(root.get(),"metadata");
+     const auto provider=stringOf(meta,"providerTitle"),series=stringOf(meta,"seriesTitle");
+     next.metadataSeriesTitle=series;next.metadataProviderTitle=provider;
+@@ -1733,6 +1742,28 @@
+     if(EVP_Digest(input.data(),input.size(),digest,&length,EVP_sha256(),nullptr)!=1||length!=32U)return {};
+     return std::string(reinterpret_cast<const char*>(digest),length);
+ }
++CoreStatus CoreAdminClient::resolveHomeRecording(const CoreSearchRecording &row,
++        const std::vector<std::string> &nativeNames,CoreSearchEvent &detail,std::string &nativeId) {
++    detail={};nativeId.clear();
++    if(!hasDeviceCredential()||!safeId(row.id)||row.id.rfind("rec_",0)!=0)
++        return last_={false,0,"Ungültige Aufnahme-ID oder Geräteanmeldung"};
++    nativeId=matchNativeRecording(row,row.nativeMatchProof,nativeNames);
++    if(!nativeId.empty()){
++        detail.backendId=row.backendId;detail.title=row.title;detail.subtitle=row.subtitle;
++        detail.description=row.description;detail.startTime=row.startTime;
++        detail.nativeMatchProof=row.nativeMatchProof;
++        auto &meta=detail.recordingMetadata;
++        meta.title=row.title;meta.episode=row.subtitle;meta.overview=row.description;
++        meta.season=row.cardSeason;meta.episodeNumber=row.cardEpisode;
++        detail.posterArtworkId=row.preferredArtworkId;
++        homeTrace("compact_native_match");
++        return last_={true,200,""};
++    }
++    const auto status=publicRecordingDetail(row,detail,true);
++    if(status.ok)nativeId=matchNativeRecording(row,detail.nativeMatchProof,nativeNames);
++    homeTrace("compact_native_detail_fallback");
++    return status;
++}
+ CoreStatus CoreAdminClient::publicRecordingArtwork(const CoreSearchRecording &row,std::string &bytes,
+     std::string *assetId,const std::string &knownAsset,int *privateMaxAge,const std::string &requestedKind,bool homePreview,const std::string &exactArtworkId) {
+     bytes.clear();if(assetId)assetId->clear();if(privateMaxAge)*privateMaxAge=0;
+@@ -1891,7 +1922,17 @@
+     case HomeKind::Movies: route="/api/v1/recordings"+scope+"&view=movies&movieReleaseYearFrom="+
+         std::to_string(year-4)+"&movieReleaseYearTo="+std::to_string(year)+pagination;break;
+     }
+-    const auto r=request("GET",route);
++    const bool nativeMatch=backend=="default"&&(kind==HomeKind::Genre||kind==HomeKind::Folders||
++        kind==HomeKind::Root||kind==HomeKind::New||kind==HomeKind::Movies||kind==HomeKind::MovieCollection);
++    const bool requestedProof=nativeMatch&&!compactNativeMatchUnsupported_;
++    auto r=request("GET",route+(requestedProof?"&nativeMatch=1":""));
++    // Older Core query parsers reject the additive parameter as invalid_request.
++    // Retry only that specific compatibility error, never 401/403 or provider
++    // errors; keep the result of the same authenticated route.
++    if(requestedProof&&r.http==400&&status(r).message=="invalid_request"){
++        r=request("GET",route);
++        if(r.ok())compactNativeMatchUnsupported_=true;
++    }
+     if(!status(r).ok)return last_;
+     const auto root=parse(r.body);
+     auto *items=field(root.get(),"items"),*paging=field(root.get(),"page");
+@@ -1945,6 +1986,15 @@
+             card.recording=readSearchRecording(item);
+             card.recording.backendId=backend;card.recording.nativeId.clear();
+             card.recording.startTime=stringOf(item,"recordedAt");
++            if(requestedProof&&!compactNativeMatchUnsupported_){
++                card.recording.nativeMatchProof=readNativeMatchProof(item);
++                auto *metadata=field(item,"cardMetadata");
++                const auto number=[&](const char *key){
++                    return int(std::clamp<std::int64_t>(integerOf(metadata,key,0),0,std::numeric_limits<int>::max()));
++                };
++                card.recording.cardSeason=number("seasonNumber");
++                card.recording.cardEpisode=number("episodeNumber");
++            }
+             card.key=card.recording.id;card.title=card.recording.title;
+             card.subtitle=card.recording.subtitle;
+             card.position=integerOf(item,"positionSeconds");
+@@ -2036,6 +2086,8 @@
+     }
+     // Preserve the authoritative recording count and next offset. The visible
+     // page is grouped; opening a group fetches its complete current membership.
++    for(auto &card:cards)if(card.kind==CoreHomeCard::Kind::MovieCollection)
++        card.recording.nativeMatchProof.clear();
+     page.cards=std::move(cards);
+ }
+ 
+@@ -2187,7 +2239,9 @@
+     CoreHomePage result;result.recordingScope=std::move(recordingScope);
+     for(auto &entry:groups){
+         auto &group=entry.second;
++        group.recording.nativeMatchProof.clear();
+         for(auto &season:group.children){
++            season.recording.nativeMatchProof.clear();
+             std::sort(season.children.begin(),season.children.end(),[&](const auto &a,const auto &b){
+                 if(a.episodeOrder!=b.episodeOrder){
+                     if(!a.episodeOrder)return false;
+@@ -2241,6 +2295,7 @@
+             // Preserve explicit/manual covers and pair artwork with its owner ID.
+             auto row=member->recording;row.preferredArtworkId=poster;
+             if(member->recording.preferredArtworkId.empty())member->recording=row;
++            row.nativeMatchProof.clear(); // representative artwork is not a recording card
+             if(season->recording.preferredArtworkId.empty())season->recording=row;
+             if(group.recording.preferredArtworkId.empty())group.recording=row;
+         }
+diff --git a/suiteosd.c b/suiteosd.c
+--- a/suiteosd.c
++++ b/suiteosd.c
+@@ -3677,7 +3677,7 @@
+         bool epg=false, detail=false, people=false, namedPerson=false, home=false, resume=false, history=false;
+         std::int64_t position=-1;
+         std::vector<std::string> nativeNames;
+-        unsigned long generation=0;
++        unsigned long generation=0,recordingRevision=0,profileRevision=0;
+     };
+     struct SearchReadback {
+         SearchRead request;
+@@ -5971,10 +5971,9 @@
+                         entry.count=static_cast<int>(std::min<std::int64_t>(card.count,2147483647));
+                     }else{
+                         suiteosd::CoreSearchEvent detail;
+-                        const auto status=client.publicRecordingDetail(card.recording,detail,true);
++                        const auto status=client.resolveHomeRecording(card.recording,names,detail,entry.fileName);
+                         if(status.http==404){++result.unmatched;continue;}
+                         if(!status.ok){result.status=status;return result;}
+-                        entry.fileName=suiteosd::matchNativeRecording(card.recording,detail.nativeMatchProof,names);
+                         if(entry.fileName.empty()){++result.unmatched;continue;}
+                         if(!result.rows.emplace(entry.fileName,card.recording).second)continue;
+                         if(!detail.recordingMetadata.title.empty())entry.title=detail.recordingMetadata.title;
+@@ -8759,9 +8758,13 @@
+                    !client.setDeviceCredential(credential)){
+                     result.status={false,0,"Keine Geräteanmeldung – Kopplung in den Plugin-Einstellungen prüfen"};
+                 }else if(request.detail){
+-                    result.status=client.publicRecordingDetail(request.recording,result.detail,true);
+-                    if(result.status.ok)result.nativeId=suiteosd::matchNativeRecording(
+-                        request.recording,result.detail.nativeMatchProof,request.nativeNames);
++                    if(request.home&&!request.recording.nativeMatchProof.empty())
++                        result.status=client.resolveHomeRecording(request.recording,request.nativeNames,result.detail,result.nativeId);
++                    else{
++                        result.status=client.publicRecordingDetail(request.recording,result.detail,true);
++                        if(result.status.ok)result.nativeId=suiteosd::matchNativeRecording(
++                            request.recording,result.detail.nativeMatchProof,request.nativeNames);
++                    }
+                 }else if(request.people||request.namedPerson){
+                     result.status=client.publicPeopleSearch("default",request.query,
+                         suiteosd::SearchNavigation::pageSize,request.offset,result.results,!request.namedPerson);
+@@ -8780,6 +8783,7 @@
+         request.origin=gCoreUrl;
+         request.profile=deviceProfilePath();
+         request.generation=++searchGeneration;
++        request.recordingRevision=nativeHome.recordingRevision();request.profileRevision=gProfileRevision.load();
+         if(request.detail){
+             request.nativeNames.reserve(data.recordings.size());
+             for(const auto &rec:data.recordings)request.nativeNames.push_back(rec.fileName);
+@@ -8798,7 +8802,10 @@
+             auto result=searchJob.get();
+             if(result.request.home&&homeDetailPending&&result.request.generation==searchGeneration){
+                 homeDetailPending=false;
+-                if(result.status.ok&&!result.nativeId.empty()){
++                if(result.request.recordingRevision!=nativeHome.recordingRevision()||
++                   result.request.profileRevision!=gProfileRevision.load()){
++                    notice="Aufnahmen wurden aktualisiert – bitte erneut öffnen";
++                }else if(result.status.ok&&!result.nativeId.empty()){
+                     suiteosd::CoreHomeCard card;
+                     card.recording=result.request.recording;card.recording.nativeId=result.nativeId;
+                     card.position=result.request.position;
+@@ -10171,7 +10178,7 @@
+                 if(!stale&&(cached->revision!=homePosterRevision||unseenExact)){stale=&card.recording;staleTrace={section,visible};}
+                 if(visible&&!metadata&&!unseenExact&&cached->revision==homePosterRevision&&
+                    (!cached->detailAttempted||cached->detailRevision!=homePosterRevision)&&
+-                   (history||(!wanted.empty()&&!card.recording.canonicalTitle&&!card.recording.title.empty()))&&
++                   (history||(!card.recording.nativeMatchProof.empty()||(!wanted.empty()&&!card.recording.canonicalTitle&&!card.recording.title.empty())))&&
+                    cached->artStatus.http!=401&&cached->artStatus.http!=403)
+                     {metadata=&card.recording;metadataTrace={section,visible};}
+             });
+@@ -10238,7 +10245,8 @@
+         auto *privateArtwork=&nativeHome.privateArtwork;
+         const auto cacheEpoch=privateArtwork->epoch();
+         std::vector<std::string> names;
+-        if(row.backendId=="default"&&row.preferredArtworkId.empty())for(const auto &rec:data.recordings)names.push_back(rec.fileName);
++        if(row.backendId=="default"&&(row.preferredArtworkId.empty()||!row.nativeMatchProof.empty()))
++            for(const auto &rec:data.recordings)names.push_back(rec.fileName);
+         if(!posterSubmitted)firstPosterSubmit=PerfClock::now();
+         if(!metadataOnly){++posterSubmitted;if(retrying)++posterRetried;}
+         const auto posterKey=homePosterKey(row);
+@@ -10249,7 +10257,7 @@
+             HomePosterRead result;result.key=homePosterKey(row);result.generation=generation;result.revision=revision;result.cacheEpoch=cacheEpoch;
+             result.retries=retrying?1:0;
+             result.metadataOnly=metadataOnly;
+-            result.detailAttempted=metadataOnly||row.preferredArtworkId.empty();
++            result.detailAttempted=metadataOnly||row.preferredArtworkId.empty()||!row.nativeMatchProof.empty();
+             if(result.detailAttempted)result.detailRevision=revision;
+             result.requestedArtworkId=row.preferredArtworkId;
+             if(!metadataOnly&&!row.preferredArtworkId.empty())result.attemptedArtworkIds.insert(row.preferredArtworkId);
+@@ -10259,9 +10267,13 @@
+             // Exact IDs use the existing authenticated artwork route/cache
+             // immediately. Optional title readback is a separate completion.
+             if(result.detailAttempted){
+-                result.detailStatus=client.publicRecordingDetail(row,result.detail,!names.empty());
+-                if(result.detailStatus.ok)
+-                    result.nativeId=suiteosd::matchNativeRecording(row,result.detail.nativeMatchProof,names);
++                if(!row.nativeMatchProof.empty())
++                    result.detailStatus=client.resolveHomeRecording(row,names,result.detail,result.nativeId);
++                else{
++                    result.detailStatus=client.publicRecordingDetail(row,result.detail,!names.empty());
++                    if(result.detailStatus.ok)
++                        result.nativeId=suiteosd::matchNativeRecording(row,result.detail.nativeMatchProof,names);
++                }
+             }
+             const auto scope=client.artworkCredentialScope();
+             const NativeHomeCache::PrivateKey key{scope,row.backendId,homePosterIdentity(row),w,h};
+@@ -10378,7 +10390,7 @@
+         }
+         if(result.generation!=homePosterGeneration||result.revision!=homePosterRevision){++posterDiscarded;return {};}
+         const auto key=result.key;
+-        if(result.detailStatus.ok&&!result.nativeId.empty()){
++        if(result.detailStatus.ok&&!result.nativeId.empty()&&result.artStatus.http!=401&&result.artStatus.http!=403){
+             const auto sep=key.find('\n');
+             if(sep!=std::string::npos){suiteosd::CoreSearchRecording row;row.backendId=key.substr(0,sep);row.id=key.substr(sep+1);row.title=result.detail.title;
+                 detailRows[result.nativeId]=row;
+@@ -10689,6 +10701,11 @@
+         if(card.recording.nativeId.empty()&&card.recording.id.rfind("rec_",0)==0){
+             SearchRead request;request.detail=true;request.home=true;request.resume=resume;request.history=history;
+             request.position=card.position;request.recording=card.recording;
++            if(const auto *loaded=publicHomePoster(card.recording);loaded&&loaded->revision==homePosterRevision&&
++               (loaded->detailStatus.http==401||loaded->detailStatus.http==403||
++                loaded->artStatus.http==401||loaded->artStatus.http==403)){
++                notice="Suite-Aufnahme nicht autorisiert";return false;
++            }
+             homeDetailPending=true;notice="Aufnahmedetails werden geladen …";
+             queueSearchRead(std::move(request));return false;
+         }
+@@ -10847,7 +10864,10 @@
+         if(!rail.status.ok){
+             return osContinue;
+         }else if(nav.card[s]<int(rail.page.cards.size())){
+-            const auto card=rail.page.cards[nav.card[s]];
++            auto card=rail.page.cards[nav.card[s]];
++            if(rail.loading||rail.stale||!rail.attempted||
++               (rail.warm.stream&&!nativeHome.projectionCurrent(rail.warm)))
++                card.recording.nativeMatchProof.clear();
+             if(card.kind==suiteosd::CoreHomeCard::Kind::PhotoLibrary){openPhotoGallery();return osContinue;}
+             if(card.kind==suiteosd::CoreHomeCard::Kind::Photo){
+                 imagenext::Play request;request.source=card.photo.source;request.path=card.photo.path;
+@@ -10892,7 +10912,16 @@
+         else if(key==kOk||key==kInfo){
+             if(!c.rail.status.ok){return osContinue;}
+             else if(c.selected<int(c.rail.page.cards.size())){
+-                const auto card=c.rail.page.cards[c.selected];
++                auto card=c.rail.page.cards[c.selected];
++                const HomeRail *source=&c.rail;
++                if(c.kind==suiteosd::HomeKind::Series||(c.kind==suiteosd::HomeKind::Root&&!c.key.empty())){
++                    const auto root=homeRails.find(c.kind==suiteosd::HomeKind::Series?
++                        suiteosd::Navigation::kSeries:suiteosd::Navigation::kFolders);
++                    source=root==homeRails.end()?nullptr:&root->second;
++                }
++                if(!source||source->loading||source->stale||!source->attempted||
++                   (source->warm.stream&&!nativeHome.projectionCurrent(source->warm)))
++                    card.recording.nativeMatchProof.clear();
+                 if(card.kind==suiteosd::CoreHomeCard::Kind::Music){
+                     if(c.rail.loading||c.rail.stale||!c.rail.attempted){notice="Musikbibliothek wird aktualisiert";draw();return osContinue;}
+                     const auto result=activateMusicCard(card);
+diff --git a/home_cache.h b/home_cache.h
+--- a/home_cache.h
++++ b/home_cache.h
+@@ -116,7 +116,7 @@
+     return !outstanding&&active<(browser?kHomePosterWorkers:1U);
+ }
+ // Only an already proven native row is eligible for the artwork-only path.
+-// The call site must have obtained it from a successful exact detail proof.
++// The call site must have obtained it from a successful exact detail or compact card proof.
+ inline bool ReuseRecordingCardDetail(const std::string &backend,const std::string &id){
+     return backend=="default"&&id.size()==36&&id.rfind("rec_",0)==0&&
+         std::all_of(id.begin()+4,id.end(),[](unsigned char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');});
+diff --git a/tests/core_admin_http_test.cpp b/tests/core_admin_http_test.cpp
+--- a/tests/core_admin_http_test.cpp
++++ b/tests/core_admin_http_test.cpp
+@@ -322,7 +322,7 @@
+     len=sizeof(bindTo);
+     assert(getsockname(pairFd,reinterpret_cast<sockaddr*>(&bindTo),&len)==0);
+     std::thread pairMock([&]{
+-        for(int i=0;i<94;++i){
++        for(int i=0;i<106;++i){
+             const int fd=accept(pairFd,nullptr,nullptr);assert(fd>=0);
+             const auto req=readRequest(fd);
+             assert(!req.headers.count("cookie")&&!req.headers.count("x-csrf-token"));
+@@ -399,23 +399,23 @@
+                     assert(req.path=="/api/v1/recordings/rec_0123456789abcdef0123456789abcdef/artwork/"+asset+"?backendId=default");
+                     answer(fd,i==32?"direct poster":"direct fanart","",200,"private, max-age=300");
+                 }else if(i==34){
+-                    assert(req.path=="/api/v1/recordings?backendId=default&view=folders&limit=6&offset=0");
++                    assert(req.path=="/api/v1/recordings?backendId=default&view=folders&limit=6&offset=0&nativeMatch=1");
+                     answer(fd,R"({"items":[{"kind":"folder","folderId":"folder-a","name":"Action","recordingCount":5,"representativeRecording":{"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},{"kind":"folder","folderId":"folder-b","name":"Other","recordingCount":2,"representativeRecording":{"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"other","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}],"page":{"offset":0,"limit":6,"totalCount":2,"hasMore":false}})");
+ 
+                 }else if(i==35){
+-                    assert(req.path=="/api/v1/genres/recordings?backendId=default&genreId=series&limit=100&offset=0&locale=de");
+-                    answer(fd,R"({"items":[{"recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"B","seriesCoverArtworkId":"sc1_cccccccccccccccccccccccccccccccc","seriesCoverGroupKey":"sg1_dddddddddddddddddddddddddddddddd","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Zwei","seasonNumber":1,"episodeNumber":2},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true}},{"recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"A","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","seriesCoverArtworkId":"sc1_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","seriesCoverGroupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Eins","seasonNumber":1,"episodeNumber":1},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true}},{"recordingId":"rec_33333333333333333333333333333333","backendId":"default","title":"Special","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Special","seasonNumber":1,"episodeNumber":3},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true},"seriesHierarchyOverride":{"available":true,"groupType":"special","groupLabel":"Extras","episodeStart":1,"episodeEnd":2,"sortOrder":500}},{"recordingId":"rec_44444444444444444444444444444444","backendId":"default","title":"C","seriesGrouping":{"groupKey":"sg1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","folderTitle":"Serie B"}}],"page":{"offset":0,"limit":100,"totalCount":4,"hasMore":false}})","X-VDR-Suite-Home-Backend: default\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\n");
++                    assert(req.path=="/api/v1/genres/recordings?backendId=default&genreId=series&limit=100&offset=0&locale=de&nativeMatch=1");
++                    answer(fd,R"({"items":[{"recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"B","nativeMatchProof":"dc9f3efad316d435b0cdb746563481f9974eb7f81c56ba6a38f86c459a2816fa","seriesCoverArtworkId":"sc1_cccccccccccccccccccccccccccccccc","seriesCoverGroupKey":"sg1_dddddddddddddddddddddddddddddddd","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Zwei","seasonNumber":1,"episodeNumber":2},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true}},{"recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"A","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","seriesCoverArtworkId":"sc1_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","seriesCoverGroupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Eins","seasonNumber":1,"episodeNumber":1},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true}},{"recordingId":"rec_33333333333333333333333333333333","backendId":"default","title":"Special","cardMetadata":{"mediaType":"series","title":"Serie A","episodeName":"Special","seasonNumber":1,"episodeNumber":3},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie A","nativeMetadataAvailable":true},"seriesHierarchyOverride":{"available":true,"groupType":"special","groupLabel":"Extras","episodeStart":1,"episodeEnd":2,"sortOrder":500}},{"recordingId":"rec_44444444444444444444444444444444","backendId":"default","title":"C","seriesGrouping":{"groupKey":"sg1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","folderTitle":"Serie B"}}],"page":{"offset":0,"limit":100,"totalCount":4,"hasMore":false}})","X-VDR-Suite-Home-Backend: default\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\n");
+ 
+                 }else if(i==36){
+                     assert(req.path=="/api/v1/genres?backendId=default&limit=30&offset=0&locale=de");
+                     answer(fd,R"({"items":[{"genreId":"action","label":"Action","count":4,"displayOrder":2},{"genreId":"drama","label":"Drama","count":2,"displayOrder":0},{"genreId":"empty","label":"Leer","count":0,"displayOrder":1}],"page":{"offset":0,"limit":30,"totalCount":3,"hasMore":false}})","X-VDR-Suite-Home-Backend: default\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\n");
+                 }else if(i==37){
+-                    assert(req.path=="/api/v1/recordings?backendId=default&view=folders&limit=100&offset=0");
++                    assert(req.path=="/api/v1/recordings?backendId=default&view=folders&limit=100&offset=0&nativeMatch=1");
+                     answer(fd,R"({"items":[{"kind":"folder","folderId":"folder-a","name":"Action","recordingCount":5},{"kind":"recording","recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"A"},{"kind":"recording","recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"B"}],"page":{"offset":0,"limit":100,"totalCount":3,"hasMore":false}})","X-VDR-Suite-Home-Backend: default\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\n");
+ 
+                 }else if(i==38||i==39){
+                     const int offset=i==38?0:1;
+-                    assert(req.path=="/api/v1/recordings?backendId=default&view=folders&limit=100&offset="+std::to_string(offset));
++                    assert(req.path=="/api/v1/recordings?backendId=default&view=folders&limit=100&offset="+std::to_string(offset)+"&nativeMatch=1");
+                     answer(fd,"{\"items\":[{\"kind\":\"recording\",\"recordingId\":\"rec_11111111111111111111111111111111\",\"backendId\":\"default\",\"title\":\"A\"}],\"page\":{\"offset\":"+std::to_string(offset)+",\"limit\":100,\"totalCount\":1000,\"hasMore\":true}}");
+ 
+                 }else if(i==42){
+@@ -458,7 +458,7 @@
+                     }
+                 }else if(i>=55&&i<=57){
+                     if(i==55){
+-                        assert(req.path=="/api/v1/genres/recordings?backendId=default&genreId=series&limit=100&offset=0&locale=de");
++                        assert(req.path=="/api/v1/genres/recordings?backendId=default&genreId=series&limit=100&offset=0&locale=de&nativeMatch=1");
+                         answer(fd,R"({"items":[{"recordingId":"rec_0123456789abcdef0123456789abcdef","backendId":"default","title":"Pilot","cardMetadata":{"mediaType":"series","title":"Serie","seasonNumber":1,"episodeNumber":2},"seriesGrouping":{"groupKey":"sg1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folderTitle":"Serie"},"seriesHierarchyOverride":{"available":true,"groupType":"special","groupLabel":"Extras","episodeStart":1,"episodeEnd":2,"sortOrder":500,"revision":3}}],"page":{"offset":0,"limit":100,"totalCount":1,"hasMore":false}})");
+                     }else{
+                         assert(req.path=="/api/v1/backends/default/recordings/series-hierarchy");
+@@ -484,14 +484,14 @@
+                     assert(req.path=="/api/v1/epg/preferred-artwork?backendId=default&channelId=S19.2E-1-2-3&eventId=42&variant=home");
+                     answer(fd,"preferred epg preview","",200,"no-store");
+                 }else if(i==64){
+-                    assert(req.path=="/api/v1/recordings?backendId=default&view=movies&movieReleaseYearFrom=2022&movieReleaseYearTo=2026&limit=5&offset=0");
+-                    answer(fd,R"JSON({"items":[{"kind":"recording","recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"Teil eins","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"Teil zwei","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_33333333333333333333333333333333","backendId":"default","title":"Andere Reihe","movieCollection":{"groupKey":"mc1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_44444444444444444444444444444444","backendId":"default","title":"DE - Einzelfilm (2024)","cardMetadata":{"mediaType":"movie","title":"Einzelfilm"}},{"kind":"recording","recordingId":"rec_55555555555555555555555555555555","backendId":"default","title":"Ungültige optionale Gruppe","movieCollection":{"groupKey":"invalid","title":"Nicht gruppieren"}}],"page":{"offset":0,"limit":5,"totalCount":6,"hasMore":true}})JSON","X-VDR-Suite-Home-Backend: default\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\n",200,"private, no-store");
++                    assert(req.path=="/api/v1/recordings?backendId=default&view=movies&movieReleaseYearFrom=2022&movieReleaseYearTo=2026&limit=5&offset=0&nativeMatch=1");
++                    answer(fd,R"JSON({"items":[{"kind":"recording","recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"Teil eins","nativeMatchProof":"dc9f3efad316d435b0cdb746563481f9974eb7f81c56ba6a38f86c459a2816fa","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"Teil zwei","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_33333333333333333333333333333333","backendId":"default","title":"Andere Reihe","movieCollection":{"groupKey":"mc1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","title":"Filmreihe"}},{"kind":"recording","recordingId":"rec_44444444444444444444444444444444","backendId":"default","title":"DE - Einzelfilm (2024)","nativeMatchProof":"46db45b11150fa36cd6f9372db48dd9dcbcdedc441a93d9d47ca9c141461f7d1","cardMetadata":{"mediaType":"movie","title":"Einzelfilm"}},{"kind":"recording","recordingId":"rec_55555555555555555555555555555555","backendId":"default","title":"Ungültige optionale Gruppe","movieCollection":{"groupKey":"invalid","title":"Nicht gruppieren"}}],"page":{"offset":0,"limit":5,"totalCount":6,"hasMore":true}})JSON","X-VDR-Suite-Home-Backend: default\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\n",200,"private, no-store");
+                 }else if(i>=65&&i<=67){
+                     const std::string groupRoute="/api/v1/recordings?backendId=default&view=movie-collection&movieCollectionOf=rec_22222222222222222222222222222222&movieCollectionKey=mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&limit=1&offset=";
+-                    assert(req.path==groupRoute+(i==66?"1":"0"));
++                    assert(req.path==groupRoute+(i==66?"1":"0")+"&nativeMatch=1");
+                     if(i==67)answer(fd,R"({"code":"permission_denied"})","",403);
+-                    else if(i==65)answer(fd,R"({"items":[{"kind":"recording","recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"Teil eins","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}}],"page":{"offset":0,"limit":1,"totalCount":2,"hasMore":true}})","X-VDR-Suite-Home-Backend: other\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\n");
+-                    else answer(fd,R"({"items":[{"kind":"recording","recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"Teil zwei","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}}],"page":{"offset":1,"limit":1,"totalCount":2,"hasMore":false}})","X-VDR-Suite-Home-Backend: default\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\n");
++                    else if(i==65)answer(fd,R"({"items":[{"kind":"recording","recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"Teil eins","nativeMatchProof":"dc9f3efad316d435b0cdb746563481f9974eb7f81c56ba6a38f86c459a2816fa","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}}],"page":{"offset":0,"limit":1,"totalCount":2,"hasMore":true}})","X-VDR-Suite-Home-Backend: other\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\n");
++                    else answer(fd,R"({"items":[{"kind":"recording","recordingId":"rec_22222222222222222222222222222222","backendId":"default","title":"Teil zwei","nativeMatchProof":"19dd1038feb7a65fcf63fab89d9c8ffb71ddea637422632910ccdfe4b77bc14c","movieCollection":{"groupKey":"mc1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Filmreihe"}}],"page":{"offset":1,"limit":1,"totalCount":2,"hasMore":false}})","X-VDR-Suite-Home-Backend: default\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\nX-VDR-Suite-Home-Recording-Scope: vsr-"+std::string(64,'a')+"\r\n");
+                 }else if(i>=68&&i<=73){
+                     assert(req.method=="GET"&&req.body.empty());
+                     assert(req.path=="/api/v1/recording-playback-sessions/progress?backendId=default&recordingId=rec_0123456789abcdef0123456789abcdef");
+@@ -515,6 +515,36 @@
+                     else if(i==76)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","positionSeconds":240,"hasProgress":true,"revision":9,"replayed":false})");
+                     else if(i==77)answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","positionSeconds":0,"hasProgress":false,"revision":8,"replayed":false})");
+                     else answer(fd,R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","positionSeconds":0,"hasProgress":true,"revision":8,"replayed":false})");
++                }else if(i>=94){
++                    const std::string recRoute="/api/v1/recordings?backendId=default&view=";
++                    const std::string genreRoute="/api/v1/genres/recordings?backendId=default&genreId=action&limit=6&offset=0&locale=de";
++                    const std::string pagination="&limit=6&offset=0";
++                    if(i==94||i==95||i==96){
++                        const auto route=i==94?recRoute+"new"+pagination:i==95?genreRoute:recRoute+"folders"+pagination;
++                        assert(req.path==route+"&nativeMatch=1");
++                        answer(fd,R"NP({"items":[{"recordingId":"rec_11111111111111111111111111111111","backendId":"default","kind":"recording","title":"Same title","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cardMetadata":{"title":"Same title","episodeName":"Pilot","seasonNumber":2,"episodeNumber":3},"nativeMatchProof":"dc9f3efad316d435b0cdb746563481f9974eb7f81c56ba6a38f86c459a2816fa"},{"recordingId":"rec_22222222222222222222222222222222","backendId":"default","kind":"recording","title":"Same title","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cardMetadata":{"title":"Same title","episodeName":"Pilot","seasonNumber":2,"episodeNumber":3},"nativeMatchProof":"19dd1038feb7a65fcf63fab89d9c8ffb71ddea637422632910ccdfe4b77bc14c"}],"page":{"offset":0,"limit":6,"totalCount":2,"hasMore":false}})NP");
++                    }else if(i==97){
++                        assert(req.path==genreRoute+"&nativeMatch=1");
++                        answer(fd,R"NP({"items":[{"recordingId":"rec_11111111111111111111111111111111","backendId":"default","kind":"recording","title":"Bad","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cardMetadata":{"title":"Bad","episodeName":"Pilot","seasonNumber":2,"episodeNumber":3},"nativeMatchProof":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},{"recordingId":"rec_22222222222222222222222222222222","backendId":"default","kind":"recording","title":"Wrong type","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cardMetadata":{"title":"Wrong type","episodeName":"Pilot","seasonNumber":2,"episodeNumber":3},"nativeMatchProof":123},{"recordingId":"rec_44444444444444444444444444444444","backendId":"default","kind":"recording","title":"Wrong identity","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cardMetadata":{"title":"Wrong identity","episodeName":"Pilot","seasonNumber":2,"episodeNumber":3},"nativeMatchProof":"dc9f3efad316d435b0cdb746563481f9974eb7f81c56ba6a38f86c459a2816fa"}],"page":{"offset":0,"limit":6,"totalCount":3,"hasMore":false}})NP");
++                    }else if(i==98||i==100){
++                        assert(req.path=="/api/v1/recordings/rec_11111111111111111111111111111111?backendId=default&nativeMatch=1");
++                        if(i==98)answer(fd,R"NP({"recordingId":"rec_11111111111111111111111111111111","backendId":"default","title":"Old detail","nativeMatchProof":"dc9f3efad316d435b0cdb746563481f9974eb7f81c56ba6a38f86c459a2816fa"})NP");
++                        else answer(fd,R"({"code":"permission_denied"})","",403);
++                    }else if(i==99){
++                        assert(req.path=="/api/v1/recordings/rec_44444444444444444444444444444444?backendId=default&nativeMatch=1");
++                        answer(fd,R"({"code":"not_found"})","",404);
++                    }else if(i==101){
++                        assert(req.path==genreRoute+"&nativeMatch=1");
++                        answer(fd,R"({"code":"invalid_request"})","",400);
++                    }else if(i==102||i==103){
++                        assert(req.path==genreRoute);
++                        answer(fd,R"NP({"items":[{"recordingId":"rec_11111111111111111111111111111111","backendId":"default","kind":"recording","title":"Old","preferredArtworkId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cardMetadata":{"title":"Old","episodeName":"Pilot","seasonNumber":2,"episodeNumber":3}}],"page":{"offset":0,"limit":6,"totalCount":1,"hasMore":false}})NP");
++                    }else if(i==104||i==105){
++                        assert(req.path==genreRoute+"&nativeMatch=1");
++                        answer(fd,R"({"code":"permission_denied"})","",i==104?403:401);
++                    }else{
++                        assert(false);
++                    }
+                 }else if(i>=88){
+                     const int offset=(i-88)%2;
+                     assert(req.path=="/api/v1/genres?backendId=default&limit=30&offset="+std::to_string(offset)+"&locale=de");
+@@ -683,6 +713,13 @@
+     assert(group.children[0].children[1].recording.preferredArtworkId.empty());
+     assert(group.children[0].title=="Staffel 1"&&group.children[0].children[0].title=="Eins");
+     assert(group.children[0].children[1].title=="Zwei");
++    suiteosd::CoreSearchEvent seriesCompact;std::string seriesNative;
++    assert(group.recording.nativeMatchProof.empty()&&group.children[0].recording.nativeMatchProof.empty());
++    assert(reopened.resolveHomeRecording(group.children[0].children[1].recording,{"/video/a.rec"},seriesCompact,seriesNative).ok);
++    assert(seriesNative=="/video/a.rec"&&seriesCompact.recordingMetadata.episodeNumber==2);
++    auto changedProof=series;
++    changedProof.cards[0].children[0].children[1].recording.nativeMatchProof.clear();
++    assert(!suiteosd::SameHomePage(series,changedProof));
+     assert(group.children[1].title=="Extras"&&group.children[1].children[0].subtitle=="Folge 1–2");
+     assert(series.cards[1].children[0].title=="Staffel unbekannt");
+     auto changedSeries=series;changedSeries.cards[0].children[0].children[0].title="Korrektur";
+@@ -764,6 +801,9 @@
+     assert(moviePage.cards[0].movieCollectionKey=="mc1_"+std::string(32,'a'));
+     assert(moviePage.cards[3].title=="Einzelfilm"&&moviePage.cards[3].recording.canonicalTitle);
+     assert(!moviePage.cards[4].recording.canonicalTitle);
++    suiteosd::CoreSearchEvent compactDetail;std::string nativeMatch;
++    assert(reopened.resolveHomeRecording(moviePage.cards[3].recording,{"/video/d.rec"},compactDetail,nativeMatch).ok);
++    assert(nativeMatch=="/video/d.rec"&&compactDetail.recordingMetadata.title=="Einzelfilm");
+     suiteosd::GroupMovieCollectionCards(moviePage);
+     assert(moviePage.cards.size()==4&&moviePage.total==6&&moviePage.nextOffset==5&&moviePage.hasMore);
+     const auto &filmGroup=moviePage.cards.front();
+@@ -779,6 +819,7 @@
+     assert(movieMembers.recordingScope.empty()); // Backend mismatch.
+     assert(movieMembers.total==2&&movieMembers.hasMore&&movieMembers.cards.front().kind==suiteosd::CoreHomeCard::Kind::Recording);
+     assert(movieMembers.cards.front().title=="Teil eins"&&movieMembers.nextOffset==1);
++    assert(reopened.resolveHomeRecording(movieMembers.cards.front().recording,{"/video/a.rec"},compactDetail,nativeMatch).ok&&nativeMatch=="/video/a.rec");
+     assert(reopened.publicHomePage("default",suiteosd::HomeKind::MovieCollection,movieKey,1,1,2026,movieMembers).ok);
+     assert(movieMembers.recordingScope.empty()); // Duplicate scope headers.
+     assert(!movieMembers.hasMore&&movieMembers.cards.front().recording.id=="rec_"+std::string(32,'2'));
+@@ -868,6 +909,32 @@
+         assert(combined.cards.size()==2);
+         assert(combined.recordingScope==(i==0?"vsr-"+std::string(64,'a'):std::string{}));
+     }
++    // Three raw projection types, two same-title recordings each. The mock
++    // accepts exactly one request per page and would fail an extra detail GET.
++    const std::vector<std::string> names{"/video/a.rec","/video/b.rec","/video/d.rec"};
++    for(auto kind:{HomeKind::New,HomeKind::Genre,HomeKind::Folders}){
++        suiteosd::CoreHomePage compact;
++        assert(reopened.publicHomePage("default",kind,kind==HomeKind::Genre?"action":"",6,0,2026,compact).ok);
++        assert(compact.cards.size()==2);
++        for(size_t i=0;i<compact.cards.size();++i){
++            assert(reopened.resolveHomeRecording(compact.cards[i].recording,names,compactDetail,nativeMatch).ok);
++            assert(nativeMatch==names[i]&&compactDetail.recordingMetadata.season==2&&compactDetail.recordingMetadata.episodeNumber==3);
++            assert(compactDetail.posterArtworkId==std::string(32,'b'));
++        }
++    }
++    suiteosd::CoreHomePage invalidProof;
++    assert(reopened.publicHomePage("default",HomeKind::Genre,"action",6,0,2026,invalidProof).ok);
++    assert(invalidProof.cards[0].recording.nativeMatchProof.empty()&&invalidProof.cards[1].recording.nativeMatchProof.empty());
++    assert(reopened.resolveHomeRecording(invalidProof.cards[0].recording,names,compactDetail,nativeMatch).ok&&nativeMatch==names[0]);
++    assert(reopened.resolveHomeRecording(invalidProof.cards[2].recording,names,compactDetail,nativeMatch).http==404&&nativeMatch.empty());
++    assert(reopened.resolveHomeRecording(invalidProof.cards[0].recording,names,compactDetail,nativeMatch).http==403&&nativeMatch.empty());
++    suiteosd::CoreHomePage oldCore;
++    assert(reopened.publicHomePage("default",HomeKind::Genre,"action",6,0,2026,oldCore).ok);
++    assert(oldCore.cards.front().recording.nativeMatchProof.empty());
++    assert(reopened.publicHomePage("default",HomeKind::Genre,"action",6,0,2026,oldCore).ok);
++    assert(reopened.setDeviceCredential(issuedCopy)); // new credential context resets negotiation
++    assert(reopened.publicHomePage("default",HomeKind::Genre,"action",6,0,2026,oldCore).http==403);
++    assert(reopened.publicHomePage("default",HomeKind::Genre,"action",6,0,2026,oldCore).http==401);
+     pairMock.join();
+     assert(suiteosd::loadDeviceProfile(vault,issuedCopy.origin,credential)&&credential.secret==issuedCopy.secret);
+     pairingClient.setOrigin("https://other.invalid");
+diff --git a/docs/roadmap-native-performance-parity.md b/docs/roadmap-native-performance-parity.md
+--- a/docs/roadmap-native-performance-parity.md
++++ b/docs/roadmap-native-performance-parity.md
+@@ -15,7 +15,7 @@
+ - NP.2a: prozessweiter Warmstart für New/Movies im bestehenden NativeHomeCache, höchstens zwei kompakte First-Page-Projektionen à 12 Karten. Gültiger Recording-Scope und identische Device-/Profil-/SSE-Fence zwingend, 5 Sekunden Proof wie im Webfrontend, Refresh vor Ablauf nur bei sichtbarer Rail. Bestehende Closed-Menu-Priming-Abfragen nutzen nun dieselbe Seitengröße; nur sechs Cover vorladen. Sichtbare exakte Cover direkt aus dem 32-MiB-Rastercache per nicht blockierendem Try-Lock (keine Dekodierung/HTTP bei Hit), normale Worker bei Miss. SSE Hello/Update/Gap/Resync/Disconnect, Grant-/Credential-/Profilwechsel, verspätete Readbacks, fehlende Proofs und Ablauf verhindern Wiederverwendung. Lokaler erweiterter Video-/Cache-Test PASS; yaVDR `make check-core-admin-http` und `NATIVE_HOME_PROJECTION_CACHE`, Video-/Cache-Regression für 4bf6d44 ebenfalls PASS (24.12.2026), kein Neubau/keine Installation. Plugin-Build und TV noch offen.
+ - NP.2b: New, Movies, Genres, Ordner und Serien nutzen denselben prozesslokalen Projektionscache. Zusammengeführte Verzeichnis-/Serienseiten tragen nur bei vollständiger, durchgehend gleicher autorisierter Recording-Scope den Proof weiter; fehlende/abweichende Proofs bleiben online-only, ohne Änderung ihrer bisherigen HTTP-Darstellung. LRU höchstens fünf Seiten und insgesamt 256 Karten einschließlich verschachtelter Kinder, keine gekürzten Navigationstrees; größere Projektionen verbleiben im bisherigen Online-Pfad. Retention bis 60 Sekunden, aber Anzeige nur unter aktuellem maximal fünf Sekunden altem Proof aus einer tatsächlichen erfolgreichen autorisierten Aufnahmeabfrage im identischen Device-/Profil-/SSE-Kontext. Andere autorisierte Rails können diesen Proof erneuern; Cache-Hits verlängern ihn nicht. Bei Schließen nur bei abgelaufenem Proof und noch vorhandenem Working Set das bestehende Closed-Menu-Priming erneut anfordern. Erweiterter lokaler Cache-/Video-Test PASS; HTTP-Mock ergänzt um identische, abweichende und fehlende Proofs auf Folgeseiten, yaVDR `make check-core-admin-http` für 7b42a11 PASS (24.12.2026), kein Neubau/keine Installation. Plugin-Build und TV NOT_VERIFIED. EPG, persönliche History und beliebige Genre-/Ordner-Unterabfragen haben keinen entsprechenden aktuellen Device-Proof; ihre bestehenden Ladepfade bleiben unverändert. Große Ordner/Serien und der Aufnahmenbrowser verbleiben für die kompakte Darstellung in NP.3; keine nachgewiesene Performance-Parität.
+ - NP.3a: native Aufnahmebrowser-Karten vom bisherigen Einzelworker auf höchstens vier sichtbare Jobs (Home-Fallback weiterhin einer) erweitert; fokussierte Karte zuerst, identische Dateinamen nicht erneut enqueuen. Bereits exakt lokal gematchte Metadaten aus Genreabfrage, Detailansicht und Home-Detailreadback in vorhandenen 48-Einträge-/16-MiB-RecordingMeta-Arbeitscache übernehmen. Artwork-only-Read bei diesen bereits bestätigten Bindungen via bestehender autorisierter Recording-Artwork-API, keine erneute Titel-/Detailabfrage; kein Cachehit allein auf älterem Metadatenstand. Neu bestätigte exakte Detail-Referenzen dürfen vorhandene browsergroße Raster im bestehenden 32-MiB-PrivateArtworkCache wiederverwenden (eigene Variante, unveränderte Cache-Control-/Epoch-/Credential-Grenzen). Lokaler Worker-/Identitäts-/Video-/Cache-Test PASS; vollständiger Plugin-Build und reale TV-Abnahme offen. Unbekannte native Aufnahmen brauchen weiterhin die kanonische Suche und exakte Detailprüfung; Serien-/Genre-/Ordner-Bulkpfade ohne per-Karte-Identitätsauflösung bleiben NP.3b. Keine Titelheuristik zur Wiedergabe-/Löschbindung, kein neuer Grant oder Core-Endpunkt.
+-- NP.3b Core-Vertrag (Patch gegen Core 180843b24): opt-in `nativeMatch=1` liefert den bestehenden Detail-Nachweis `nativeMatchProof` in Genre-/Serien-Genre-, Ordner-, New-, Movies- und Filmreihen-Aufnahmekarten; ohne Parameter unverändert, keine neuen Grants, Endpunkte oder Cache-Zulassungen. Fokussierte Core-Regressionen und `make daemon` in der Entwicklungsumgebung PASS; yaVDR, CI und reale Abnahme NOT_VERIFIED. SuiteOSD-Anbindung (N+1-Entfall) noch offen.
++- NP.3b: Core-Patch gegen 180843b24 auf yaVDR angewendet; ursprüngliche Core-Regressionen und Daemon-Build laut Maintainer PASS (24.12.2026), keine Installation/Neustarts. Sechs Range-Loop-Compilerwarnungen separat korrigiert; erneuter Core-Test auf yaVDR offen. SuiteOSD fordert `nativeMatch=1` für lokale Recording-Karten in Genres, Serienmitgliedern, Ordnern, New, Movies und Filmreihen an, prüft 64-stelligen Hex-Nachweis und exakte native Gleichheit, übernimmt kompakte Titel/Episode/Artwork-ID in bestehende Worker/Caches. Kein Detail-GET zur Identitätsauflösung bei erfolgreichem Match; fehlende/ungültige Proofs verwenden die bisherige autorisierte Detailabfrage. Ältere Core-Parser mit HTTP 400 invalid_request erhalten dieselbe autorisierte Abfrage ohne Zusatzparameter; 401/403 lösen keinen Fallback aus. Keine Titelbindung, keine neuen Cache-Budgets, Grants oder Endpunkte. Explizit geöffnete Rich-Details und bestehende Serien-Reparatur bleiben separat. HTTP-Mock ergänzt um request-genaue N+1-Regressionen; lokaler Recording-/Video-/Cache-Test PASS, HTTP-Testquellsyntax PASS, HTTP-Ausführung lokal ohne json-c-dev nicht möglich. Vollständiger Build, erneute Core-Tests, HTTP-Mock-Ausführung und reale TV-/Performance-Abnahme auf yaVDR NOT_VERIFIED.
+ - Die neue Teilroadmap erweitert die bereits freigegebene Performance-Vorgabe; sie ersetzt nicht die bestehenden Sicherheits-, API-, Layout-, Wiedergabe- oder Abnahmeregeln.
+ 
+ ## Tatsächlicher Unterschied zum Webfrontend

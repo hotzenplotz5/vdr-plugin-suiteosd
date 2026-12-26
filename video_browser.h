@@ -3,15 +3,30 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <regex>
 #include <string>
+#include <string_view>
+#include <set>
 #include <vector>
+#include <sys/stat.h>
+#include "mediaplayer-bookmarks-v1.h"
 
 namespace suiteosd {
 
 namespace video_fs = std::filesystem;
 
+
+inline const char *VideoArtworkTrace(std::string_view variant, bool hit)
+{
+    if(variant=="poster")return hit?"video_poster_hit":"video_poster_miss";
+    if(variant=="portrait")return hit?"video_portrait_hit":"video_portrait_miss";
+    if(variant=="backdrop")return hit?"video_backdrop_hit":"video_backdrop_miss";
+    return "video_variant_unknown";
+}
 
 struct VideoMetadata {
     std::string title;
@@ -87,12 +102,220 @@ inline VideoMetadata ParseVideoMetadata(
     return result;
 }
 
+// List rows show titles only. A detail view needs just its selected poster.
+inline bool VideoPosterNeeded(bool grid, bool details, bool selected)
+{
+    return grid || (details && selected);
+}
+
+inline bool ReuseVideoViewMatch(const std::string &priorScope,
+    const std::string &currentScope, const std::string &status,
+    std::chrono::steady_clock::duration age)
+{
+    return !priorScope.empty() && priorScope == currentScope &&
+           status == "matched" && age >= std::chrono::seconds(0) &&
+           age < std::chrono::minutes(30);
+}
+
+// The local file candidate view is not a recording-SSE projection.
+// Recording revisions (including the reconnect hello) are intentionally absent.
+struct VideoMetadataScope {
+    unsigned long profile=0;
+    std::uint64_t artworkEpoch=0;
+    bool update(unsigned long nextProfile,std::uint64_t nextEpoch){
+        if(profile==nextProfile && artworkEpoch==nextEpoch)return false;
+        profile=nextProfile;artworkEpoch=nextEpoch;
+        return true;
+    }
+};
+
+enum class VideoMetadataWork { None, Resolve, Poster };
+
+// A missing raster has a short retry interval, not a short metadata lifetime.
+// Retained results are scoped to this open view; actual resolver reuse still
+// requires ReuseVideoViewMatch (credential equality and a fresh match).
+inline VideoMetadataWork NextVideoMetadataWork(bool ok,bool matched,bool hasReference,
+    bool hasPoster,bool deferred,bool wantPoster,
+    std::chrono::steady_clock::duration matchAge,
+    std::chrono::steady_clock::duration attemptAge){
+    using namespace std::chrono;
+    if(!ok)return attemptAge>=seconds(30)?VideoMetadataWork::Resolve:VideoMetadataWork::None;
+    if(matchAge>=(matched?minutes(30):minutes(5)))
+        return attemptAge>=seconds(30)?VideoMetadataWork::Resolve:VideoMetadataWork::None;
+    if(matched&&hasReference&&!hasPoster&&wantPoster&&(deferred||attemptAge>=seconds(30)))
+        return VideoMetadataWork::Poster;
+    return VideoMetadataWork::None;
+}
+
 struct VideoEntry {
     video_fs::path path;
     std::string title;
     bool directory;
     VideoMetadata metadata{};
+    // Worker snapshot only. Never used to authorize playback or Core access.
+    std::string inventoryKey{};
 };
+
+// One playback return only. The provider owns resume and completion.
+struct VideoPosition {
+    int position=0,duration=0;
+    void observe(unsigned session,unsigned owner,bool sameUri,int ms,int total){
+        if(!owner || session!=owner)return;
+        if(!sameUri || ms<0 || (total>0 && ms>total)){
+            position=duration=0;
+            return;
+        }
+        position=ms;
+        duration=std::max(0,total);
+    }
+    // Upstream idle event: endPositionMs is exact, 0 means nothing to resume.
+    // A failure without a position keeps the last one seen.
+    void finish(bool finished,bool failed,int endMs){
+        if(finished){position=duration=0;return;}
+        if(endMs<=0){
+            if(!failed)position=duration=0;
+            return;
+        }
+        position=duration>0?std::min(endMs,duration):endMs;
+    }
+    std::string label()const{
+        if(position<=0)return {};
+        auto format=[](int ms){
+            const int seconds=ms/1000;
+            auto two=[](int n){return (n<10?"0":"")+std::to_string(n);};
+            return (seconds>=3600?std::to_string(seconds/3600)+":":"")+
+                (seconds>=3600?two(seconds/60%60):std::to_string(seconds/60))+":"+two(seconds%60);
+        };
+        return duration>0?format(position)+" / "+format(duration):
+            "Fortsetzen bei "+format(position);
+    }
+};
+
+// Separate native state from account-scoped Core metadata and artwork revisions.
+class VideoBookmarkSnapshot {
+    MediaplayerBookmarksV1 value{};
+    bool available_=false;
+public:
+    bool available()const{return available_;}
+    void replace(bool supported,const MediaplayerBookmarksV1 &next){
+        available_=supported && next.size==sizeof(next) && next.count<=5;
+        value=available_?next:MediaplayerBookmarksV1{};
+    }
+    bool needsDurations()const{
+        if(!available_)return false;
+        for(uint32_t i=0;i<value.count;++i)
+            if(value.entries[i].positionMs>0 && value.entries[i].durationMs<=0)return true;
+        return false;
+    }
+    bool mergeDurations(const MediaplayerBookmarksV1 &other){
+        if(!available_ || other.size!=sizeof(other) || other.count>5)return false;
+        bool changed=false;
+        for(uint32_t i=0;i<value.count;++i){
+            auto &a=value.entries[i];
+            if(a.positionMs<=0 || a.durationMs>0)continue;
+            const size_t len=strnlen(a.uri,sizeof(a.uri));
+            if(!len || len==sizeof(a.uri))continue;
+            for(uint32_t j=0;j<other.count;++j){
+                const auto &b=other.entries[j];
+                if(b.positionMs!=a.positionMs || b.durationMs<a.positionMs ||
+                   strnlen(b.uri,sizeof(b.uri))!=len || std::memcmp(a.uri,b.uri,len)!=0)continue;
+                a.durationMs=b.durationMs;
+                changed=true;
+                break;
+            }
+        }
+        return changed;
+    }
+    VideoPosition position(const VideoEntry &entry)const{
+        if(!available_ || entry.directory || entry.inventoryKey.empty())return {};
+        for(uint32_t i=0;i<value.count;++i){
+            const auto &b=value.entries[i];
+            const auto length=strnlen(b.uri,sizeof(b.uri));
+            if(length==sizeof(b.uri) || !length || b.positionMs<=0 ||
+               entry.path.native()!=std::string_view(b.uri,length))continue;
+            return {b.positionMs,b.durationMs>=b.positionMs?b.durationMs:0};
+        }
+        return {};
+    }
+};
+
+// Preserve the six-column viewport; use Home's full-bleed portrait style.
+struct VideoCardLayout {
+    static constexpr int width=238,height=440,step=254,left=40,top=155;
+    static constexpr int posterWidth=width-2,posterHeight=posterWidth*3/2;
+    static constexpr int inset=10,titleY=370,timeY=402,progressY=height-9;
+    static constexpr int x(int cell){return left+cell*step;}
+};
+static_assert(VideoCardLayout::posterHeight<VideoCardLayout::titleY);
+static_assert(VideoCardLayout::titleY+23<VideoCardLayout::timeY);
+static_assert(VideoCardLayout::timeY+19<VideoCardLayout::progressY);
+static_assert(VideoCardLayout::progressY+4<VideoCardLayout::height);
+
+struct VideoPlaybackActions {
+    const char *primary="";
+    bool restart=false,info=false;
+};
+inline VideoPlaybackActions VideoPlaybackActionsFor(bool directory,bool resume){
+    if(directory)return {"OK: Öffnen",false,false};
+    return {resume?"OK: Fortsetzen":"OK: Abspielen",resume,true};
+}
+
+// MediaPlayer-Bookmark-v1.0, copied from the provider's 16-byte wire ABI.
+struct VideoBookmarkEvent {
+    std::uint32_t size,session;
+    std::int32_t positionMs,durationMs;
+};
+static_assert(sizeof(VideoBookmarkEvent)==16);
+
+class VideoBookmarkReturn {
+    unsigned owner=0;
+    bool received=false;
+    VideoPosition value{};
+public:
+    void begin(unsigned session){owner=session;received=false;value={};}
+    bool accept(const void *payload){
+        if(!payload || !owner || received)return false;
+        std::uint32_t size=0;
+        std::memcpy(&size,payload,sizeof(size));
+        if(size!=sizeof(VideoBookmarkEvent))return false;
+        VideoBookmarkEvent e{};
+        std::memcpy(&e,payload,sizeof(e));
+        if(e.session!=owner || e.positionMs<0 || e.durationMs<0 ||
+           (e.durationMs && e.positionMs>e.durationMs))return false;
+        value.observe(e.session,owner,true,e.positionMs,e.durationMs);
+        received=true;
+        return true;
+    }
+    bool take(unsigned session,VideoPosition &out){
+        if(!received || !owner || session!=owner)return false;
+        out=value;
+        begin(0);
+        return true;
+    }
+};
+
+struct VideoPlaybackReturnKey {
+    std::string inventory;
+    unsigned long profile=0,accountRevision=0;
+    bool current(unsigned long actor,unsigned long account)const{
+        return !inventory.empty() && profile==actor && accountRevision==account;
+    }
+    bool currentLocal(unsigned long actor)const{
+        return !inventory.empty() && profile==actor;
+    }
+    bool matchesLocal(const VideoEntry &entry,unsigned long actor)const{
+        return currentLocal(actor) && !entry.directory && inventory==entry.inventoryKey;
+    }
+    bool matches(const VideoEntry &entry,unsigned long actor,unsigned long account)const{
+        return current(actor,account) && !entry.directory && inventory==entry.inventoryKey;
+    }
+};
+
+inline bool VideoGridNeedsPaint(const VideoEntry &entry,
+    const std::set<std::string> *changed)
+{
+    return !changed || (!entry.directory && changed->count(entry.inventoryKey) != 0);
+}
 
 inline bool IsVideoFile(const video_fs::path &path)
 {
@@ -217,27 +440,26 @@ public:
         video_fs::directory_iterator end;
 
         while(!ec && it != end) {
-            std::error_code statusError;
-
             const auto path = it->path();
             const auto name = path.filename().string();
-            const auto st = it->symlink_status(statusError);
+            struct stat st{};
 
-            if(!statusError &&
-               !name.empty() &&
-               name.front() != '.') {
-
-                const bool dir =
-                    video_fs::is_directory(st);
-
-                if(dir ||
-                   (video_fs::is_regular_file(st) &&
-                    IsVideoFile(path))) {
+            if(!name.empty() && name.front() != '.' &&
+               ::lstat(path.c_str(), &st) == 0) {
+                const bool dir = S_ISDIR(st.st_mode);
+                if(dir || (S_ISREG(st.st_mode) && IsVideoFile(path))) {
                     VideoEntry entry{path, name, dir};
 
-                    if(!dir)
-                        entry.metadata =
-                            ParseVideoMetadata(path);
+                    if(!dir) {
+                        entry.metadata = ParseVideoMetadata(path);
+                        entry.inventoryKey = path.native();
+                        // NUL cannot occur in a POSIX path.
+                        entry.inventoryKey.push_back(char(0));
+                        entry.inventoryKey += std::to_string(st.st_dev) + ":" +
+                            std::to_string(st.st_ino) + ":" + std::to_string(st.st_size) + ":" +
+                            std::to_string(st.st_mtim.tv_sec) + ":" + std::to_string(st.st_mtim.tv_nsec) + ":" +
+                            std::to_string(st.st_ctim.tv_sec) + ":" + std::to_string(st.st_ctim.tv_nsec);
+                    }
 
                     result.push_back(entry);
                 }

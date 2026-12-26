@@ -13,6 +13,172 @@ using namespace suiteosd;
 int main(int argc, char **argv)
 {
     assert(argc == 2);
+    {
+        VideoBookmarkReturn bookmark;
+        VideoPosition view{9000,20000};
+        VideoBookmarkEvent e{16,42,12000,20000};
+        assert(!bookmark.accept(&e));
+        bookmark.begin(42);
+        assert(!bookmark.take(42,view)); // Idle before the bookmark
+        unsigned shortPayload=4;
+        assert(!bookmark.accept(&shortPayload));
+        e.session=41; assert(!bookmark.accept(&e));
+        e.session=42; e.positionMs=22000; assert(!bookmark.accept(&e));
+        e.positionMs=12000; assert(bookmark.accept(&e));
+        assert(!bookmark.accept(&e) && !bookmark.take(41,view));
+        assert(bookmark.take(42,view) && view.position==12000);
+        assert(!bookmark.take(42,view));
+        bookmark.begin(43);
+        e={16,43,0,0};
+        assert(bookmark.accept(&e) && bookmark.take(43,view));
+        assert(view.label().empty());
+        bookmark.begin(44); e={16,44,5000,0}; assert(bookmark.accept(&e));
+        bookmark.begin(45); assert(!bookmark.take(44,view));
+        std::cout<<"MP7_BOOKMARK_RETURN=PASS\n";
+    }
+    {
+        VideoPosition pos;
+        pos.observe(0,0,true,5000,9000);
+        assert(pos.label().empty());
+        pos.observe(5,5,true,65000,120000);
+        pos.observe(7,5,true,3000,4000);
+        assert(pos.label()=="1:05 / 2:00");
+        pos.observe(5,5,true,9000,-1);
+        assert(pos.label()=="Fortsetzen bei 0:09");
+        pos.observe(5,5,true,11000,10000);
+        assert(pos.label().empty());
+        pos.observe(5,5,true,10000,10000);
+        assert(pos.label()=="0:10 / 0:10");
+        pos.observe(5,5,true,3661000,7200000);
+        assert(pos.label()=="1:01:01 / 2:00:00");
+        pos.observe(5,5,false,5000,6000);
+        assert(pos.label().empty());
+        std::cout<<"MP7_POSITION_EVENT=PASS\n";
+    }
+    {
+        ScheduleRefresh refresh;
+        using namespace std::chrono;
+        const auto start=steady_clock::time_point{};
+        assert(!refresh.take(false,false,start));
+        assert(refresh.take(true,false,start));
+        for(int ms=1;ms<750;++ms)
+            assert(!refresh.take(true,false,start+milliseconds(ms)));
+        assert(refresh.take(false,false,start+milliseconds(750)));
+        assert(!refresh.take(true,false,start+milliseconds(751)));
+        assert(refresh.take(false,true,start+milliseconds(752)));
+        assert(!refresh.take(false,false,start+seconds(3)));
+        assert(refresh.take(true,false,start+seconds(4)));
+        assert(refresh.take(true,false,start+milliseconds(4750)));
+        std::cout << "NATIVE_SCHEDULE_COALESCING=PASS\n";
+    }
+    for(const std::string variant : {"poster","portrait","backdrop"}){
+        assert(VideoArtworkTrace(variant,true)=="video_"+variant+"_hit");
+        assert(VideoArtworkTrace(variant,false)=="video_"+variant+"_miss");
+    }
+    assert(std::string(VideoArtworkTrace("private",true))=="video_variant_unknown");
+    std::cout << "VIDEO_ARTWORK_VARIANTS=PASS\n";
+    assert(VideoPosterNeeded(true,false,false));
+    assert(!VideoPosterNeeded(false,false,true));
+    assert(!VideoPosterNeeded(false,true,false));
+    assert(VideoPosterNeeded(false,true,true));
+    const auto freshAge=std::chrono::seconds(45);
+    assert(ReuseVideoViewMatch("a","a","matched",freshAge));
+    assert(!ReuseVideoViewMatch("a","b","matched",freshAge));
+    assert(!ReuseVideoViewMatch("","","matched",freshAge));
+    assert(!ReuseVideoViewMatch("a","a","ambiguous",freshAge));
+    assert(!ReuseVideoViewMatch("a","a","matched",std::chrono::minutes(30)));
+    std::cout << "VIDEO_VIEW_POSTER_REUSE=PASS\n";
+    assert(RecordingCardReadAllowed(true,0,false));
+    assert(RecordingCardReadAllowed(true,3,false));
+    assert(!RecordingCardReadAllowed(true,4,false));
+    assert(!RecordingCardReadAllowed(true,0,true));
+    assert(RecordingCardReadAllowed(false,0,false));
+    assert(!RecordingCardReadAllowed(false,1,false));
+    const auto recId="rec_"+std::string(32,'a');
+    assert(ReuseRecordingCardDetail("default",recId));
+    assert(!ReuseRecordingCardDetail("foreign",recId));
+    assert(!ReuseRecordingCardDetail("default","rec_invalid"));
+    assert(!ReuseRecordingCardDetail("default",recId+"\nsc1_"+std::string(32,'a')));
+    std::cout<<"NATIVE_RECORDING_CARD_WORKERS=PASS\n";
+
+    // The existing NativeHome owner may reuse only a current, bounded,
+    // device-authorized projection in the same live recording SSE epoch.
+    {
+        struct Page {
+            std::string recordingScope,historyScope;
+            std::vector<int> cards;
+        };
+        RecordingProjectionFence fence;
+        HomeProjectionCache<int,Page> pages;
+        auto at=HomeProjectionCache<int,Page>::Clock::now();
+        Page page{"scope-a","",{1,2,3}};
+        auto put=[&](int key,const Page &p,unsigned long profile=7,const std::string &credential="cred-a"){
+            const auto stream=fence.capture();
+            pages.put(key,p,credential,profile,stream,stream,pages.version(),at,at);
+        };
+        put(1,page);assert(!pages.get(1,7,fence.capture(),at));
+        fence.connected();const auto live=fence.capture();assert(live);
+        put(1,page);put(2,page);
+        auto warm=pages.get(1,7,live,at);assert(warm&&warm->page.cards==page.cards&&warm->credential=="cred-a");
+        assert(pages.current(warm->stamp,7,live,at+std::chrono::seconds(4)));
+        assert(!pages.current(warm->stamp,7,live,at+std::chrono::seconds(5)));
+        assert(!pages.get(1,8,live,at)); // profile change
+        put(1,page);put(3,page);put(4,page);put(5,page);put(6,page);
+        assert(!pages.get(2,7,live,at)); // at most five, LRU
+        auto before=pages.get(1,7,live,at);assert(before);
+        Page drift{"scope-b","",{9}};put(3,drift);
+        assert(!pages.current(before->stamp,7,live,at)&&!pages.get(1,7,live,at));
+        auto same=pages.get(3,7,live,at);assert(same);
+        put(1,drift,7,"cred-b");assert(!pages.current(same->stamp,7,live,at)); // credential partition
+        Page privateHistory{"scope-b","account",{4}};put(2,privateHistory,7,"cred-b");
+        assert(!pages.get(2,7,live,at));
+        Page large{"scope-b","",std::vector<int>(13,1)};put(2,large,7,"cred-b");
+        assert(!pages.get(2,7,live,at));
+        auto version=pages.version();
+        put(1,Page{},7,"cred-b");assert(!pages.get(1,7,live,at)); // missing live proof
+        pages.put(1,drift,"cred-b",7,live,live,version,at,at);
+        assert(!pages.get(1,7,live,at)); // retired request cannot resurrect
+        put(1,page);fence.changed();
+        assert(!pages.get(1,7,fence.capture(),at));
+        pages.put(1,page,"cred-a",7,live,fence.capture(),pages.version(),at,at);
+        assert(!pages.get(1,7,fence.capture(),at)); // racing update
+        put(1,page);fence.disconnected();assert(!fence.capture()&&!pages.get(1,7,0,at));
+        fence.connected();assert(fence.capture()!=live&&!pages.get(1,7,fence.capture(),at));
+        // Expired proof never authorizes a retained projection. An
+        // independently authorized page may renew the same live domain.
+        put(1,page);const auto nextLive=fence.capture();
+        assert(!pages.get(1,7,nextLive,at+std::chrono::seconds(6)));
+        assert(pages.needsProof(7,nextLive,at+std::chrono::seconds(6)));
+        pages.put(2,page,"cred-a",7,nextLive,nextLive,pages.version(),at+std::chrono::seconds(6),at+std::chrono::seconds(6));
+        assert(pages.get(1,7,nextLive,at+std::chrono::seconds(6)));
+        assert(!pages.get(1,7,nextLive,at+std::chrono::seconds(60)));
+        const auto renewed=at+std::chrono::seconds(7);
+        pages.put(3,Page{"scope-a","",std::vector<int>(20,1)},"cred-a",7,nextLive,nextLive,pages.version(),renewed,renewed,200,256);
+        assert(pages.get(3,7,nextLive,renewed));
+        pages.put(4,page,"cred-a",7,nextLive,nextLive,pages.version(),renewed,renewed,257,256);
+        assert(!pages.get(4,7,nextLive,renewed));
+        pages.put(5,page,"cred-a",7,nextLive,nextLive,pages.version(),renewed,renewed,100,256);
+        assert(!pages.get(3,7,nextLive,renewed)&&pages.get(5,7,nextLive,renewed));
+        const auto oldVersion=pages.version();
+        const auto oldStream=fence.capture();
+        fence.disconnected();
+        assert(!pages.get(5,7,fence.capture(),renewed));
+        pages.clear(); // profile switch while offline
+        fence.connected();
+        const auto active=fence.capture();
+        pages.put(5,drift,"cred-b",8,active,active,pages.version(),renewed,renewed);
+        pages.put(5,page,"cred-a",7,oldStream,active,oldVersion,renewed,renewed);
+        auto fresh=pages.get(5,8,active,renewed);
+        assert(fresh && fresh->credential=="cred-b" && fresh->page.recordingScope=="scope-b");
+        assert(!pages.get(5,7,active,renewed));
+        fence.disconnected();
+        assert(!pages.current(fresh->stamp,8,fence.capture(),renewed));
+        fence.connected();
+        assert(!pages.get(5,8,fence.capture(),renewed));
+        std::cout<<"NP5C_OFFLINE_RECONNECT_PROFILE=PASS\n";
+        std::cout<<"NATIVE_HOME_PROJECTION_CACHE=PASS\n";
+    }
+
 
     // Reopening an OSD uses the same process-owned raster cache. Verify its
     // real key construction, TTL, bounded LRU and variant/scope separation.
@@ -20,6 +186,23 @@ int main(int argc, char **argv)
         std::vector<uint32_t> argb;
         bool valid() const {return !argb.empty();}
     };
+    {
+        VideoPortraits<Pixels> worker;
+        Pixels source{{1,2,3,4}};
+        const auto *pixels=source.argb.data();
+        const auto bytes=source.argb.capacity()*sizeof(uint32_t);
+        assert(worker.add(0,Pixels{}).empty());
+        const auto id=worker.add(1,std::move(source));
+        assert(id=="1" && worker.images.size()==1);
+        auto view=std::move(worker);
+        for(int frame=0;frame<100;++frame){
+            const auto &image=view.images.at("api:"+id);
+            assert(image.argb.data()==pixels && view.bytes()==bytes);
+        }
+        view.images.clear();
+        assert(view.bytes()==0);
+        std::cout << "VIDEO_PORTRAIT_STORAGE=PASS\n";
+    }
     const auto key=MovieArtworkCacheKey("device-a","default",1,"poster","movie:13:/cover.jpg",2,2);
     using Key=std::decay_t<decltype(key)>;
     PrivateArtworkCache<Key,Pixels> cache(32);
@@ -32,6 +215,10 @@ int main(int argc, char **argv)
     const auto foreign=MovieArtworkCacheKey("device-a","foreign",1,"poster","movie:13:/cover.jpg",2,2);
     cache.put(key,{"movie:13:/cover.jpg",{{1,2,3,4}},expiry},now);
     assert(cache.get(key,now).pixels.valid());
+    assert(cache.tryGetFor(cache.epoch(),key,"movie:13:/cover.jpg",now).pixels.valid());
+    assert(!cache.tryGetFor(cache.epoch(),key,"another-asset",now).pixels.valid());
+    assert(!cache.tryGetFor(cache.epoch(),key,"movie:13:/cover.jpg",expiry).pixels.valid());
+    cache.put(key,{"movie:13:/cover.jpg",{{1,2,3,4}},expiry},now);
     for(const auto &miss:{other,next,backdrop,portrait,foreign})
         assert(!cache.get(miss,now).pixels.valid());
     cache.put(backdrop,{"movie:13:/cover.jpg",{{1,2,3,4}},expiry},now);
@@ -39,8 +226,10 @@ int main(int argc, char **argv)
     cache.put(portrait,{"movie:13:/cover.jpg",{{1,2,3,4}},expiry},now);
     assert(!cache.get(backdrop,now).pixels.valid()&&cache.pixelBytes()<=32);
     assert(!cache.get(key,expiry).pixels.valid());
+    const auto retiredEpoch=cache.epoch();
     cache.clear();
     assert(cache.pixelBytes()==0&&!cache.get(portrait,now).pixels.valid());
+    assert(!cache.tryGetFor(retiredEpoch,portrait,"movie:13:/cover.jpg",now).pixels.valid());
     std::cout << "VIDEO_PRIVATE_ARTWORK_CACHE=PASS\n";
 
     // Cacheable identical requests share a load, including simultaneous OSD
@@ -219,6 +408,38 @@ int main(int argc, char **argv)
 
     assert(browser.PlaybackPath(entries[2], uri));
     assert(uri == (root / "Film.MKV").string());
+
+    const auto original = entries[2].inventoryKey;
+    assert(!original.empty() && browser.Entries()[2].inventoryKey == original);
+    const auto file = entries[2].path;
+    const auto renamed = root / "Film.mp4";
+    video_fs::rename(file, renamed);
+    auto moved = browser.Entries()[2];
+    assert(moved.metadata.title == entries[2].metadata.title);
+    assert(moved.inventoryKey != original);
+    const VideoPlaybackReturnKey playback{original,7,9};
+    assert(playback.matches(entries[2],7,9));
+    assert(!playback.matches(entries[2],8,9));
+    assert(!playback.matches(entries[2],7,10));
+    assert(!playback.matches(moved,7,9));
+    assert(!VideoPlaybackReturnKey{}.matches(entries[2],7,9));
+    const std::set<std::string> dirty{original};
+    assert(VideoGridNeedsPaint(entries[0],nullptr));
+    assert(!VideoGridNeedsPaint(entries[0],&dirty));
+    assert(VideoGridNeedsPaint(entries[2],&dirty));
+    assert(!VideoGridNeedsPaint(moved,&dirty));
+    std::cout << "VIDEO_GRID_PARTIAL_PAINT=PASS\n";
+    video_fs::resize_file(renamed, video_fs::file_size(renamed) + 1);
+    auto edited = browser.Entries()[2];
+    assert(edited.inventoryKey != moved.inventoryKey);
+    video_fs::copy_file(renamed, file);
+    video_fs::last_write_time(file, video_fs::last_write_time(renamed));
+    video_fs::rename(file, renamed);
+    assert(browser.Entries()[2].inventoryKey != edited.inventoryKey);
+    video_fs::rename(renamed, file);
+    assert(!playback.matches(browser.Entries()[2],7,9));
+    std::cout << "MP7_PLAYBACK_RETURN_IDENTITY=PASS\n";
+    std::cout << "VIDEO_INVENTORY_IDENTITY=PASS\n";
 
     assert(browser.Enter(entries[0]));
     assert(!browser.AtRoot());

@@ -4,7 +4,7 @@
 	dh $@ --with vdrplugin
 
 override_dh_auto_test:
-	$(MAKE) check-navigation check-artwork check-epg-timeline check-logos check-recording-browser check-photo-gallery check-photo-carousel check-settings-navigation check-core-admin-navigation check-core-admin-http check-skin-registration check-detail-model
+	$(MAKE) check-navigation check-artwork check-epg-timeline check-logos check-recording-browser check-photo-gallery check-photo-carousel check-settings-navigation check-core-admin-navigation check-core-admin-http check-skin-registration check-detail-model check-mediaplayer check-yavdr-acceptance
 
 override_dh_auto_install:
 	# A reused debhelper build stamp can skip dh_auto_build after a source update.

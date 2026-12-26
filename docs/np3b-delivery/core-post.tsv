@@ -1,0 +1,11 @@
+ca556fc37	api/openapi.json
+7ae701c07	api/recording-browse-epg.md
+49a464122	api/rest/include/PublicApiRuntime.h
+2582672de	api/rest/src/PublicApiRuntime.cpp
+79c0d9f1e64eba9a6904709e1d1e21a6e48e7b7b	api/rest/tests/test_public_recording_collection.cpp
+6005f25ea	api/rest/tests/test_public_recording_genre_collection.cpp
+7562e6f2c	core/daemon/src/DaemonRuntimeInitialization.cpp
+1ade0925c	core/recordings/include/PublicRecordingNativeMatchProof.h
+f88729951	core/recordings/tests/test_public_recording_collection_projection.cpp
+68fa728a48adea4330f47e2f74c6508a69932991	core/security/tests/test_public_recording_collection_security.cpp
+0832556ca	tools/tests/test_public_recording_collection_cache_wiring.py

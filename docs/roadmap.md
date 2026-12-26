@@ -358,6 +358,8 @@ Die folgenden Slices konkretisieren die noch offenen Arbeiten aus OSD.8–11, OS
 
 ## OSD.PERF – Home Performance (27.11.2026)
 
+**Aktuelle systemübergreifende Performance-Parität:** [Teilroadmap Native Performance-Parität (NP.0–NP.6)](roadmap-native-performance-parity.md). Sie verknüpft Home-Rails, Aufnahmen, Videothek, die vorhandenen Web-Cache-Verträge und reale Vergleichsmessungen.
+
 **Nächstes eigenständiges Arbeitspaket; konkretisiert OSD.TV.3.** Geplant, noch nicht umgesetzt. Andere offene Roadmap-Slices bleiben erhalten. Ausgangspunkt: Produktcode [0.9.22-dev / 254ca5e](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/commit/254ca5e0fab2f20727f236a28cd04f60f4c0e7c4), [CI #240](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/45928351597) erfolgreich. Vor Umsetzung aktuellen main und real installierte Version unterscheiden.
 
 ### Ziel und nachgewiesene Ursachen
@@ -743,6 +745,8 @@ Real TV photo from installed 0.9.69~dev confirms five-day native weather rail an
 
 ## MP.6 – Native Videothek: Entwicklungsstand (24.12.2026)
 
+Die verbleibende warme Videothek- und allgemeine Home-/Aufnahmen-Performance wird in der [Teilroadmap NP.0–NP.6](roadmap-native-performance-parity.md) zusammengeführt. Funktionaler Merge-Checkpoint und Performance-Abnahme werden getrennt dokumentiert.
+
 - MP.6.10a–e: Cover, parallele Metadatenabfragen, Filmtitel, Schauspielerportraits, gemeinsamer Aufnahmedetail-Renderer, Personensuche und Menüposition unter Aufnahmen auf yaVDR visuell bestätigt.
 - Navigationstest korrigiert: `272d1e0a6d5759c832b851909637556b07bf4eb3`; sechs lokale Regressionstestgruppen bestanden (Navigation nach Korrektur separat erneut geprüft).
 - MP.6.10f.1: doppelte Verzeichnisabfrage bei Wiedergaberückkehr korrigiert (b7c2db4).
@@ -750,6 +754,16 @@ Real TV photo from installed 0.9.69~dev confirms five-day native weather rail an
 
 - MP.6.10f.2 Nachweis auf yaVDR: Maintainer-Protokoll für exakten SuiteOSD-Commit 89d810e: `HTTP_TEST_EXIT=0`, `VIDEO_CACHE_TEST_EXIT=0`; keine Installation und kein VDR-Neustart. Core-Kandidat 4498dc7 noch nicht als installierter Laufzeitstand bestätigt.
 - MP.6.10f.3 (Quellcode-Kandidat): PrivateArtworkCache erhält generationstreue Writes/Reads, sofortige Profilinvalidierung, einmalige Revocation-Invalidierung und Worker-only Single Flight für exakt autorisierte Kandidatenbilder. Kein Cache-Hit aus abgelaufenen oder alten Antworten; no-store bleibt nur beim anfordernden Worker. Bestehende Aufnahme-Poster- und Priming-Worker benutzen dieselbe Generation. Videothek verwirft überholte Readbacks bei Profil-, Cache-, Verzeichnis- und Recording-Revision, beendet ausgemusterte HTTP-Worker über den vorhandenen Cancel-Vertrag und schützt die sichtbaren Karten. Zusätzlich zum gemeinsamen 32-MiB-Rastercache werden die lokalen Poster (24 MiB) und Cast-Porträts (8 MiB) begrenzt; ein einzelner vorbereiteter Backdrop bleibt auf 3840×2160 begrenzt. Bestehende Speicher-Messwerte zählen jetzt auch die Videothek-Raster. Keine neue Datenbank, API oder Rechteprüfung; Resolver-JSON bleibt no-store. UNIT/MODELL: Videothek-/Cache-Regression einschließlich paralleler Treffer, no-store, altem Worker nach Clear, wartendem Worker bei Invalidierung, wiederholtem Denial, Ausnahme und View-Rasterbudget lokal PASS. Vollständiger nativer Build, Produktionsintegration und reale Kalt-/Warmmessung NOT_VERIFIED. MP.6.10f.4 bleibt offen; kein Merge/Deployment.
+
+- MP.6.10f.3 Nachweis auf yaVDR (Maintainer-Protokoll 24.12.2026): Produkt-SHA `f9a947d10b1d7cf222397c5be0348fe72f14cec9`, `VIDEO_PRIVATE_ARTWORK_CACHE`, `VIDEO_CACHE_SINGLE_FLIGHT`, `VIDEO_CACHE_INVALIDATION`, `VIDEO_VIEW_RASTER_BUDGET` und `VIDEO_BROWSER_TEST` PASS, `VIDEO_CACHE_TEST_EXIT=0`. Nativer inkrementeller Build gegen VDR 2.8.4 / API 14: `BUILD_EXIT=0`, `libvdr-suiteosd.so` SHA-256 `8d1badf9a148149cab99a4fdf0eaf4a449c4c574f96479d1796156dbf02cc6de`. Kein Deployment/Neustart; dieses Artefakt ist für MP.6.10f.4 wiederverwendbar. Core-Kandidatenlaufzeit und TV-Kalt-/Warmmessung weiterhin NOT_VERIFIED.
+
+- MP.6.10f.4 Vorbereitung (24.12.2026): yaVDR-Paket `vdr-plugin-suiteosd_0.9.70~dev+mpapi7_amd64.deb` mit unverändertem f9a947d-Binary und passender VDR-ABI `2.8.4-0yavdr` erstellt; extrahierter Plugin-Hash identisch, `SUITEOSD_PACKAGE=PASS`. Auf ausdrückliche Maintainer-Freigabe wurde Core-main `2215c5c2c29f67e71f1074a9a1ce056ba42d5f7d` (Media Import Recovery V7–V8.3, MLD V9.1) konfliktfrei in `work/public-metadata-artwork` integriert: Merge `fc9630923830e3c7c9de8d462fb3bda990c817d4`; vollständiger Tree-Abgleich der disjunkten Änderungen, main unverändert. Alter Core-Kandidat 4498dc74 nicht mehr Deploy-Ziel. Neuer Core-Build, Runtime-Installation und TV-Messung NOT_VERIFIED. Laufender Legacy-Core ohne eingebettete Git-Identität erfordert den bestehenden geprüften Installer-/Backup-Vertrag; kein Deployment erfolgt.
+
+- MP.6.10f.4 yaVDR-Nachweis (24.12.2026): Core-Integration `fc9630923830e3c7c9de8d462fb3bda990c817d4` mit `CORE_REGRESSION=PASS`, exakt versiegelter Build `BUILD=PASS`, `CORE_CANDIDATE=PASS`. Core-Apply scheiterte vor Binary-Austausch am bestehenden `DATABASE_BACKUP_TIMEOUT`, automatischer `DAEMON_ROLLBACK=PASS`; alter unversionierter Core blieb aktiv. Separates SuiteOSD-Update mit Aufnahmeschutz und geprüftem `mpapi6`-Rollback-Paket: `mpapi7` installiert, Plugin-Hash identisch zum f9a947d-Build, laufendes VDR-Mapping geprüft, `SUITEOSD_INSTALL=PASS`, VDR/Core/Agent aktiv; kein weiterer Core-Neustart und kein DB-Backup in diesem erfolgreichen Plugin-Update. Reale TV-Abnahme und vollständige Kalt-/Warmmessung mit aktiviertem Core-Cache-Control bleiben NOT_VERIFIED.
+
+- MP.6.10f.4 TV-Abnahme 24.12.2026 (Owner-Rückmeldung und Foto): Nach Core-Neustart mit dem freigegebenen Binary-only-Installationsweg zeigt `mpapi7` wieder Cover, Film-Fanart und Cast mit Portraits (District 9, 6 sichtbare Mitwirkende von 12). Detailansicht laut Owner sehr schnell. Videothek-Cover auch beim zweiten Öffnen subjektiv noch zu langsam; Warm-Grid-Abnahme bleibt offen. Quellpfad: jeder sichtbare neue OSD-Eintrag ruft trotz vorhandener Raster erneut den no-store-Resolver auf, der bisher wiederholt TMDb-Suchen ausführt. Core-Kandidat `3517d95b5816a59f14b50feae64843c0b81621ae` hält intern bereits gematchte Filmtitel kurzzeitig vor (128 Einträge, 16 KiB Text pro Eintrag, 300 s feste TTL, Backend/Language/Credential-Digest/Titel/Jahr, LRU und Mutex nur für Speicheroperationen). Keine Authorization-/HTTP-Cache-Policy-Änderung, keine zweite Datenbank, kein zusätzlicher OSD-Cache; no-store bleibt erhalten. Isolierter C++-Cachetest PASS (TTL, Scope, LRU, Größe); vollständiger Core-Regressions-/Build-/TV-Nachweis noch offen.
+
+- MP.6.10f.4 Erweiterte Owner-Anforderung: native Videothek, Aufnahmen und Home-Rails müssen mit der Web-Oberfläche bei gleicher sichtbarer Inhaltsmenge und auf derselben Hardware vergleichbar schnell sein. Quellcode-Audit: Web `HomeCacheScope.h` / `platform/home-cache-runtime.js` benutzen ausdrücklich browsergebundene opaque Grant-Scope-Nachweise und SSE-Fences; native `NativeHomeCache::startPublicPrime` verwirft no-store-Rail-Projektionen nach Worker-Abschluss, `cSuiteHome::launchHomeRead` lädt sie beim Neuöffnen erneut. Native Aufnahmen `metaFor` bearbeitet Karten einzeln über `readCanonicalRecording` (globale Suche -> exakter Detail-Nachweis -> Artwork), während das Web vorhandene Cover-IDs aus der kompakten Projektion und wiederverwendete Bildknoten nutzt. Ziel: denselben Core-Projektions-/Scope-/Invalidierungsvertrag für gekoppelte Geräte adaptieren, vorhandene Profile, Grants und native Wiedergabe-Identitätsprüfung erhalten, private Raster und kompakte autorisierte Ansichtsprojektionen im bestehenden Cache nutzen; keine zweite Datenbank, keine Browser-Session-Imitation. Erster unmittelbar belegter Fix: `NeedsFastResponse` hält den vorhandenen schnellen Dispatch in der Videothek auch für laufende Cover-, Cast- und Backdrop-Worker aktiv; zuvor endete er nach der reinen Verzeichnisabfrage, obwohl Readbacks ausschließlich in `processVideoKey` konsumiert werden. Kein Periodic-Polling im Core, kein neuer Worker. Native Build und reale Messung ausstehend; Änderungen mit der gemeinsamen Cache-Integration bündeln.
 
 ## MP.7–MP.13 – Weitere native MediaPlayer-Roadmap
 
@@ -765,7 +779,7 @@ Freigegebene Entwicklungsplanung vom 24.12.2026. MP.7 folgt auf MP.6.10f. Besteh
 | MP.12 | IPTV-VOD und Wiedergabelisten: MP.5 konkretisieren; bestehendes IPTV-Addon und MediaPlayer-Vertrag nutzen; Protokolle, Redirects, Zugangsdaten, Abbruch, Seek und unbekannte Dauer prüfen. |
 | MP.13 | Integration, Paketierung und Release für yaVDR und MLD: Regression, ABI, Paketinstallation und echte TV-Abnahme getrennt dokumentieren; Merge nur nach ausdrücklicher Freigabe. |
 
-Alle MP.7–MP.13 sind geplant, nicht implementiert oder abgenommen. MP.14 bleibt optional und kein Release-Blocker.
+MP.7a begonnen (25.12.2026). Die Rückkehr aus einer eigenen MediaPlayer-Sitzung prüft Profil und Fortschrittskontext vor dem Öffnen sowie die Dateikennung aus NP.4a nach dem Verzeichnis-Readback. Ersetzte Dateien am gleichen Pfad übernehmen die Auswahl nicht. MP7_PLAYBACK_RETURN_IDENTITY lokal bestanden. Fortschritt, Resume und die Unterscheidung von Stop und EOF bleiben offen. Der inaktive Status allein gilt nicht als Filmende. MP.8–MP.13 sind geplant. MP.14 bleibt optional und kein Release-Blocker.
 
 ## MP.14 – Optional upstream MediaPlayer API extension
 
@@ -781,3 +795,216 @@ MediaPlayer integration. Not a release blocker.
 
 Preserve the existing upstream v1.0 ABI.
 Prefer upstream integration over fork divergence.
+
+### MP.7b – Letzte gemeldete Position bei Rückkehr
+
+MP.7a Identitätstest auf yaVDR bestanden. SuiteOSD zeigt im unteren Hinweisbereich für den ausgewählten Film die letzte gültige aktive Position der eigenen Sitzung an. Unbekannte Dauer bleibt ausgeblendet. Inaktivität bedeutet keinen bestätigten EOF. Kein eigener persistenter Verlauf oder automatischer Seek. MP7_POSITION_EVENT prüft Sitzung, URI, Rücksprung und unbekannte Dauer. Tatsächliche Ereignisfrequenz, native Fortsetzung und EOF am TV offen.
+
+### MP.7c – Fortschritt auf Filmkarten
+
+Gemeinsamer playbackMeter für Aufnahmen und Videothek in Raster und Liste. Zeit wie web/frontend/home-continue-watching.js, bei unbekannter Dauer nur Zeit. Keine periodischen Statusabfragen. MP.7b.1 zurückgenommen.
+Offen bleibt die verlässliche Quelle für die Stopposition. Der native EventKey enthält keine Position, Idle setzt sie zurück. Der bestehende continueWatching-SSE-Hinweis aktualisiert die autorisierte Aufnahmehistorie. Lokale Dateien haben keine kanonische recordingId. Keine Zuordnung per Titel, kein synthetischer Fortschritt. TV-Test offen.
+
+### MP.7d/e – Bookmark-Ereignis für lokale Filme
+
+vaapivideo ef967c2 auf yaVDR gebaut, API-Marker und MP7_BOOKMARK_EVENT bestanden, keine Installation. SuiteOSD edfd2aa ebenfalls gebaut. MP.7e übernimmt die einmalige native Bookmark-Entscheidung für die zugeordnete Rückkehr, auch nach Idle. Null entfernt die vorläufige Anzeige ohne EOF zu behaupten. Datei, Profil und Fortschrittskontext werden beim Anzeigen geprüft. Kein Status-Polling. MP7_BOOKMARK_RETURN lokal bestanden. Beide Plugins zusammen am TV noch zu prüfen. Keine dauerhafte kontoabhängige Synchronisierung lokaler Dateien über Core/SSE.
+
+### MP.7f – Upstream-Mediaplayer 1.13.0
+
+SuiteOSD nutzt Mediaplayer-Control-v1.0 / Mediaplayer-Event-v1.0 (9388 Bytes) und fällt auf die 1.12.x-API zurück. Session aus der Play-Antwort, Endgrund und Endposition aus dem Abschlussereignis, Titel über label, Stop mit onlySession, Rot startet von Anfang an. Die Fork-Patches für Titel (7388721) und Bookmark (ef967c2) werden mit 1.13.0 nicht mehr benötigt; keine Upstream-Patches offen. MP7_UPSTREAM_API lokal bestanden. Build unter VDR 2.8.4 und TV-Abnahme offen. Offen bleiben: kontoabhängige Synchronisierung lokaler Videos über Core/SSE, Weiterschauen für die Videothek, Kennzeichnung vollständig gesehener Dateien.
+
+
+MP.7f – Live-Vorschau (26.12.2026): FirstPicture-v1.0 bevorzugt, FrameState-v1.0
+nur bei fehlendem Service als Legacy-Fallback. Upstream 61cdbec dokumentiert
+und implementiert dieselbe Stream-Generation mit First-Picture-Bit; der alte
+Fork ef967c2 unterstützt beide IDs. Der bestehende HeroFrameGate bleibt
+unverändert. Navigationstest deckt Priorität, gültiges Null-Readback,
+Legacy-Fallback und fehlenden Provider ab. Native Test-Fixture nutzt die
+Upstream-ID. REAL-VDR/TV und Paketabnahme des gemeinsamen Kandidaten offen.
+
+UNIT: navigation_test.cpp einschließlich First-Picture-Service-Fallback lokal PASS.
+
+## QA MP.7 – automatisierte Abnahme (26.12.2026)
+
+`tools/yavdr_acceptance.py` prueft ueber svdrpsend (CHAN, HITK, PLUG vaapivideo
+PLAY/STAT, PLUG suiteosd MPSTATUS), /proc und journalctl. MPSTATUS liefert nun
+zusaetzlich Upstream-Kennung, exakten Quellenvergleich auf Wunsch, Endgrund,
+Endposition, Entry-Fehler und nativen Replay-Zustand; alte ABI und Nutzung ohne
+Argument bleiben erhalten. Keine neue Service-ABI. Start erfordert neue eigene
+aktive Sitzung und passenden Medientyp, EOF den Endgrund Finished derselben
+Sitzung. Fremdstart/-wechsel, laufende/nahe Timer und unvollstaendige Antworten
+werden nicht als PASS gewertet. Schutzpruefung vor Tasten, Kanalwechsel und
+Wiederherstellung; kein Stop fremder Sitzungen. Ohne Bookmark-Freigabe wird ein
+nicht beendetes Video beim Cleanup nicht zwangsweise gestoppt. SVDRP kann
+konkurrierende Bedienung oder neu angelegte Timer nicht atomar ausschliessen;
+RUN=1 nur bei exklusiver Bedienung. Nicht lesbares Journal ist SKIP.
+
+`tools/yavdr-qa.sh` baut exakte Git-Archive als normale Benutzer in eigenen
+Verzeichnissen, erzeugt VAAPI-Changelog aus PLUGIN_VERSION falls noetig, blockiert
+fehlgeschlagenen Still-Master-Test und prueft Paketname, Version, Architektur
+und installierte Bibliothek fuer Rollback-Kandidaten. Bei Installationsfehler
+automatischer Rollback mit Readback; laufende/nahe Aufnahmen haben Vorrang.
+Installation und Wiedergabe nur explizit ueber INSTALL=1 bzw. RUN=1;
+BOOKMARKS=1 kann den aeltesten der fuenf vorhandenen Bookmarks verdraengen.
+Keine Aenderung oder Ruecksetzung vorhandener Checkouts.
+
+UNIT lokal: 15 Python-Tests, Shell-Paket-/Rollback-Regression und
+MP7_UPSTREAM_API=PASS. CI und Debian-Pakettest integrieren den QA-Selbsttest.
+Review von c07eef5 und vaapivideo 6271a59: Claude fand keinen Produktfehler;
+unabhaengige Teiltests bestanden. Vollbuild, Paketinstallation und echte
+VDR-/TV-Abnahme NOT_VERIFIED. Optische/akustische Qualitaet, HDR-Ausgabe,
+image-nex, mp3-DVD-LPCM24 und SuiteOSD-Navigation bleiben MANUAL_REQUIRED.
+
+### MP.7 QA – yaVDR-Journal und Korrektur (26.12.2026)
+
+Realer Paketbau, Installation, MPSTATUS/Event-Empfang, zwei Kanalwechsel und
+Videostart PASS (072fff5cc055 / 837084b30b22). Pause-Abnahme abgebrochen:
+HITK Pause wurde quittiert, danach neuer Timer 4 mit Flags 11 (Sofortaufnahme,
+Recording), MediaPlayer-Endgrund Interrupted (4), Position 4640 ms und natives
+Replay=1. Das passt zum VDR-2.8.4-Dispatch in vdr.c (kPause/kPlayPause ohne
+Control bzw. mit Menü kann PauseLiveVideo auslösen); der exakte Menü-/Control-
+Zustand zur fraglichen Millisekunde ist nicht belegt. Upstream cVaapiControl
+verarbeitet kPause/kDown korrekt, wenn die Taste diesen Control erreicht.
+
+QA verwendet jetzt ausschließlich sitzungsgebundenes MCTL (Pause, Resume,
+relativer Seek und Stop) für den MediaPlayer, ohne HITK-Fallback. 900 bestätigt
+nur die Warteschlange; MPSTATUS prüft tatsächliche Zustands-/Positionsänderungen
+und den Stop-Endgrund Command (3). Interrupted (4) ohne Entry-Fehler bedeutet
+unvollständige Abnahme, SKIP mit Nichtnull-Exit 3 (vorherige FAIL bleiben FAIL);
+ein Entry-Fehler bleibt FAIL. Aufnahmeschutz/Unterbrechung beendet weitere
+Bedienaktionen und erhält die Testmedien. Keine Timeränderung, kein Stop eines
+fremden Replays und keine Kanalrestauration bei Unterbrechung. Normale
+VDR-Timeshift-Bedienung wird nicht verändert. MCTL muss vor --run vorhanden sein.
+
+20 Python-Regressionen einschließlich Sessionwechsel zwischen Status und
+Command, interrupted mit REPLAY=1, Entry-Fehler, fehlendem MCTL und Verbot
+globaler HITK; QA_SHELL und ROLLBACK lokal PASS. Erneute Paketinstallation und
+Laufzeitprüfung mit MCTL auf yaVDR offen; keine Aussage zur TV-/Tonqualität.
+
+### MP.7 QA – reale yaVDR-Abnahme und Abschluss (26.12.2026)
+
+**INSTALLATION=PASS, QA_EXIT=0, PASS=33 FAIL=0 SKIP=3 MANUAL_REQUIRED=9**
+auf Ubuntu 26.04.1 / VDR 2.8.4 / Plugin-ABI 14. Installierte Kombination:
+SuiteOSD 0.9.70~dev+qa.072fff5cc055 (Produktstand 072fff5cc055),
+VAAPI 1.13.0+qa.3df5235f8712 (Produktstand 3df5235f8712);
+QA-Skript 303c1dbf8a34011a1c3a2e62421cef98014dd179.
+Paket- und installierte VAAPI-Bibliothek vor/nach VDR-Start identisch:
+SHA256 33ef86c179cf811ddf6ea6998ff47f966c8564a572c04d8fbf880240a6fba480;
+geladene Bibliothek per Prozessmapping bestätigt. Audio-/Render-Gruppen
+auch im laufenden VDR nachgewiesen. Alle drei Dienste aktiv.
+
+Automatisiert PASS: Zapping, Video, Event-Empfang, MCTL Pause (Position
+steht), Resume, Seek +10s, natürliches Ende (Finished=1), Bild und
+sitzungsgebundener Stop (Command=3), FLAC24/PCM24, HDR10-/HLG-Dekodierung,
+VDR während QA ohne Neustart, keine Journal-Fehlerzeilen. Keine erneute
+Sofortaufnahme im Test. Nicht als Nachweis der physischen Fernbedienung
+oder optischen/akustischen Ausgabe zu verstehen.
+
+SKIP: Bookmark-Freigabe nicht gesetzt, FD-Liste des VDR nicht lesbar,
+FirstPicture-Legacy-Fallback live nicht schaltbar (Unit bereits PASS).
+MANUAL_REQUIRED (9): Live-Bild, Video/Ton, hörbare FLAC/PCM24-Ausgabe,
+HDR10/HLG am TV, SDR-Fallback, image-nex HDR, mp3-DVD-LPCM24, OSD-Navigation
+und Rückkehr, OK-Fortsetzen/Rot-Neustart. Diese bleiben ausdrücklich offen.
+
+QA-Nacharbeit ohne Produkt-Rebuild: Versions-, Status-, Architektur-,
+ABI-/Pfad- und bytegenauer Bibliotheksvergleich getrennt mit Diagnose,
+vor und nach dem VDR-Start; ABI auch beim Sourcen des Helfers ermittelt.
+Die zuvor fehlgeschlagene Sammelprüfung ist im Einzelfall nicht vollständig
+rekonstruiert (bei einem Folgeblock war ABI nicht gesetzt); der explizite
+Vergleich funktionierte auf yaVDR. Neue QA-Versionen ordnen innerhalb
+derselben Basis nach Zeitstempel in Nanosekunden statt SHA, mit installiertem
+gleichbasigem QA-Stand als Untergrenze (+qa.v<Zeit>.<SHA12>; auch größer
+als alte hexadezimale QA-Suffixe). Bereits gebaute Pakete bleiben unverändert.
+
+Ressourcenprüfung zählt RSS und Threads auch bei fehlenden FD-Leserechten;
+FD-Wachstum wird nur bei zwei echten FD-Zählungen bewertet, sonst SKIP.
+Optional --sudo-fd-count bzw. SUDO_FD_COUNT=1 erlaubt nur nichtinteraktives,
+lesendes sudo ls für /proc/<VDR-PID>/fd, kein Root-QA-Prozess und keine
+Rechteänderung. --check-resources liefert eine rein lesende Momentaufnahme.
+UNIT: 25 Python-Tests und Shell-Paket-/Versions-/Rollback-Regression PASS.
+Die neue Ressourcenmessung über Wiederholungszyklen auf realem VDR bleibt
+offen; keine nachträgliche Umwertung der drei historischen SKIP.
+
+### MP7 – Native Bookmark-Anzeige nach Artwork-Refresh
+
+TV-Befund: District 9 zeigt unmittelbar nach Öffnen den Fortschritt; nach
+30–60 Sekunden erneuter Metadaten-/Coverdarstellung verschwindet er.
+Codeursache: Die bisher einzige lokale Return-Position wurde an
+`progressScopeRevision` des Core-SSE gebunden; auch ein regulärer Disconnect
+invalidiert diese Revision. Die Videothek hatte zudem keine Readback-Liste
+für vorhandene native Bookmarks. Core-Projektions-/Artwork-Caches sind
+weiterhin actor-scoped; sie besitzen nicht den lokalen Wiedergabestatus.
+
+Der optionale native Readback `Mediaplayer-Bookmarks-v1.0` liefert höchstens
+fünf vorhandene gespeicherte Positionen. Lesen beim Öffnen/Rückkehr und nach
+terminalem Player-Event, nicht pro Artwork-Callback oder Karte. Ein
+bestätigter leerer Snapshot löscht die Anzeige; Legacy-Return bleibt bei
+fehlendem Service datei- und profilgebunden, unabhängig vom SSE-Reconnect.
+Grid, Liste und Detail-Tasten verwenden denselben Status, Rot startet
+auch in der Detailkarte von Anfang an. Bestehende setup.conf unverändert;
+bei alten Bookmarks ohne bekannte Dauer wird die Zeitposition statt eines
+erfundenen Prozentbalkens angezeigt. Dauer nach neuem Stop ist im nativen
+Snapshot während der VDR-Laufzeit verfügbar.
+Regression: mehrere Bookmarks, erneute Metadaten/Kartenzeichnung,
+SSE-Scopewechsel, EOF/Entfernung, alte Dauer unbekannt, Legacy-Fallback.
+TV-Abnahme offen: mindestens 60–90 s warten, OK/Rot, Grid/Liste/Detail,
+Stop und erneutes Öffnen; keine fremden Bookmarks für QA verändern.
+
+### MP7 – Folgekorrektur Cover-Refresh
+
+Siehe NP.4c / MP7 in roadmap-native-performance-parity.md: Recording-SSE
+nicht als globale Filmkandidaten-Invalidierung behandeln, fehlende Poster
+separat wiederholen, bestätigte Daten beim Refresh sichtbar belassen und
+identische Readbacks nicht neu zeichnen. Native Bookmark-Funktion
+unverändert. Kein VAAPI-/Core-Update für diese Folgekorrektur nötig.
+
+### MP7 – Exakte Fortschrittsbalken für alte Bookmarks
+
+yaVDR-TV-Abnahme 26.12.2026 für SuiteOSD 8814a2d / VAAPI c728821:
+vier vorhandene Bookmarks und dynamische Fortsetzen-Tasten sichtbar;
+Maintainer bestätigt unveränderte Anzeige auch nach zehn Minuten.
+Fortschrittsbalken alter Bookmarks fehlten weiterhin, weil setup.conf
+nur die Position speichert. Optionalen nativen Worker-Readback für
+fehlende Dauer einmal je geöffneter Ansicht/Bookmark-Revision nutzen;
+nur exakte URI+Positionsübereinstimmung ergänzt die Dauer. Kein neues
+Artwork- oder Metadaten-HTTP, kein automatisches PLAY, keine Änderung
+der gespeicherten Bookmarks. Fehlende/ungewisse Dauer bleibt als
+Fortsetzen-Zeit sichtbar. Lokaler Snapshot-/Stale-Readback-Test PASS;
+vollständiger Build, realer FFmpeg-Probe-Test und TV-Balken offen.
+
+
+### MP7 – Videothek im Home-Kartenstil
+
+TV-Abnahme 26.12.2026: Fortschrittsbalken mit exakten Gesamtdauern auf
+SuiteOSD b9bc4eb / VAAPI 500a789 sichtbar. Nach Maintainer-Fotoreferenz
+gleiche abgerundete Rahmen, opaker Cover-Verlauf und cyanfarbener Fokus wie
+Home; Titel, Zeit und Fortschritt in dieser Reihenfolge innerhalb der Karte.
+Sechs Spalten bleiben unverändert. OK ist dynamisch; rote Aktion mit
+Farbfeld nur beim Fortsetzen, blaues Farbfeld für Liste/Kacheln.
+Lokale Zusammensetzung nutzt das vorhandene begrenzte Cinema-LRU, keine
+zusätzlichen Artwork-/Metadaten-Abfragen; bei Profilwechsel und Verlassen
+werden Videothek-Komposite entfernt. Native Bookmarks und Player unverändert.
+Navigation/Layout-Selbsttest PASS; optische TV-Abnahme der neuen Darstellung am 26.12.2026 PASS (siehe Abschluss unten).
+
+
+### MP7 – Maintainer-Abnahme und Main-Freigabe (26.12.2026)
+
+**MP7 lokale Videothek: PASS / Main-Merge ausdrücklich freigegeben.**
+Getestete Produktstände: SuiteOSD 1841c3096a3a6b084b2d88eba3fb66e5213d9047
+und VAAPI 500a789aff9b2d9ac309c2f4692e6902879bd47f (Upstream 1.13.0).
+Das TV-Foto bestätigt die abgerundeten Home-Karten, Cover-Verlauf, Fokus,
+Titel, Zeit und Fortschrittsbalken sowie die dynamischen farbigen Aktionen.
+Die vier alten Bookmark-Positionen bleiben sichtbar; der Maintainer
+bestätigt die Cover-/Bookmark-Stabilität (10 Minuten) und den abschließenden
+manuellen Test OK-Fortsetzen, Rot-Von-Anfang-an und Fortschritt nach Stop
+mit „Pass“. Die vorausgegangene automatisierte Abnahme bleibt unverändert
+PASS=33 FAIL=0 SKIP=3 MANUAL_REQUIRED=9 (historischer Testlauf, QA_EXIT=0).
+Nicht einzeln belegte manuelle HDR-/SDR-/Audio-/image-nex-/mp3-/Live-TV-
+Prüfungen und FD-Zählung bleiben gesonderte Hardware-Nachweise; kein
+pauschales PASS für alle neun ursprünglichen manuellen Prüfpunkte.
+Kein zusätzlicher Produktbuild für diesen Dokumentations-/Merge-Schritt.
+„No Artwork“-Lokalisierung und genauer Rotton sind optionale UI-Nacharbeit.
+Kontogebundene lokale Verlaufssynchronisierung/Weiterschauen und vollständig
+angesehen bleiben Folgeaufgaben; MP8ff. werden getrennt fortgeführt.
+
+CI des getesteten SuiteOSD-Produktstands: [Native VDR 2.8 build and artwork tests, Run 51947155420](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/51947155420), SUCCESS (VDR 2.8.3/2.8.4 und Headless-Tests).

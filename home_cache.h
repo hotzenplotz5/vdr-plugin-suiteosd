@@ -13,9 +13,130 @@
 #include <atomic>
 #include <condition_variable>
 #include <memory>
+#include <optional>
 namespace suiteosd {
+// Leading edge plus one pending EPG refresh. Further changes cannot
+// postpone the trailing refresh. No work is generated while idle.
+class ScheduleRefresh {
+    using Clock=std::chrono::steady_clock;
+    Clock::time_point next=Clock::time_point::min();
+    bool pending=false;
+public:
+    bool take(bool schedule,bool immediate,Clock::time_point now){
+        pending=pending||schedule;
+        if(!immediate&&(!pending||now<next))return false;
+        pending=false;
+        next=now+std::chrono::milliseconds(750);
+        return true;
+    }
+};
+
+// Device SSE cursor for process-local projection previews. An odd serial
+// denotes an admitted uninterrupted stream; every transition/change fences
+// previously captured reads, including results arriving after disconnect.
+class RecordingProjectionFence {
+    std::atomic<std::uint64_t> serial_{0};
+    void advance(bool connected){
+        auto old=serial_.load();
+        while(!serial_.compare_exchange_weak(old,(old&~std::uint64_t(1))+2+(connected?1:0))){}
+    }
+public:
+    void connected(){advance(true);}
+    void disconnected(){advance(false);}
+    void changed(){
+        auto old=serial_.load();
+        while(!serial_.compare_exchange_weak(old,old+2)){}
+    }
+    std::uint64_t capture()const{
+        const auto value=serial_.load();return value&1?value:0;
+    }
+};
+
+// Main-thread-owned small presentation working set. The raster cache has
+// separate memory/authorization rules. Match the Web Home proof age (5s).
+template<class Key,class Page> class HomeProjectionCache {
+public:
+    using Clock=std::chrono::steady_clock;
+    struct Stamp {
+        unsigned long profile=0;
+        std::uint64_t stream=0,version=0;
+        Clock::time_point expires{};
+    };
+    struct Preview { Page page;std::string credential;Stamp stamp; };
+private:
+    struct Stored {Page page;Clock::time_point retainedUntil;std::size_t nodes;std::uint64_t used;};
+    std::map<Key,Stored> pages;
+    std::string scope,credential_;
+    unsigned long profile_=0;
+    std::uint64_t stream_=0,version_=1,clock_=0;
+    Clock::time_point proofUntil{};
+    static constexpr std::size_t MaxPages=5,MaxNodes=256;
+    std::size_t nodes()const{
+        std::size_t total=0;for(const auto &entry:pages)total+=entry.second.nodes;return total;
+    }
+public:
+    void clear(){pages.clear();scope.clear();credential_.clear();++version_;profile_=0;stream_=0;proofUntil={};}
+    std::uint64_t version()const{return version_;}
+    bool needsProof(unsigned long profile,std::uint64_t stream,Clock::time_point now=Clock::now())const{
+        return stream&&stream==stream_&&profile==profile_&&now>=proofUntil&&
+            std::any_of(pages.begin(),pages.end(),[&](const auto &entry){return now<entry.second.retainedUntil;});
+    }
+    bool current(const Stamp &s,unsigned long profile,std::uint64_t stream,
+                 Clock::time_point now=Clock::now())const{
+        return stream&&s.stream==stream&&s.profile==profile&&s.version==version_&&now<s.expires&&now<proofUntil;
+    }
+    void put(const Key &key,const Page &page,const std::string &credential,
+             unsigned long profile,std::uint64_t captured,std::uint64_t live,std::uint64_t expectedVersion,
+             Clock::time_point began,Clock::time_point now=Clock::now(),std::size_t weight=0,
+             std::size_t maxCards=12){
+        if(!captured||captured!=live||expectedVersion!=version_)return;
+        if(page.recordingScope.empty()||credential.empty()){clear();return;}
+        if(profile_!=profile||stream_!=live||scope!=page.recordingScope||credential_!=credential){
+            clear();profile_=profile;stream_=live;scope=page.recordingScope;credential_=credential;
+        }
+        const auto expires=began+std::chrono::seconds(5);
+        // Renew only from a new, authorized response in the SAME uninterrupted
+        // recording stream. Never extend proof merely because a cache was read.
+        if(!page.historyScope.empty()){pages.erase(key);return;}
+        if(now>=expires)return;
+        proofUntil=std::max(proofUntil,expires);
+        pages.erase(key);
+        if(!weight)weight=page.cards.size();
+        if(page.cards.size()>maxCards||weight>MaxNodes)return;
+        for(auto it=pages.begin();it!=pages.end();)
+            if(now>=it->second.retainedUntil)it=pages.erase(it);else ++it;
+        while(!pages.empty()&&(pages.size()>=MaxPages||nodes()+weight>MaxNodes)){
+            auto oldest=std::min_element(pages.begin(),pages.end(),[](const auto &a,const auto &b){
+                return a.second.used<b.second.used;
+            });
+            pages.erase(oldest);
+        }
+        pages.emplace(key,Stored{page,began+std::chrono::seconds(60),weight,++clock_});
+    }
+    std::optional<Preview> get(const Key &key,unsigned long profile,std::uint64_t stream,
+                               Clock::time_point now=Clock::now()){
+        if(!stream||profile!=profile_||stream!=stream_)return {};
+        auto it=pages.find(key);
+        if(it==pages.end())return {};
+        if(now>=it->second.retainedUntil){pages.erase(it);return {};}
+        if(now>=proofUntil)return {}; // dormant, not authorized for display
+        it->second.used=++clock_;
+        return Preview{it->second.page,credential_,{profile,stream,version_,std::min(proofUntil,it->second.retainedUntil)}};
+    }
+};
 // Small bounded concurrent working set; not a server-side request gate.
 inline constexpr std::size_t kHomePosterWorkers=4;
+// Native browser shares the same visible-worker budget; Home fallback
+// retains its single job. Repeated redraws cannot enqueue the same card.
+inline constexpr bool RecordingCardReadAllowed(bool browser,std::size_t active,bool outstanding){
+    return !outstanding&&active<(browser?kHomePosterWorkers:1U);
+}
+// Only an already proven native row is eligible for the artwork-only path.
+// The call site must have obtained it from a successful exact detail or compact card proof.
+inline bool ReuseRecordingCardDetail(const std::string &backend,const std::string &id){
+    return backend=="default"&&id.size()==36&&id.rfind("rec_",0)==0&&
+        std::all_of(id.begin()+4,id.end(),[](unsigned char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');});
+}
 // While the authoritative New rail is pending, show cached native cards
 // without starting a second, per-recording canonical search.
 inline constexpr bool AllowNativeFallbackCardRead(bool attempted,bool loading){return attempted&&!loading;}
@@ -217,9 +338,26 @@ bool MakeVideoRasterRoom(Map &items,std::size_t incoming,std::size_t budget,
     }
     return true;
 }
+// The video worker owns these pixels until the readback moves into the
+// existing cast cache. The renderer borrows the same map for every frame.
+template<class Image> struct VideoPortraits {
+    std::map<std::string,Image> images;
+    std::string add(std::size_t index, Image &&image){
+        if(!image.valid())return {};
+        const auto id=std::to_string(index);
+        images.emplace("api:"+id,std::move(image));
+        return id;
+    }
+    std::size_t bytes()const{
+        std::size_t total=0;
+        for(const auto &item:images)total+=item.second.argb.capacity()*sizeof(uint32_t);
+        return total;
+    }
+};
+
  // Private image bytes/pixels only: no rail, detail or artwork manifest.
  // A fresh authorized manifest must confirm the asset before a caller uses it.
- template<class Key,class Value> class PrivateArtworkCache {
+template<class Key,class Value> class PrivateArtworkCache {
  public:
     using Clock=std::chrono::steady_clock;
     using Epoch=std::uint64_t;
@@ -269,6 +407,19 @@ bool MakeVideoRasterRoom(Map &items,std::size_t incoming,std::size_t budget,
         return current(expected)?std::move(copy):Entry{};
     }
     Entry get(const Key &key,Clock::time_point now=Clock::now()){return getFor(epoch(),key,now);}
+    // OSD fast path: never wait for a worker or its single flight. Copy only
+    // the already decoded, immutable exact raster after releasing the lock.
+    Entry tryGetFor(Epoch expected,const Key &key,const std::string &asset,Clock::time_point now=Clock::now()){
+        Stored value;
+        {
+            std::unique_lock<std::mutex> guard(lock,std::try_to_lock);
+            if(!guard.owns_lock()||!current(expected))return {};
+            value=findLocked(key,now);
+            if(!value||value->asset!=asset)return {};
+        }
+        Entry copy=*value;
+        return current(expected)?std::move(copy):Entry{};
+    }
     void eraseFor(Epoch expected,const Key &key){
         std::lock_guard<std::mutex> guard(lock);
         if(current(expected))items.erase(key);
