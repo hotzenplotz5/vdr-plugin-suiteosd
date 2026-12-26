@@ -1025,5 +1025,13 @@ Videothek-Metadatenworker; kein neuer Core-/VAAPI-Vertrag. Keine Bookmark-
 Dateiänderung aus Home. Keine periodische Inventar-Neusuche; neue Projektion
 beim Öffnen/Quellenwechsel/Bookmark-Revision und nach Verlassen der Videothek.
 Headless: check-mediaplayer inkl. MP8_HOME_LOCAL_PROJECTION PASS; Navigationstest
-PASS. Vollständiger VDR-Build und TV-Abnahme (beide Rails, Core-Karten, OK/Rot,
-Info, Fortschritt nach Stop/EOF und stabile Cover) ausstehend; kein Main-Merge.
+PASS. Vollständiger nativer VDR-CI-Build erfolgreich (Run 51954243966).
+
+**MP.8: Maintainer-TV-Abnahme PASS; Main-Merge ausdrücklich freigegeben (26.12.2026).**
+Getesteter Produktcommit: `dff550fba68e4ba1e5249a5e313d03156726ec80`.
+Der Maintainer meldet nach der vorgelegten manuellen Home-Abnahmecheckliste
+„pass“ und erteilt anschließend ausdrücklich die Merge-Freigabe. Die einzelnen
+Prüfungen werden damit als gemeinsame Maintainer-Abnahme dokumentiert, nicht
+als separat protokollierte Messwerte. [CI-Build SUCCESS](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/51954243966).
+Kein zusätzlicher Produktbuild für diesen Dokumentationsschritt. VAAPIVideo
+und Suite-Core bleiben unverändert.
