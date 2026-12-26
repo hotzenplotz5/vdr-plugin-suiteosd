@@ -56,6 +56,30 @@ int main()
         zap.Select(2,1,now);zap.Cancel();assert(!zap.pending());
     }
     {
+        bool upstream=true,legacy=true;
+        std::uint64_t current=5;
+        std::vector<std::string> calls;
+        auto service=[&](const char *id,void *data){
+            calls.emplace_back(id);
+            if(std::strcmp(id,"VaapiVideo-FirstPicture-v1.0")==0&&upstream){
+                *static_cast<std::uint64_t *>(data)=current;return true;
+            }
+            if(std::strcmp(id,"VaapiVideo-FrameState-v1.0")==0&&legacy){
+                *static_cast<std::uint64_t *>(data)=7;return true;
+            }
+            return false;
+        };
+        assert(suiteosd::ReadHeroFrameState(service)==5&&calls.size()==1);
+        assert(calls[0]=="VaapiVideo-FirstPicture-v1.0");
+        calls.clear();current=0;
+        assert(suiteosd::ReadHeroFrameState(service)==0&&calls.size()==1);
+        calls.clear();upstream=false;
+        assert(suiteosd::ReadHeroFrameState(service)==7&&calls.size()==2);
+        assert(calls[1]=="VaapiVideo-FrameState-v1.0");
+        calls.clear();legacy=false;
+        assert(suiteosd::ReadHeroFrameState(service)==0&&calls.size()==2);
+    }
+    {
         using Gate=suiteosd::HeroFrameGate;
         Gate gate;
         const auto now=Gate::Clock::time_point{};

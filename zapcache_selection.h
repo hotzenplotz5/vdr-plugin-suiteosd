@@ -40,6 +40,16 @@ public:
     }
 };
 
+// Prefer the upstream API; zero is a valid response, not an absent service.
+template<class Service>
+std::uint64_t ReadHeroFrameState(Service service) {
+    std::uint64_t state=0;
+    if(service("VaapiVideo-FirstPicture-v1.0",&state))return state;
+    state=0;
+    if(service("VaapiVideo-FrameState-v1.0",&state))return state;
+    return 0;
+}
+
 // Optional output-provider evidence. The low bit marks a fresh accepted video
 // commit; all other bits identify the stream generation. No guessed delay.
 class HeroFrameGate {

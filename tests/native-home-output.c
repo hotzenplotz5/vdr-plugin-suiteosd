@@ -532,7 +532,7 @@ class TestOutput final : public cPlugin {
 public:
     bool Service(const char *id,void *data) override {
         if(!id)return false;
-        if(std::strcmp(id,"VaapiVideo-FrameState-v1.0")==0&&heroFrameFixture.load()){
+        if(std::strcmp(id,"VaapiVideo-FirstPicture-v1.0")==0&&heroFrameFixture.load()){
             if(data){
                 auto state=heroFrameState.load();
                 if(heroStaleRead&&state>=4){

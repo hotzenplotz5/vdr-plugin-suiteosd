@@ -4340,9 +4340,7 @@ private:
     }
     bool heroZapActive() const {return heroVideoVisible()&&!nav.sideFocused&&nav.section==0;}
     std::uint64_t heroFrameState() const {
-        std::uint64_t state=0;
-        if(!cPluginManager::CallFirstService("VaapiVideo-FrameState-v1.0",&state))return 0;
-        return state;
+        return suiteosd::ReadHeroFrameState(zapService);
     }
     void refreshHeroFrame(){
         const int current=cDevice::CurrentChannel();

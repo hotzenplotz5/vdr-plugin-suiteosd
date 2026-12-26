@@ -812,3 +812,14 @@ vaapivideo ef967c2 auf yaVDR gebaut, API-Marker und MP7_BOOKMARK_EVENT bestanden
 ### MP.7f – Upstream-Mediaplayer 1.13.0
 
 SuiteOSD nutzt Mediaplayer-Control-v1.0 / Mediaplayer-Event-v1.0 (9388 Bytes) und fällt auf die 1.12.x-API zurück. Session aus der Play-Antwort, Endgrund und Endposition aus dem Abschlussereignis, Titel über label, Stop mit onlySession, Rot startet von Anfang an. Die Fork-Patches für Titel (7388721) und Bookmark (ef967c2) werden mit 1.13.0 nicht mehr benötigt; keine Upstream-Patches offen. MP7_UPSTREAM_API lokal bestanden. Build unter VDR 2.8.4 und TV-Abnahme offen. Offen bleiben: kontoabhängige Synchronisierung lokaler Videos über Core/SSE, Weiterschauen für die Videothek, Kennzeichnung vollständig gesehener Dateien.
+
+
+MP.7f – Live-Vorschau (26.12.2026): FirstPicture-v1.0 bevorzugt, FrameState-v1.0
+nur bei fehlendem Service als Legacy-Fallback. Upstream 61cdbec dokumentiert
+und implementiert dieselbe Stream-Generation mit First-Picture-Bit; der alte
+Fork ef967c2 unterstützt beide IDs. Der bestehende HeroFrameGate bleibt
+unverändert. Navigationstest deckt Priorität, gültiges Null-Readback,
+Legacy-Fallback und fehlenden Provider ab. Native Test-Fixture nutzt die
+Upstream-ID. REAL-VDR/TV und Paketabnahme des gemeinsamen Kandidaten offen.
+
+UNIT: navigation_test.cpp einschließlich First-Picture-Service-Fallback lokal PASS.
