@@ -236,6 +236,15 @@ int main()
     assert(suiteosd::VideoGenres(*nested)==std::vector<std::string>{"Western"});
     assert(suiteosd::VideoCollection(*nested)=="NFO Collection");
     assert(suiteosd::ProjectVideoLibrary(all,query,{}).empty());
+    suiteosd::VideoFacetMemory memory;
+    assert(memory.scope(1,2,root.string()));
+    const auto now=std::chrono::steady_clock::now();
+    memory.put(nested->inventoryKey,{{"Action"},"Test Collection"},now);
+    assert(!memory.scope(1,2,root.string()));
+    assert(memory.get(nested->inventoryKey,now+minutes(29)));
+    assert(!memory.get(nested->inventoryKey,now+minutes(30)));
+    assert(memory.scope(2,2,root.string()));
+    assert(!memory.get(nested->inventoryKey,now));
     std::cout<<"MP9_SUBTREE_PROVIDER_FACETS=PASS\n";
     std::cout<<"MP9_LOCAL_FILTER_SORT_COLLECTION=PASS\n";
     std::cout<<"MP7_UPSTREAM_API=PASS\n";

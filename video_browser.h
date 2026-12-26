@@ -169,6 +169,33 @@ struct VideoOnlineFacets {
     std::vector<std::string> genres;
     std::string collection;
 };
+// Compact facts only, shared by the existing native Home owner across menu
+// instances. Never use as playback authorization. Fixed freshness, no HTTP
+// or artwork work on open, render or focus.
+class VideoFacetMemory {
+    using Clock=std::chrono::steady_clock;
+    struct Item{VideoOnlineFacets facts;Clock::time_point expires;};
+    std::map<std::string,Item> entries_;
+    VideoMetadataScope scope_{};
+    std::string source_;
+public:
+    bool scope(unsigned long profile,std::uint64_t epoch,const std::string& source){
+        const bool changed=scope_.update(profile,epoch)||source_!=source;
+        if(changed){entries_.clear();source_=source;}
+        return changed;
+    }
+    const VideoOnlineFacets* get(const std::string& key,Clock::time_point now=Clock::now())const{
+        const auto it=entries_.find(key);
+        return it!=entries_.end()&&now<it->second.expires?&it->second.facts:nullptr;
+    }
+    void expire(Clock::time_point now=Clock::now()){
+        for(auto it=entries_.begin();it!=entries_.end();)
+            if(now>=it->second.expires)it=entries_.erase(it);else ++it;
+    }
+    void put(const std::string& key,const VideoOnlineFacets& facts,Clock::time_point now=Clock::now()){
+        entries_[key]={facts,now+std::chrono::minutes(30)};
+    }
+};
 inline void ApplyVideoOnlineFacets(VideoEntry& e,const VideoOnlineFacets& facts){
     static const CanonicalGenreRegistry registry;
     e.onlineGenres.clear();

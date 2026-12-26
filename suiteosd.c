@@ -1576,6 +1576,7 @@ public:
     using PrivateKey=std::tuple<std::string,std::string,std::string,int,int>;
     suiteosd::PrivateArtworkCache<PrivateKey,suiteosd::Artwork> privateArtwork{32U*1024U*1024U};
     using ArtworkEpoch=decltype(privateArtwork)::Epoch;
+    suiteosd::VideoFacetMemory videoFacetMemory;
     using ProjectionStamp=ProjectionCache::Stamp;
     static bool reusableProjection(suiteosd::HomeKind kind){
         using K=suiteosd::HomeKind;
@@ -2036,8 +2037,6 @@ struct VideoBrowserReturn {
     bool grid=true;
     int homeSection=-1;
     suiteosd::VideoLibraryQuery query;
-    std::map<std::string,suiteosd::VideoOnlineFacets> onlineFacets;
-    unsigned long facetEpoch=0;
 };
 
 // Accessed exclusively from the VDR main thread.
@@ -2129,8 +2128,6 @@ private:
                         videoBrowserReturn.first=videoFirst;
                         videoBrowserReturn.grid=videoGrid;
                         videoBrowserReturn.query=videoQuery;
-                        videoBrowserReturn.onlineFacets=std::move(videoOnlineFacets);
-                        videoBrowserReturn.facetEpoch=nativeHome.privateArtwork.epoch();
 
                         isyslog("SUITEOSD_MPAPI VIDEO_BROWSER_SAVED");
                         return true;
@@ -2185,7 +2182,6 @@ private:
     std::map<std::filesystem::path,VideoFolderState> videoFolderStates;
     struct VideoFacetRead{unsigned long generation=0;std::vector<suiteosd::VideoEntry> entries;};
     suiteosd::DispatchFuture<VideoFacetRead> videoFacetJob;
-    std::map<std::string,suiteosd::VideoOnlineFacets> videoOnlineFacets;
     struct OnlineFacetRead {
         unsigned long generation=0,profile=0,epoch=0;
         std::string key;
@@ -2204,15 +2200,14 @@ private:
     }
     void applyCachedVideoFacets(){
         for(auto& e:videoInventory){
-            const auto it=videoOnlineFacets.find(e.inventoryKey);
-            if(it!=videoOnlineFacets.end())suiteosd::ApplyVideoOnlineFacets(e,it->second);
+            if(const auto* facts=nativeHome.videoFacetMemory.get(e.inventoryKey))suiteosd::ApplyVideoOnlineFacets(e,*facts);
         }
     }
     void scheduleVideoOnline(){
         if(!videoOnlineActive||!videoFilterOpen||!videoFacetsReady||videoOnlineJob.valid())return;
         while(videoOnlineCursor<videoInventory.size()){
             const auto& e=videoInventory[videoOnlineCursor++];
-            if(e.directory||e.metadata.title.empty()||videoOnlineFacets.count(e.inventoryKey)||
+            if(e.directory||e.metadata.title.empty()||nativeHome.videoFacetMemory.get(e.inventoryKey)||
                (!e.genres.empty()&&!e.collection.empty()))continue;
             const auto generation=videoGeneration,revision=gProfileRevision.load();
             const auto epoch=nativeHome.privateArtwork.epoch();
@@ -2222,7 +2217,7 @@ private:
                     OnlineFacetRead out;out.generation=generation;out.profile=revision;out.epoch=epoch;out.key=entry.inventoryKey;
                     suiteosd::CoreAdminClient client(origin);suiteosd::DeviceCredential saved;
                     if(suiteosd::dispatchCancelled()||!suiteosd::loadDeviceProfile(profile,origin,saved)||
-                       !client.setDeviceCredential(saved))return out;
+                       !client.setDeviceCredential(saved)||revision!=gProfileRevision.load())return out;
                     suiteosd::CoreMovieResolution result;
                     const auto status=client.publicResolveMovie("default",entry.metadata.title,entry.metadata.year,result,false,true);
                     if(status.ok){
@@ -2247,7 +2242,7 @@ private:
                     videoOnlineActive=false;
                     videoOnlineNotice="Online-Metadaten nicht verfügbar · Grün: erneut versuchen";
                 }else{
-                    videoOnlineFacets[read.key]=read.facts;
+                    nativeHome.videoFacetMemory.put(read.key,read.facts);
                     // The single outstanding job belongs to the preceding cursor entry.
                     auto& entry=videoInventory[videoOnlineCursor-1];
                     if(entry.inventoryKey==read.key){
@@ -2801,8 +2796,9 @@ private:
     bool syncVideoMetadataScope(){
         const auto profile=gProfileRevision.load();
         const auto epoch=nativeHome.privateArtwork.epoch();
-        if(!videoMetadataScope.update(profile,epoch))return false;
-        stopVideoOnline();videoOnlineNotice.clear();videoOnlineFacets.clear();
+        const bool facetChanged=nativeHome.videoFacetMemory.scope(profile,epoch,videoDirectory());
+        if(!videoMetadataScope.update(profile,epoch)&&!facetChanged)return false;
+        stopVideoOnline();videoOnlineNotice.clear();
         for(auto& entry:videoInventory){entry.onlineGenres.clear();entry.onlineCollection.clear();}
         for(auto& entry:videoEntries){entry.onlineGenres.clear();entry.onlineCollection.clear();}
         videoFacets=suiteosd::VideoFacets(videoInventory);
@@ -3523,7 +3519,7 @@ private:
     void openVideoBrowser(bool refresh=true)
     {
         videoHomeDetailPending=false;
-        videoQuery={};videoFilterOpen=false;videoFolderStates.clear();videoViewRestoreKey.clear();videoOnlineFacets.clear();
+        videoQuery={};videoFilterOpen=false;videoFolderStates.clear();videoViewRestoreKey.clear();nativeHome.videoFacetMemory.expire();
         syncVideoMetadataScope();
         videosActive=true;
         traceVideoMemory("open");
@@ -3564,7 +3560,6 @@ private:
         openVideoBrowser(false);
         videoGrid=saved.grid;
         videoQuery=saved.query;
-        if(nativeHome.privateArtwork.current(saved.facetEpoch))videoOnlineFacets=std::move(saved.onlineFacets);
 
         // Walk only through validated browser entries.
         const auto relative=saved.directory.lexically_relative(
@@ -4148,7 +4143,7 @@ private:
                 traceVideoMemory("close");
                 videosActive=false;
                 retireVideoFacets();
-                videoInventory.clear();videoEntries.clear();videoFolderStates.clear();videoOnlineFacets.clear();
+                videoInventory.clear();videoEntries.clear();videoFolderStates.clear();
                 homeVideoRequested=false;
                 nativeHome.retireDetail(std::move(homeVideoJob));
                 nativeHome.retireDetail(std::move(videoDurationsJob));
