@@ -2040,6 +2040,7 @@ struct VideoBrowserReturn {
 VideoBrowserReturn videoBrowserReturn;
 suiteosd::VideoBookmarkReturn videoBookmark;
 bool videoBookmarkDirty=false;
+unsigned long videoBookmarkRevision=0;
 
 class cSuiteHome final : public cOsdObject {
 private:
@@ -2161,6 +2162,16 @@ private:
     bool videoReadPending=false;
     suiteosd::VideoPlaybackReturnKey videoRestoreSelection,videoPositionKey;
     suiteosd::VideoPosition videoPosition;
+    suiteosd::VideoBookmarkSnapshot videoBookmarks;
+    unsigned long seenVideoBookmarkRevision=0;
+
+    void refreshVideoBookmarks(){
+        MediaplayerBookmarksV1 snapshot{};
+        snapshot.size=sizeof(snapshot);
+        const bool available=cPluginManager::CallFirstService(MediaplayerBookmarksService,&snapshot);
+        videoBookmarks.replace(available,snapshot);
+        seenVideoBookmarkRevision=videoBookmarkRevision;
+    }
     unsigned videoReturnSession=0;
     int videoRestoreFirst=0;
 
@@ -3047,8 +3058,7 @@ private:
                 const auto found=std::find_if(
                     videoEntries.begin(),videoEntries.end(),
                     [&](const suiteosd::VideoEntry &entry){
-                        return videoRestoreSelection.matches(entry,gProfileRevision.load(),
-                            nativeHome.progressScopeRevision());
+                        return videoRestoreSelection.matchesLocal(entry,gProfileRevision.load());
                     });
 
                 if(found!=videoEntries.end()){
@@ -3105,6 +3115,7 @@ private:
         videoReturnSession=0;
         videoPositionKey={};
         videoPosition={};
+        refreshVideoBookmarks();
         videoBrowser=suiteosd::VideoBrowser{};
         videoRestoreSelection={};
         if(!videoBrowser.Open(videoDirectory()))
@@ -3120,7 +3131,7 @@ private:
         videoBrowserReturn={};
 
         if(!saved.pending ||
-           !saved.selected.current(gProfileRevision.load(),nativeHome.progressScopeRevision()) ||
+           !saved.selected.currentLocal(gProfileRevision.load()) ||
            saved.source!=videoDirectory())
             return;
 
@@ -3288,7 +3299,7 @@ private:
         printFit(52,838,
             videoCastNav.active
                 ?"OK: Person suchen"
-                :"OK: Abspielen   Zurück: Videothek",
+                :videoPlaybackHint(),
             fontBody,kText,800);
 
         printFit(900,838,
@@ -3302,9 +3313,17 @@ private:
         if(duration>0 && position>=0)
             cinemaProgress(x,y,width,int(100*std::clamp(position/duration,0.0,1.0)));
     }
-    bool videoHasPosition(const suiteosd::VideoEntry &entry)const{
-        return videoPosition.position>=1000 &&
-            videoPositionKey.matches(entry,gProfileRevision.load(),nativeHome.progressScopeRevision());
+    suiteosd::VideoPosition videoEntryPosition(const suiteosd::VideoEntry &entry)const{
+        if(videoBookmarks.available())return videoBookmarks.position(entry);
+        // Older providers only announce the last return; an SSE reconnect is not
+        // a native bookmark mutation. Keep the actual profile and file fence.
+        return videoPositionKey.matchesLocal(entry,gProfileRevision.load())
+            ?videoPosition:suiteosd::VideoPosition{};
+    }
+    const char *videoPlaybackHint()const{
+        if(videoSelected<0 || videoSelected>=int(videoEntries.size()) || videoLoading)return "";
+        const auto &entry=videoEntries[videoSelected];
+        return suiteosd::VideoPlaybackHint(entry.directory,videoEntryPosition(entry).position>0);
     }
 
     void drawVideoGrid(const std::set<std::string> *changed)
@@ -3363,9 +3382,10 @@ private:
                     selected?kFocus:kMuted,198);
             }
 
-            if(videoHasPosition(entry)){
-                playbackMeter(x+9,y+334,220,videoPosition.position,videoPosition.duration);
-                facts=videoPosition.label();
+            const auto position=videoEntryPosition(entry);
+            if(position.position>0){
+                playbackMeter(x+9,y+334,220,position.position,position.duration);
+                facts=position.label();
             }
             printFit(x+12,y+354,displayTitle,
                 fontBody,kText,214);
@@ -3454,9 +3474,10 @@ private:
                 fontSmall,kMuted,130);
 
 
-            if(videoHasPosition(entry)){
-                playbackMeter(210,y+48,1020,videoPosition.position,videoPosition.duration);
-                facts=videoPosition.label();
+            const auto position=videoEntryPosition(entry);
+            if(position.position>0){
+                playbackMeter(210,y+48,1020,position.position,position.duration);
+                facts=position.label();
             }
             printFit(1260,y+12,facts,
                 fontSmall,kMuted,270);
@@ -3474,12 +3495,12 @@ private:
         fill(0,805,1600,900,0xff111111);
 
         printFit(52,830,
-            "OK: Start · Rot: Anfang",
-            fontBody,0xffeeeeee,420);
+            videoPlaybackHint(),
+            fontSmall,0xffeeeeee,570);
 
-        printFit(495,830,
+        printFit(640,830,
             "Info: Details",
-            fontBody,0xffeeeeee,280);
+            fontSmall,0xffeeeeee,154);
 
         fill(800,836,846,856,0xff2878dc);
 
@@ -3498,6 +3519,10 @@ private:
            videoBookmark.take(videoReturnSession,videoPosition)){
             videoBookmarkDirty=false;
             isyslog("SUITEOSD_MPAPI BOOKMARK_APPLIED phase=late visible=%d",int(videoPosition.position>=1000));
+            draw();
+        }
+        if(seenVideoBookmarkRevision!=videoBookmarkRevision){
+            refreshVideoBookmarks();
             draw();
         }
         if(syncVideoMetadataScope())draw();
@@ -3611,7 +3636,7 @@ private:
                 return osContinue;
             }
 
-            if(base!=kOk)
+            if(base!=kOk && base!=kRed)
                 return osContinue;
         }
 
@@ -12638,6 +12663,8 @@ public:
                 std::lock_guard<std::mutex> lock(mediaEventMutex);
                 mediaEvent=SuiteMediaPlayerV1{};
                 suiteosd::MediaPlayerFromUpstream(event,mediaEvent);
+                // PersistBookmark precedes the terminal event in 1.13.0.
+                if(event.state==0 && event.endReason!=0)++videoBookmarkRevision;
                 handleMediaEvent(event.state==0?event.endReason:0,event.endPositionMs);
             }
             return true;

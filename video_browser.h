@@ -13,6 +13,7 @@
 #include <set>
 #include <vector>
 #include <sys/stat.h>
+#include "mediaplayer-bookmarks-v1.h"
 
 namespace suiteosd {
 
@@ -148,7 +149,7 @@ struct VideoPosition {
         position=duration>0?std::min(endMs,duration):endMs;
     }
     std::string label()const{
-        if(position<1000)return {};
+        if(position<=0)return {};
         auto format=[](int ms){
             const int seconds=ms/1000;
             auto two=[](int n){return (n<10?"0":"")+std::to_string(n);};
@@ -159,6 +160,33 @@ struct VideoPosition {
             "Fortsetzen bei "+format(position);
     }
 };
+
+// Separate native state from account-scoped Core metadata and artwork revisions.
+class VideoBookmarkSnapshot {
+    MediaplayerBookmarksV1 value{};
+    bool available_=false;
+public:
+    bool available()const{return available_;}
+    void replace(bool supported,const MediaplayerBookmarksV1 &next){
+        available_=supported && next.size==sizeof(next) && next.count<=5;
+        value=available_?next:MediaplayerBookmarksV1{};
+    }
+    VideoPosition position(const VideoEntry &entry)const{
+        if(!available_ || entry.directory || entry.inventoryKey.empty())return {};
+        for(uint32_t i=0;i<value.count;++i){
+            const auto &b=value.entries[i];
+            const auto length=strnlen(b.uri,sizeof(b.uri));
+            if(length==sizeof(b.uri) || !length || b.positionMs<=0 ||
+               entry.path.native()!=std::string_view(b.uri,length))continue;
+            return {b.positionMs,b.durationMs>=b.positionMs?b.durationMs:0};
+        }
+        return {};
+    }
+};
+
+inline const char *VideoPlaybackHint(bool directory,bool resume){
+    return directory?"OK: Öffnen":resume?"OK: Fortsetzen · Rot: Von Anfang an":"OK: Abspielen";
+}
 
 // MediaPlayer-Bookmark-v1.0, copied from the provider's 16-byte wire ABI.
 struct VideoBookmarkEvent {
@@ -199,6 +227,12 @@ struct VideoPlaybackReturnKey {
     unsigned long profile=0,accountRevision=0;
     bool current(unsigned long actor,unsigned long account)const{
         return !inventory.empty() && profile==actor && accountRevision==account;
+    }
+    bool currentLocal(unsigned long actor)const{
+        return !inventory.empty() && profile==actor;
+    }
+    bool matchesLocal(const VideoEntry &entry,unsigned long actor)const{
+        return currentLocal(actor) && !entry.directory && inventory==entry.inventoryKey;
     }
     bool matches(const VideoEntry &entry,unsigned long actor,unsigned long account)const{
         return current(actor,account) && !entry.directory && inventory==entry.inventoryKey;

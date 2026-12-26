@@ -924,3 +924,28 @@ Rechteänderung. --check-resources liefert eine rein lesende Momentaufnahme.
 UNIT: 25 Python-Tests und Shell-Paket-/Versions-/Rollback-Regression PASS.
 Die neue Ressourcenmessung über Wiederholungszyklen auf realem VDR bleibt
 offen; keine nachträgliche Umwertung der drei historischen SKIP.
+
+### MP7 – Native Bookmark-Anzeige nach Artwork-Refresh
+
+TV-Befund: District 9 zeigt unmittelbar nach Öffnen den Fortschritt; nach
+30–60 Sekunden erneuter Metadaten-/Coverdarstellung verschwindet er.
+Codeursache: Die bisher einzige lokale Return-Position wurde an
+`progressScopeRevision` des Core-SSE gebunden; auch ein regulärer Disconnect
+invalidiert diese Revision. Die Videothek hatte zudem keine Readback-Liste
+für vorhandene native Bookmarks. Core-Projektions-/Artwork-Caches sind
+weiterhin actor-scoped; sie besitzen nicht den lokalen Wiedergabestatus.
+
+Der optionale native Readback `Mediaplayer-Bookmarks-v1.0` liefert höchstens
+fünf vorhandene gespeicherte Positionen. Lesen beim Öffnen/Rückkehr und nach
+terminalem Player-Event, nicht pro Artwork-Callback oder Karte. Ein
+bestätigter leerer Snapshot löscht die Anzeige; Legacy-Return bleibt bei
+fehlendem Service datei- und profilgebunden, unabhängig vom SSE-Reconnect.
+Grid, Liste und Detail-Tasten verwenden denselben Status, Rot startet
+auch in der Detailkarte von Anfang an. Bestehende setup.conf unverändert;
+bei alten Bookmarks ohne bekannte Dauer wird die Zeitposition statt eines
+erfundenen Prozentbalkens angezeigt. Dauer nach neuem Stop ist im nativen
+Snapshot während der VDR-Laufzeit verfügbar.
+Regression: mehrere Bookmarks, erneute Metadaten/Kartenzeichnung,
+SSE-Scopewechsel, EOF/Entfernung, alte Dauer unbekannt, Legacy-Fallback.
+TV-Abnahme offen: mindestens 60–90 s warten, OK/Rot, Grid/Liste/Detail,
+Stop und erneutes Öffnen; keine fremden Bookmarks für QA verändern.
