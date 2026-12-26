@@ -38,7 +38,8 @@ class FakeVdr:
         if a[1:3] == ("vaapivideo", "MCTL"):
             self.keys.append(a[3:])
             if int(a[3]) != self.session or not self.state:
-                return 550, "Other session"
+                # SVDRP queues successfully; the main-thread session guard refuses execution.
+                return 900, "Media command queued"
             action = a[4]
             self.state = {"pause": 3, "resume": 2}.get(action, self.state)
             if action == "seek":
@@ -110,7 +111,9 @@ class AcceptanceTest(unittest.TestCase):
                 vdr.session += 1
             return vdr.svdrp(*args)
         t.svdrp = race
-        self.assertFalse(t.control("pause"))
+        self.assertTrue(t.control("pause"))  # only the queue was acknowledged
+        with self.assertRaises(Abort):
+            t.wait_own(lambda state: state["STATE"] == 3, 5)
         self.assertEqual(vdr.state, 2)
         self.assertEqual(vdr.keys, [("1", "pause")])
 
