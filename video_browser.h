@@ -156,6 +156,15 @@ struct VideoEntry {
     std::string inventoryKey{};
 };
 
+inline std::string VideoInventoryKey(const video_fs::path &path,const struct stat &st){
+    std::string key=path.native();
+    key.push_back(char(0));
+    return key+std::to_string(st.st_dev)+":"+std::to_string(st.st_ino)+":"+
+        std::to_string(st.st_size)+":"+std::to_string(st.st_mtim.tv_sec)+":"+
+        std::to_string(st.st_mtim.tv_nsec)+":"+std::to_string(st.st_ctim.tv_sec)+":"+
+        std::to_string(st.st_ctim.tv_nsec);
+}
+
 // One playback return only. The provider owns resume and completion.
 struct VideoPosition {
     int position=0,duration=0;
@@ -200,6 +209,16 @@ public:
     void replace(bool supported,const MediaplayerBookmarksV1 &next){
         available_=supported && next.size==sizeof(next) && next.count<=5;
         value=available_?next:MediaplayerBookmarksV1{};
+    }
+    std::vector<video_fs::path> paths()const{
+        std::vector<video_fs::path> out;
+        if(!available_)return out;
+        for(uint32_t i=0;i<value.count;++i){
+            const auto &b=value.entries[i];
+            const size_t n=strnlen(b.uri,sizeof(b.uri));
+            if(n&&n<sizeof(b.uri)&&b.positionMs>0)out.emplace_back(std::string(b.uri,n));
+        }
+        return out;
     }
     bool needsDurations()const{
         if(!available_)return false;
@@ -452,13 +471,7 @@ public:
 
                     if(!dir) {
                         entry.metadata = ParseVideoMetadata(path);
-                        entry.inventoryKey = path.native();
-                        // NUL cannot occur in a POSIX path.
-                        entry.inventoryKey.push_back(char(0));
-                        entry.inventoryKey += std::to_string(st.st_dev) + ":" +
-                            std::to_string(st.st_ino) + ":" + std::to_string(st.st_size) + ":" +
-                            std::to_string(st.st_mtim.tv_sec) + ":" + std::to_string(st.st_mtim.tv_nsec) + ":" +
-                            std::to_string(st.st_ctim.tv_sec) + ":" + std::to_string(st.st_ctim.tv_nsec);
+                        entry.inventoryKey = VideoInventoryKey(path,st);
                     }
 
                     result.push_back(entry);
@@ -478,6 +491,30 @@ public:
             });
 
         return result;
+    }
+
+    // Exact local identity, also for a nested Home card. No symlink, hidden
+    // path component, escape or non-video file is accepted.
+    bool InspectVideo(const video_fs::path &path,VideoEntry &entry)const{
+        if(!path.is_absolute()||!contained(path)||!IsVideoFile(path))return false;
+        const auto relative=path.lexically_relative(root_);
+        for(const auto &part:relative){
+            const auto name=part.native();
+            if(name.empty()||name.front()=='.')return false;
+        }
+        std::error_code ec;
+        const auto resolved=video_fs::canonical(path,ec);
+        if(ec||resolved!=path)return false;
+        struct stat st{};
+        if(::lstat(path.c_str(),&st)!=0||!S_ISREG(st.st_mode))return false;
+        entry={path,path.filename().string(),false,ParseVideoMetadata(path),VideoInventoryKey(path,st)};
+        return true;
+    }
+    bool SelectVideoParent(const VideoEntry &entry){
+        VideoEntry actual;
+        if(!InspectVideo(entry.path,actual)||entry.inventoryKey!=actual.inventoryKey)return false;
+        current_=actual.path.parent_path();
+        return true;
     }
 
     bool PlaybackPath(const VideoEntry &entry,
@@ -504,11 +541,68 @@ public:
            path != entry.path)
             return false;
 
+        struct stat identity{};
+        if(::lstat(path.c_str(),&identity)!=0||!S_ISREG(identity.st_mode)||
+           (!entry.inventoryKey.empty()&&entry.inventoryKey!=VideoInventoryKey(path,identity)))return false;
         uri = path.string();
 
         return !uri.empty() && uri.size() < 4096;
     }
 };
+
+// Device-local projection only; it is neither a Core history nor a catalog.
+// Limit traversal and retained results independently. File mtime is explicitly
+// the ordering key (there is no import timestamp in the local filesystem).
+struct VideoHomeProjection {
+    std::vector<VideoEntry> resume,newest;
+    bool available=false,truncated=false;
+};
+inline VideoHomeProjection ReadVideoHome(const video_fs::path &source,
+    const VideoBookmarkSnapshot &bookmarks,std::size_t budget=4096,std::size_t limit=14){
+    VideoHomeProjection out;
+    VideoBrowser browser;
+    if(!browser.Open(source))return out;
+    out.available=true;
+    std::set<std::string> seen;
+    for(const auto &path:bookmarks.paths()){
+        VideoEntry entry;
+        if(browser.InspectVideo(path,entry)&&bookmarks.position(entry).position>0&&
+           seen.insert(entry.inventoryKey).second)out.resume.push_back(std::move(entry));
+    }
+    struct Candidate{video_fs::path path;std::int64_t sec,nsec;};
+    std::vector<Candidate> candidates;
+    const auto newer=[](const Candidate &a,const Candidate &b){
+        if(a.sec!=b.sec)return a.sec>b.sec;
+        if(a.nsec!=b.nsec)return a.nsec>b.nsec;
+        return a.path<b.path;
+    };
+    std::error_code ec;
+    video_fs::recursive_directory_iterator it(browser.Current(),
+        video_fs::directory_options::skip_permission_denied,ec),end;
+    while(!ec&&it!=end&&budget){
+        --budget;
+        const auto path=it->path();
+        const auto name=path.filename().native();
+        struct stat st{};
+        if(name.empty()||name.front()=='.'||it.depth()>=32){
+            it.disable_recursion_pending();
+        }else if(::lstat(path.c_str(),&st)==0){
+            if(S_ISLNK(st.st_mode))it.disable_recursion_pending();
+            else if(S_ISREG(st.st_mode)&&IsVideoFile(path)&&limit){
+                candidates.push_back({path,st.st_mtim.tv_sec,st.st_mtim.tv_nsec});
+                std::sort(candidates.begin(),candidates.end(),newer);
+                if(candidates.size()>limit)candidates.pop_back();
+            }
+        }
+        it.increment(ec);
+    }
+    out.truncated=bool(ec)||it!=end;
+    for(const auto &c:candidates){
+        VideoEntry entry;
+        if(browser.InspectVideo(c.path,entry))out.newest.push_back(std::move(entry));
+    }
+    return out;
+}
 
 } // namespace suiteosd
 #endif

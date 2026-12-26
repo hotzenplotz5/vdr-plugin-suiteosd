@@ -14,10 +14,10 @@ enum class Activation { None, Close, Hero, ChannelNow, ChannelNext, Recording, M
 
 struct Navigation {
     static constexpr int kHomeVisibleCards = HomeLayout::columns;
-    static constexpr int kSections = 19; // existing rows, native music, native photo discovery
+    static constexpr int kSections = 20; // existing rows, native music, native photo discovery
     static constexpr int kContinue = 3, kNew = 4, kRecommendation=5, kMovies=6, kSeries=7, kGenres = 8, kFolders = 9, kRandomFolder = 10, kRecent = 11;
-    static constexpr int kMusicAlbums=12, kMusicGenres=13, kMusicFavorites=14, kMusicPlaylists=15, kMusicHistory=16, kPhotos=17;
-    static constexpr int kWeather=18, kWeatherItem=14;
+    static constexpr int kVideoNew=12, kMusicAlbums=13, kMusicGenres=14, kMusicFavorites=15, kMusicPlaylists=16, kMusicHistory=17, kPhotos=18;
+    static constexpr int kWeather=19, kWeatherItem=14;
     static constexpr int kSidebarItems = 14;
     static constexpr int kVideosItem = 13;
     static constexpr int SidebarItemAt(int position)

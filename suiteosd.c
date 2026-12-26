@@ -2034,6 +2034,7 @@ struct VideoBrowserReturn {
     suiteosd::VideoPosition position;
     int first=0;
     bool grid=true;
+    int homeSection=-1;
 };
 
 // Accessed exclusively from the VDR main thread.
@@ -2068,6 +2069,76 @@ private:
         return videoGrid ? 6 : 10;
     }
 
+    bool launchLocalVideo(const suiteosd::VideoEntry &entry,bool fromStart){
+                std::string uri;
+
+                if(videoBrowser.PlaybackPath(entry,uri)){
+                    SuiteMediaPlayerV1 request;
+                    request.command=1;
+                    request.value=fromStart?-1:0;
+
+                    std::string playbackTitle=
+                        entry.metadata.title.empty()
+                        ? entry.title
+                        : entry.metadata.title;
+
+                    if(const auto *movie=resolvedVideo(entry)){
+                        if(!movie->title.empty())
+                            playbackTitle=movie->title;
+                    }
+
+                    size_t titleLength=std::min(
+                        playbackTitle.size(),
+                        request.title.size()-1);
+
+                    // UTF-8 nicht mitten im Zeichen abschneiden.
+                    while(titleLength>0 &&
+                          titleLength<playbackTitle.size() &&
+                          (static_cast<unsigned char>(
+                              playbackTitle[titleLength]
+                          )&0xc0)==0x80)
+                        --titleLength;
+
+                    std::memcpy(
+                        request.title.data(),
+                        playbackTitle.data(),
+                        titleLength);
+
+                    request.title[titleLength]=0;
+
+                    std::memcpy(request.uri.data(),
+                        uri.c_str(),uri.size()+1);
+
+                    std::memcpy(request.returnPlugin.data(),
+                        "suiteosd",sizeof("suiteosd"));
+
+                    if(videoPlaybackRequest &&
+                       videoPlaybackRequest(request)){
+                        videoBrowserReturn={};
+                        videoBrowserReturn.pending=true;
+                        videoBrowserReturn.source=videoDirectory();
+                        videoBrowserReturn.directory=
+                            videoBrowser.Current();
+                        videoBrowserReturn.selected={entry.inventoryKey,gProfileRevision.load(),
+                            nativeHome.progressScopeRevision()};
+                        videoBrowserReturn.first=videoFirst;
+                        videoBrowserReturn.grid=videoGrid;
+
+                        isyslog("SUITEOSD_MPAPI VIDEO_BROWSER_SAVED");
+                        return true;
+                    }
+                }
+
+        return false;
+    }
+    eOSState playHomeVideo(const suiteosd::VideoEntry &entry,bool fromStart){
+        suiteosd::VideoBrowser browser;
+        if(browser.Open(videoDirectory())&&browser.SelectVideoParent(entry)){
+            videoBrowser=std::move(browser);videoFirst=0;videoGrid=true;
+            if(launchLocalVideo(entry,fromStart)){videoBrowserReturn.homeSection=nav.section;return osEnd;}
+        }
+        notice="Wiedergabe nicht verfügbar";return osContinue;
+    }
     void normalizeVideoSelection()
     {
         videoSelected=std::clamp(
@@ -2127,23 +2198,28 @@ private:
             try{
                 auto snapshot=videoDurationsJob.get();
                 std::set<std::string> changed;
-                for(const auto &entry:videoEntries){
+                const auto &durationEntries=videosActive?videoEntries:homeVideo.resume;
+                for(const auto &entry:durationEntries){
                     const auto position=videoBookmarks.position(entry);
                     if(position.position>0 && position.duration<=0)changed.insert(entry.inventoryKey);
                 }
                 if(videoBookmarks.mergeDurations(snapshot) && !changed.empty()){
-                    for(const auto &entry:videoEntries)
+                    for(const auto &entry:durationEntries)
                         if(videoBookmarks.position(entry).duration<=0)changed.erase(entry.inventoryKey);
                     if(changed.empty())return;
-                    if(videoGrid&&!videoDetails&&!searchActive&&osd){
+                    if(!videosActive){
+                        homeDirtySections.insert(suiteosd::Navigation::kContinue);homeDirtySections.insert(suiteosd::Navigation::kVideoNew);
+                        if(homeAnimation.strip)homeAnimation.refreshAll=true;
+                    }else if(videoGrid&&!videoDetails&&!searchActive&&osd){
                         drawVideoGrid(&changed);
                         flushHomeOsd();
                     }else draw();
                 }
             }catch(...){}
         }
-        if(!videosActive||videoLoading||videoDurationsRequested||!videoBookmarks.needsDurations())return;
-        if(std::none_of(videoEntries.begin(),videoEntries.end(),[&](const auto &entry){
+        if((!videosActive&&!homeVideoDashboard())||(videosActive&&videoLoading)||videoDurationsRequested||!videoBookmarks.needsDurations())return;
+        const auto &durationEntries=videosActive?videoEntries:homeVideo.resume;
+        if(std::none_of(durationEntries.begin(),durationEntries.end(),[&](const auto &entry){
             const auto position=videoBookmarks.position(entry);
             return position.position>0&&position.duration<=0;
         }))return;
@@ -2154,6 +2230,104 @@ private:
             if(!cPluginManager::CallFirstService(MediaplayerBookmarkDurationsService,&snapshot))snapshot={};
             return snapshot;
         });
+    }
+    suiteosd::VideoHomeProjection homeVideo;
+    suiteosd::DispatchFuture<suiteosd::VideoHomeProjection> homeVideoJob;
+    std::string homeVideoSource;
+    unsigned long homeVideoRevision=0,homeVideoProfile=0;
+    bool homeVideoRequested=false,videoHomeDetailPending=false;
+    int homeVideoRestoreSection=-1;
+    std::string homeVideoRestoreKey;
+    bool homeVideoDashboard() const {
+        return osd&&!videosActive&&!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&
+            !timelineActive&&!recordingDetails&&!homeProgrammeDetails&&!weatherDetails&&homeCollections.empty();
+    }
+    const std::vector<suiteosd::VideoEntry> &homeLocalEntries(int section)const{
+        static const std::vector<suiteosd::VideoEntry> empty;
+        if(homeVideoSource!=videoDirectory()||homeVideoProfile!=gProfileRevision.load())return empty;
+        if(section==suiteosd::Navigation::kContinue)return homeVideo.resume;
+        if(section==suiteosd::Navigation::kVideoNew)return homeVideo.newest;
+        return empty;
+    }
+    int homeLocalCount(int section)const{return int(homeLocalEntries(section).size());}
+    const suiteosd::VideoEntry *homeLocalEntry(int section,int index)const{
+        const auto &entries=homeLocalEntries(section);
+        return index>=0&&index<int(entries.size())?&entries[index]:nullptr;
+    }
+    bool homeLocalVisible(int section) const{
+        return section>=nav.firstVisibleSection&&section<nav.firstVisibleSection+HL::rows;
+    }
+    std::vector<suiteosd::VideoEntry> homeVideoDemand()const{
+        std::vector<suiteosd::VideoEntry> out;
+        if(!homeVideoDashboard())return out;
+        for(int section:{suiteosd::Navigation::kContinue,suiteosd::Navigation::kVideoNew}){
+            if(!homeLocalVisible(section))continue;
+            const auto &entries=homeLocalEntries(section);
+            for(int i=nav.firstCard[section];i<nav.firstCard[section]+HL::visibleColumns(nav.ExpandedSidebar())&&i<int(entries.size());++i)
+                if(i>=0)out.push_back(entries[i]);
+        }
+        return out;
+    }
+    void pollHomeVideo(){
+        if(!homeVideoDashboard())return;
+        using N=suiteosd::Navigation;
+        const auto source=videoDirectory();
+        const auto profile=gProfileRevision.load();
+        if(source!=homeVideoSource||profile!=homeVideoProfile||homeVideoRevision!=videoBookmarkRevision){
+            nativeHome.retireDetail(std::move(homeVideoJob));
+            homeVideoRequested=false;
+            if(source!=homeVideoSource||profile!=homeVideoProfile){
+                homeVideo={};
+                nav.card[N::kContinue]=nav.firstCard[N::kContinue]=0;
+                nav.card[N::kVideoNew]=nav.firstCard[N::kVideoNew]=0;
+            }
+            homeVideoSource=source;homeVideoProfile=profile;homeVideoRevision=videoBookmarkRevision;
+            refreshVideoBookmarks();
+            homeDirtySections.insert(N::kContinue);homeDirtySections.insert(N::kVideoNew);
+        }
+        if(homeVideoJob.valid()&&homeVideoJob.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+            try{
+                auto next=homeVideoJob.get();
+                // Preserve an existing recording index or local identity when the prefix changes.
+                for(int section:{N::kContinue,N::kVideoNew}){
+                    const auto &old=homeLocalEntries(section);
+                    const auto &fresh=section==N::kContinue?next.resume:next.newest;
+                    const auto reindex=[&](int i){
+                        if(i>=int(old.size())&&section==N::kContinue)
+                            return i-int(old.size())+int(fresh.size());
+                        if(i>=0&&i<int(old.size()))
+                            for(int j=0;j<int(fresh.size());++j)if(fresh[j].inventoryKey==old[i].inventoryKey)return j;
+                        return std::clamp(i,0,std::max(0,int(fresh.size())-1));
+                    };
+                    if(!old.empty()||(nav.section==section&&section==N::kContinue&&homeRails.count(section)&&homeRails.at(section).status.ok&&!homeRails.at(section).page.cards.empty())){
+                        nav.card[section]=reindex(nav.card[section]);
+                        nav.firstCard[section]=std::clamp(old.empty()?nav.firstCard[section]:reindex(nav.firstCard[section]),
+                            std::max(0,nav.card[section]-HL::visibleColumns(nav.ExpandedSidebar())+1),nav.card[section]);
+                    }
+                    homeDirtySections.insert(section);
+                }
+                homeVideo=std::move(next);
+                if(homeVideoRestoreSection>=0){
+                    const int section=homeVideoRestoreSection;
+                    if(nav.section==section){
+                        const auto &entries=homeLocalEntries(section);
+                        for(int i=0;i<int(entries.size());++i)if(entries[i].inventoryKey==homeVideoRestoreKey){
+                            nav.card[section]=i;nav.firstCard[section]=std::max(0,i-HL::visibleColumns(nav.ExpandedSidebar())+1);break;
+                        }
+                    }
+                    homeVideoRestoreSection=-1;homeVideoRestoreKey.clear();
+                }
+                if(homeAnimation.strip)homeAnimation.refreshAll=true;
+            }catch(...){}
+        }
+        if(!homeVideoRequested&&(homeLocalVisible(N::kContinue)||homeLocalVisible(N::kVideoNew))){
+            homeVideoRequested=true;
+            const auto bookmarks=videoBookmarks;
+            homeVideoJob=suiteosd::dispatchAsync("home_video_read",[source,bookmarks]{return suiteosd::ReadVideoHome(source,bookmarks);});
+        }
+        if(syncVideoMetadataScope()){homeDirtySections.insert(N::kContinue);homeDirtySections.insert(N::kVideoNew);if(homeAnimation.strip)homeAnimation.refreshAll=true;}
+        pollVideoMetadata();
+        pollVideoBookmarkDurations();
     }
     unsigned videoReturnSession=0;
     int videoRestoreFirst=0;
@@ -2184,9 +2358,7 @@ private:
     std::uintptr_t videoPosterSerial=0;
     void clearVideoCardComposites(){
         cinematicComposites.eraseIf([](const auto &key,const auto &){
-            return key.first[2]==suiteosd::VideoCardLayout::width &&
-                   key.first[3]==suiteosd::VideoCardLayout::height &&
-                   key.first[6]==4;
+            return key.first[6]>=4;
         });
     }
 
@@ -2204,6 +2376,7 @@ private:
     }
     std::set<std::string> visibleVideoKeys()const{
         std::set<std::string> visible;
+        if(!videosActive){for(const auto &entry:homeVideoDemand())visible.insert(videoMetadataKey(entry));return visible;}
         for(int i=videoFirst;i<videoFirst+videoPageSize()&&i<int(videoEntries.size());++i)
             if(i>=0&&!videoEntries[i].directory)visible.insert(videoMetadataKey(videoEntries[i]));
         if(videoSelected>=0&&videoSelected<int(videoEntries.size())&&!videoEntries[videoSelected].directory)
@@ -2712,9 +2885,11 @@ private:
 
     void scheduleVideoMetadata()
     {
-        if(!videosActive || videoLoading ||
-           videoEntries.empty())
-            return;
+        if(videosActive&&videoLoading)return;
+        if(!videosActive&&!homeVideoDashboard())return;
+        const auto demand=videosActive?std::vector<suiteosd::VideoEntry>{}:homeVideoDemand();
+        const auto &entries=videosActive?videoEntries:demand;
+        if(entries.empty())return;
 
         for(auto &task:videoMetadataJobs){
         if(task.job.valid())
@@ -2725,10 +2900,10 @@ private:
 
         const auto consider=[&](int i){
             if(candidate>=0 || i<0 ||
-               i>=int(videoEntries.size()))
+               i>=int(entries.size()))
                 return;
 
-            const auto &entry=videoEntries[i];
+            const auto &entry=entries[i];
 
             if(entry.directory ||
                entry.metadata.title.empty())
@@ -2750,7 +2925,7 @@ private:
                 const auto now=std::chrono::steady_clock::now();
                 work=suiteosd::NextVideoMetadataWork(read.ok,read.result.status=="matched",
                     !read.result.movie.posterReference.empty(),read.poster.valid(),read.posterDeferred,
-                    suiteosd::VideoPosterNeeded(videoGrid,videoDetails,i==videoSelected),
+                    !videosActive||suiteosd::VideoPosterNeeded(videoGrid,videoDetails,i==videoSelected),
                     now-read.cachedAt,now-read.attemptedAt);
                 if(work==suiteosd::VideoMetadataWork::None)return;
             }else{
@@ -2760,16 +2935,15 @@ private:
             candidate=i;
         };
 
-        consider(videoSelected);
-
-        for(int i=videoFirst;
-            i<videoFirst+videoPageSize();++i)
-            consider(i);
+        if(videosActive){
+            consider(videoSelected);
+            for(int i=videoFirst;i<videoFirst+videoPageSize();++i)consider(i);
+        }else for(int i=0;i<int(entries.size());++i)consider(i);
 
         if(candidate<0)
             return;
 
-        const auto entry=videoEntries[candidate];
+        const auto entry=entries[candidate];
         const auto key=videoMetadataKey(entry);
         if(!videoMetadataCache.count(key)&&!makeVideoMetadataCacheRoom())
             return;
@@ -2782,7 +2956,7 @@ private:
 
         const auto profileRevision=videoMetadataScope.profile;
         const auto cacheEpoch=videoMetadataScope.artworkEpoch;
-        const bool wantPoster=suiteosd::VideoPosterNeeded(videoGrid,videoDetails,candidate==videoSelected);
+        const bool wantPoster=!videosActive||suiteosd::VideoPosterNeeded(videoGrid,videoDetails,candidate==videoSelected);
         // Keep the title visible during promotion. No pixels or cast are copied.
         suiteosd::CoreMovieResolution prior;
         std::string priorScope;
@@ -2875,7 +3049,7 @@ private:
             try{
                 auto read=task.job.get();
 
-                if(videosActive &&
+                if((videosActive||homeVideoDashboard()) &&
                    read.generation==videoGeneration&&read.profile==gProfileRevision.load()&&
                    nativeHome.privateArtwork.current(read.epoch)){
 
@@ -2952,6 +3126,7 @@ private:
 
         scheduleVideoMetadata();
         if(changed.empty())return;
+        if(!videosActive){homeDirtySections.insert(suiteosd::Navigation::kContinue);homeDirtySections.insert(suiteosd::Navigation::kVideoNew);if(homeAnimation.strip)homeAnimation.refreshAll=true;return;}
         if(syncVideoMetadataScope() || !osd || videoLoading || !videoGrid || videoDetails || searchActive){
             draw();
             return;
@@ -3088,6 +3263,8 @@ private:
                     normalizeVideoSelection();
                 }
 
+                if(videoHomeDetailPending&&found!=videoEntries.end()){videoDetails=true;videoDetailOffset=0;}
+                videoHomeDetailPending=false;
                 videoRestoreSelection={};
             }
 
@@ -3119,6 +3296,7 @@ private:
 
     void openVideoBrowser(bool refresh=true)
     {
+        videoHomeDetailPending=false;
         syncVideoMetadataScope();
         videosActive=true;
         traceVideoMemory("open");
@@ -3151,6 +3329,11 @@ private:
            saved.source!=videoDirectory())
             return;
 
+        if(saved.homeSection==suiteosd::Navigation::kContinue||saved.homeSection==suiteosd::Navigation::kVideoNew){
+            homeVideoRestoreSection=saved.homeSection;
+            homeVideoRestoreKey=saved.selected.inventory;
+            return;
+        }
         openVideoBrowser(false);
         videoGrid=saved.grid;
 
@@ -3351,28 +3534,30 @@ private:
 
     // Same Home frame and poster crop/fade. Store only bounded composites
     // in the existing LRU; a serial (not a reused map address) fences artwork.
-    void drawVideoCardArtwork(const suiteosd::VideoEntry &entry,int x,int y,bool selected){
+    void drawVideoCardArtwork(const suiteosd::VideoEntry &entry,int x,int y,bool selected,bool home=false){
         using VL=suiteosd::VideoCardLayout;
-        const auto &frame=cinemaFrame(x,y,VL::width,VL::height,HL::radius,
-            selected?suiteosd::CinemaStyle::Focus:suiteosd::CinemaStyle::Poster,true);
+        const int w=home?HL::cardWidth:VL::width,h=home?HL::cardHeight:VL::height,
+            pw=home?HL::posterW:VL::posterWidth,ph=home?HL::posterH:VL::posterHeight;
+        const auto &frame=cinemaFrame(x,y,w,h,HL::radius,
+            selected?suiteosd::CinemaStyle::Focus:suiteosd::CinemaStyle::Poster,!home);
         const auto *poster=videoPoster(entry);
         if(!poster){
             drawCinemaImage(frame.image,frame.x,frame.y);
             if(entry.directory)
                 printFit(x+VL::inset,y+VL::posterHeight/2,"Ordner",fontLarge,kMuted,VL::width-2*VL::inset);
-            else missingArtwork(x,y,VL::width,y+VL::posterHeight/2-15);
+            else missingArtwork(x,y,w,y+ph/2-15);
             return;
         }
         const auto serial=videoMetadataCache.at(videoMetadataKey(entry)).posterSerial;
-        const std::array<int,7> geom{{x,y,VL::width,VL::height,HL::radius,int(selected),4}};
+        const std::array<int,7> geom{{x,y,w,h,HL::radius,int(selected),home?5+nav.SidebarState():4}};
         const auto key=std::make_pair(geom,serial);
         auto it=cinematicComposites.find(key);
         if(it==cinematicComposites.end()){
             auto patch=frame;
-            auto artwork=suiteosd::CoverHomePoster(*poster,std::max(1,X(VL::posterWidth)),
-                std::max(1,Y(VL::posterHeight)),0);
-            suiteosd::CinematicArtwork(patch,artwork,X(x)+(X(VL::width)-artwork.width)/2,
-                Y(y+1),X(x),Y(y),X(VL::width),Y(VL::height),X(HL::radius),
+            auto artwork=suiteosd::CoverHomePoster(*poster,std::max(1,X(pw)),
+                std::max(1,Y(ph)),0);
+            suiteosd::CinematicArtwork(patch,artwork,X(x)+(X(w)-artwork.width)/2,
+                Y(y+1),X(x),Y(y),X(w),Y(h),X(HL::radius),
                 std::max(1.0,(selected?3.5:1.2)*width/1600.0));
             const auto bytes=[](const auto &p){return p.image.argb.capacity()*sizeof(uint32_t);};
             while(cinematicComposites.size()&&(cinematicComposites.size()>=80||cinematicComposites.totalWeight(bytes)+bytes(patch)>16U*1024U*1024U))cinematicComposites.evictOldest();
@@ -3695,6 +3880,8 @@ private:
             }else{
                 traceVideoMemory("close");
                 videosActive=false;
+                homeVideoRequested=false;
+                nativeHome.retireDetail(std::move(homeVideoJob));
                 nativeHome.retireDetail(std::move(videoDurationsJob));
                 retireVideoMetadata();
                 clearVideoCardComposites();videoMetadataCache.clear();videoCastCache.clear();videoBackdrop={};
@@ -3738,64 +3925,7 @@ private:
                     refreshVideoEntries();
                 }
             }else{
-                std::string uri;
-
-                if(videoBrowser.PlaybackPath(entry,uri)){
-                    SuiteMediaPlayerV1 request;
-                    request.command=1;
-                    request.value=base==kRed?-1:0;
-
-                    std::string playbackTitle=
-                        entry.metadata.title.empty()
-                        ? entry.title
-                        : entry.metadata.title;
-
-                    if(const auto *movie=resolvedVideo(entry)){
-                        if(!movie->title.empty())
-                            playbackTitle=movie->title;
-                    }
-
-                    size_t titleLength=std::min(
-                        playbackTitle.size(),
-                        request.title.size()-1);
-
-                    // UTF-8 nicht mitten im Zeichen abschneiden.
-                    while(titleLength>0 &&
-                          titleLength<playbackTitle.size() &&
-                          (static_cast<unsigned char>(
-                              playbackTitle[titleLength]
-                          )&0xc0)==0x80)
-                        --titleLength;
-
-                    std::memcpy(
-                        request.title.data(),
-                        playbackTitle.data(),
-                        titleLength);
-
-                    request.title[titleLength]=0;
-
-                    std::memcpy(request.uri.data(),
-                        uri.c_str(),uri.size()+1);
-
-                    std::memcpy(request.returnPlugin.data(),
-                        "suiteosd",sizeof("suiteosd"));
-
-                    if(videoPlaybackRequest &&
-                       videoPlaybackRequest(request)){
-                        videoBrowserReturn={};
-                        videoBrowserReturn.pending=true;
-                        videoBrowserReturn.source=videoDirectory();
-                        videoBrowserReturn.directory=
-                            videoBrowser.Current();
-                        videoBrowserReturn.selected={entry.inventoryKey,gProfileRevision.load(),
-                            nativeHome.progressScopeRevision()};
-                        videoBrowserReturn.first=videoFirst;
-                        videoBrowserReturn.grid=videoGrid;
-
-                        isyslog("SUITEOSD_MPAPI VIDEO_BROWSER_SAVED");
-                        return osEnd;
-                    }
-                }
+                if(launchLocalVideo(entry,base==kRed))return osEnd;
 
                 videoNotice="Wiedergabe nicht verfügbar";
             }
@@ -4333,14 +4463,15 @@ private:
         case 1: return int(data.now.size());
         case 2: return int(data.next.size());
         case suiteosd::Navigation::kWeather:return nativeHome.weather().days();
+        case suiteosd::Navigation::kVideoNew:return std::max(1,homeLocalCount(section));
         case suiteosd::Navigation::kNew:
             if(homeRails.find(section)==homeRails.end()||!homeRails.at(section).status.ok)
                 return int(data.recordings.size());
             break;
         }
         auto it=homeRails.find(section);
-        return it==homeRails.end()?1:std::max(1,int(it->second.page.cards.size())+
-            (it->second.page.hasMore?1:0));
+        return std::max(1,homeLocalCount(section)+(it==homeRails.end()?0:int(it->second.page.cards.size())+
+            (it->second.page.hasMore?1:0)));
     }
 
     const suiteosd::Artwork &channelLogo(const suiteosd::TimelineChannel &channel,int w,int h)
@@ -7445,7 +7576,7 @@ private:
         }
         const auto it=homeRails.find(nav.section);
         if(it==homeRails.end()||!it->second.status.ok)return nullptr;
-        const int index=nav.card[nav.section];
+        const int index=nav.card[nav.section]-homeLocalCount(nav.section);
         return index>=0&&index<int(it->second.page.cards.size())?
             &it->second.page.cards[index]:nullptr;
     }
@@ -7609,7 +7740,9 @@ private:
         const Programme *p=homeCollections.empty()?selectedHomeProgramme():nullptr;
         const auto *card=p?nullptr:focusedCoreCard();
         std::string title,facts;
-        if(p){
+        const auto *local=homeCollections.empty()?homeLocalEntry(nav.section,nav.card[nav.section]):nullptr;
+        if(local){const auto *movie=resolvedVideo(*local);title=movie&&!movie->title.empty()?movie->title:local->metadata.title;facts="Videothek · Lokal";}
+        else if(p){
             title=p->title;facts=p->channel+" · "+p->time;
         }else if(card){
             title=card->title;facts=card->subtitle;
@@ -9490,6 +9623,7 @@ private:
         case suiteosd::Navigation::kRecommendation:return recommendedGenreTitle.empty()?"Genre-Empfehlungen":recommendedGenreTitle;
         case suiteosd::Navigation::kMovies:return "Filme der letzten 5 Jahre";
         case suiteosd::Navigation::kRecent:return "Zuletzt angesehen";
+        case suiteosd::Navigation::kVideoNew:return "Neu in der Videothek";
         case suiteosd::Navigation::kMusicAlbums:return "Musik entdecken";
         case suiteosd::Navigation::kMusicGenres:return "Musik nach Genre";
         case suiteosd::Navigation::kMusicFavorites:return "Meine Favoriten";
@@ -9703,7 +9837,7 @@ private:
         if(profileChanged){rail.loading=false;rail.requestId=0;}
     }
     void loadHomeRail(int section,bool force=false) {
-        if(section<3||section>=suiteosd::Navigation::kWeather)return;
+        if(section<3||section>=suiteosd::Navigation::kWeather||section==suiteosd::Navigation::kVideoNew)return;
         auto &rail=homeRails[section];
         if(rail.loading||(rail.attempted&&!force))return;
         std::string key;
@@ -9887,15 +10021,18 @@ private:
                 rail->warm={};rail->warmCredential.clear();rail->warmSeedFirst=-1;
                 changed=!rail->status.ok||rail->stale||!suiteosd::SameHomePage(rail->page,result.page);
                 if(!changed){rail->status=result.status;launchHomeRead();return false;}
+                const int prefix=homeLocalCount(result.request.section);
                 auto preserve=[&](int index){
+                    index-=prefix;
                     return index>=0&&index<int(rail->page.cards.size())?rail->page.cards[index].key:std::string{};
                 };
                 const auto selection=preserve(*selected),scroll=preserve(*first);
                 rail->page=std::move(result.page);rail->status=result.status;rail->stale=false;
                 if(suiteosd::IsMusicHome(kind))suiteosd::homeTrace("music_home_rail_ready");
                 auto locate=[&](const std::string &key,int old){
-                    for(int i=0;i<int(rail->page.cards.size());++i)if(rail->page.cards[i].key==key)return i;
-                    return std::clamp(old,0,std::max(0,int(rail->page.cards.size())-1));
+                    if(old<prefix)return old;
+                    for(int i=0;i<int(rail->page.cards.size());++i)if(rail->page.cards[i].key==key)return i+prefix;
+                    return std::clamp(old,0,std::max(0,prefix+int(rail->page.cards.size())-1));
                 };
                 *selected=locate(selection,*selected);*first=locate(scroll,*first);
                 if(*selected<*first)*first=*selected;
@@ -10123,7 +10260,7 @@ private:
         return changed;
     }
     void seedWarmHomePosters(HomeRail &rail,int section){
-        const int first=nav.firstCard[section];
+        const int first=std::max(0,nav.firstCard[section]-homeLocalCount(section));
         if(rail.warmSeedFirst==first)return;
         rail.warmSeedFirst=first;
         const auto &credential=rail.warmCredential;
@@ -10369,10 +10506,10 @@ private:
                 // Only recording rails share the network poster path; local
                 // Music/Photos/genre readiness must not block other images.
                 using N=suiteosd::Navigation;
-                const bool recording=section>=3&&section<N::kMusicAlbums&&section!=N::kGenres&&section!=N::kFolders;
+                const bool recording=section>=3&&section<N::kMusicAlbums&&section!=N::kGenres&&section!=N::kFolders&&section!=N::kVideoNew;
                 if(recording&&(it==homeRails.end()||!it->second.attempted||it->second.loading||it->second.stale))
                     visibleRailPending=true;
-                if(it!=homeRails.end())scan(it->second,nav.firstCard[section],nav.card[section],section,true,suiteosd::IsPersonalHistory(homeRailKind(section)));
+                if(it!=homeRails.end())scan(it->second,std::max(0,nav.firstCard[section]-homeLocalCount(section)),nav.card[section]-homeLocalCount(section),section,true,suiteosd::IsPersonalHistory(homeRailKind(section)));
             });
         }
         // Complete visible image work before optional title enrichment and
@@ -10398,7 +10535,7 @@ private:
             const int first=nav.firstVisibleSection;
             for(int section:{first+HL::rows,first-1}){
                 auto it=homeRails.find(section);
-                if(it!=homeRails.end())scan(it->second,nav.firstCard[section],nav.card[section],section,false);
+                if(it!=homeRails.end())scan(it->second,std::max(0,nav.firstCard[section]-homeLocalCount(section)),nav.card[section]-homeLocalCount(section),section,false);
                 if(candidate)break;
             }
             if(!stillStale(stale))stale=nullptr;
@@ -10626,19 +10763,30 @@ private:
         }
         return changed?key:std::string{};
     }
-    void drawCoreCards(const HomeRail &rail,int first,int selected,int y,bool focus,bool moreCard=false,bool history=false) {
-        if(traceRailDrawing)traceRailDrawing->state=rail.status.ok?(rail.page.cards.empty()?2:1):(!rail.attempted||rail.loading?0:3);
-        if(!rail.status.ok){
+    void drawHomeLocalVideoCard(const suiteosd::VideoEntry &entry,int x,int top,bool focus){
+        drawVideoCardArtwork(entry,x,top,focus,true);
+        const auto *movie=resolvedVideo(entry);
+        const auto position=videoBookmarks.position(entry);
+        const auto title=movie&&!movie->title.empty()?movie->title:entry.metadata.title.empty()?entry.title:entry.metadata.title;
+        portraitTitle(x,top,title,position.position>0?position.label():"Videothek · Lokal");
+        if(position.position>0&&position.duration>0)playbackMeter(x+8,top+HL::cardHeight-8,HL::cardWidth-16,position.position,position.duration);
+        if(traceRailDrawing)traceRailDrawing->record(true,videoPoster(entry)!=nullptr);
+    }
+    void drawCoreCards(const HomeRail &rail,int first,int selected,int y,bool focus,bool moreCard=false,bool history=false,int localSection=-1) {
+        const int prefix=homeLocalCount(localSection);
+        if(traceRailDrawing)traceRailDrawing->state=prefix?1:rail.status.ok?(rail.page.cards.empty()?2:1):(!rail.attempted||rail.loading?0:3);
+        if(!rail.status.ok&&!prefix){
             print(homeLeft(),y+58,(!rail.attempted||rail.loading)?"Wird geladen …":
                 suiteosd::HomeReadStatusText(rail.status),fontSmall,kMuted,940);
             return;
         }
-        if(rail.page.cards.empty()&&!(moreCard&&rail.page.hasMore)){
+        if(!prefix&&rail.page.cards.empty()&&!(moreCard&&rail.page.hasMore)){
             print(homeLeft(),y+65,"Keine Einträge vorhanden",fontBody,kMuted);return;
         }
-        const int size=int(rail.page.cards.size());
+        const int size=prefix+(rail.status.ok?int(rail.page.cards.size()):0);
         for(int col=0;col<HL::visibleColumns(nav.ExpandedSidebar())&&first+col<size+(moreCard&&rail.page.hasMore?1:0);++col){
             const int index=first+col,x=homeCardX(col),top=y+HL::titleHeight;
+            if(index<prefix){drawHomeLocalVideoCard(*homeLocalEntry(localSection,index),x,top,focus&&index==selected);continue;}
             if(index==size){
                 portraitCard(x,top,focus&&index==selected);
                 print(x+12,top+65,"Weitere",fontBody,kText,HL::cardWidth-24);
@@ -10646,7 +10794,7 @@ private:
                 print(x+12,top+HL::cardHeight-30,"OK: Öffnen",fontSmall,kFocus,HL::cardWidth-24);
                 continue;
             }
-            const auto &card=rail.page.cards[index];
+            const auto &card=rail.page.cards[index-prefix];
             if(card.kind==suiteosd::CoreHomeCard::Kind::Photo||card.kind==suiteosd::CoreHomeCard::Kind::PhotoLibrary){
                 const int w=HL::cardWidth,h=w*3/4;
                 cinemaPanel(x,top,w,h+64,HL::radius,focus&&index==selected?suiteosd::CinemaStyle::Focus:suiteosd::CinemaStyle::Poster);
@@ -10828,6 +10976,13 @@ private:
         if(section==1){drawPrograms(1,y,"Was läuft jetzt",data.now);return;}
         if(section==2){drawPrograms(2,y,"Was läuft als nächstes",data.next);return;}
         if(section==suiteosd::Navigation::kWeather){drawWeatherRail(y);return;}
+        if(section==suiteosd::Navigation::kVideoNew){
+            cinematicHeading(y,homeRailTitle(section));
+            printFit(homeLeft()+540,y+4,homeVideo.truncated?"Nach Dateidatum · Teilauswahl":"Nach Dateidatum · Lokal",fontCinemaMeta,kMuted,500);
+            if(homeLocalCount(section)){HomeRail empty;drawCoreCards(empty,nav.firstCard[section],nav.card[section],y,!nav.sideFocused&&nav.section==section,false,false,section);}
+            else print(homeLeft(),y+58,homeVideoJob.valid()?"Wird geladen …":homeVideo.available?"Keine Filme vorhanden":"Videothek nicht verfügbar",fontSmall,kMuted);
+            return;
+        }
         auto it=homeRails.find(section);
         if(it!=homeRails.end()&&it->second.warm.stream){
             if(nativeHome.projectionCurrent(it->second.warm))
@@ -10860,7 +11015,7 @@ private:
         }
         static const HomeRail empty;
         drawCoreCards(it==homeRails.end()?empty:it->second,nav.firstCard[section],nav.card[section],y,
-            !nav.sideFocused&&nav.section==section,true,suiteosd::IsPersonalHistory(homeRailKind(section)));
+            !nav.sideFocused&&nav.section==section,true,suiteosd::IsPersonalHistory(homeRailKind(section)),section);
     }
     bool openHomeRecording(const suiteosd::CoreHomeCard &card,bool resume,bool history=false) {
         const bool local=card.recording.id.empty()&&!card.recording.nativeId.empty();
@@ -11026,12 +11181,15 @@ private:
     }
     eOSState activateHomeRail(){
         const int s=nav.section;
+        if(const auto *entry=homeLocalEntry(s,nav.card[s]))return playHomeVideo(*entry,false);
+        if(s==suiteosd::Navigation::kVideoNew)return osContinue;
+        const int index=nav.card[s]-homeLocalCount(s);
         loadHomeRail(s);
         auto &rail=homeRails[s];
         if(!rail.status.ok){
             return osContinue;
-        }else if(nav.card[s]<int(rail.page.cards.size())){
-            auto card=rail.page.cards[nav.card[s]];
+        }else if(index>=0&&index<int(rail.page.cards.size())){
+            auto card=rail.page.cards[index];
             if(rail.loading||rail.stale||!rail.attempted||
                (rail.warm.stream&&!nativeHome.projectionCurrent(rail.warm)))
                 card.recording.nativeMatchProof.clear();
@@ -11333,6 +11491,10 @@ private:
             }
             printFit(920,858,nav.section==0?"Gelb: Senderprogramm · Info":"Info: Details · Zurück",fontSmall,kMuted,345);
             if(homeMuteShown>=0)printFit(1265,858,homeMuteShown?"Mute: Ton aus":"Mute: Ton an",fontSmall,kMuted,310);
+        }else if(!nav.sideFocused&&homeCollections.empty()&&homeLocalEntry(nav.section,nav.card[nav.section])){
+            const auto *local=homeLocalEntry(nav.section,nav.card[nav.section]);
+            printFit(homeLeft()+14,858,videoBookmarks.position(*local).position>0?"OK: Fortsetzen":"OK: Abspielen",fontSmall,kText,260);
+            fill(440,865,453,878,0xFFEF4444u);printFit(465,858,"Von Anfang an",fontSmall,kText,260);printFit(920,858,"Info: Details · Zurück",fontSmall,kMuted,345);
         }else if(!nav.sideFocused&&nav.section>=3){
             const auto *card=focusedCoreCard();
             const bool play=card&&(card->kind==suiteosd::CoreHomeCard::Kind::MusicHistory||(card->kind==suiteosd::CoreHomeCard::Kind::Music&&card->music.rail!=suiteosd::MusicHomeRail::Genres));
@@ -11548,7 +11710,7 @@ public:
         if(!osd)return false;
         const bool dashboard=!searchActive&&!photosActive&&!settingsActive&&!recordingsActive&&!timelineActive&&!recordingDetails&&!homeProgrammeDetails;
         const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
-        const bool pending=nativeHome.weatherPending()||(timelineActive&&!timelineDetails&&!timelineGroupPicker&&timelineRefreshJob.valid())||detailGalleryJob.valid()||hierarchyEditJob.valid()||metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(!cardJobs.empty()||nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||seriesRepairJob.valid()||historyPlayJob.valid()||!homePosterJobs.empty()||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
+        const bool pending=(homeVideoDashboard()&&(homeVideoJob.valid()||videoDurationsJob.valid()||std::any_of(videoMetadataJobs.begin(),videoMetadataJobs.end(),[](const auto &task){return task.job.valid();})))||nativeHome.weatherPending()||(timelineActive&&!timelineDetails&&!timelineGroupPicker&&timelineRefreshJob.valid())||detailGalleryJob.valid()||hierarchyEditJob.valid()||metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(!cardJobs.empty()||nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||seriesRepairJob.valid()||historyPlayJob.valid()||!homePosterJobs.empty()||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
             ((dashboard||searchActive)&&searchJob.valid())||
             (searchActive&&(searchPublicArtJob.valid()||searchPublicPortraitJob.valid()||searchThumbJob.valid()))||
             (recordingDetail&&(detailJob.valid()||detailArtworkJob.valid()||portraitJob.valid()))||
@@ -11560,6 +11722,7 @@ public:
     }
     ~cSuiteHome() override
     {
+        nativeHome.retireDetail(std::move(homeVideoJob));
         suiteosd::SlowScope slow("MENU","suite_close",50000);
         suiteosd::PerfStage closing("close_begin","close_end");
         heroZap.Cancel();
@@ -11656,7 +11819,8 @@ public:
         fontCinemaCard = cFont::CreateFont("Sans",std::max(12,Y(19)));
         fontCinemaMeta = cFont::CreateFont("Sans",std::max(11,Y(16)));
         const auto fontsDone=PerfClock::now();suiteosd::homeTrace("fonts_end");
-        nav.section=0;
+        nav.section=homeVideoRestoreSection>=0?homeVideoRestoreSection:0;
+        nav.firstVisibleSection=HL::firstRow(nav.section,nav.Sections());
         syncWeatherNavigation();seenWeatherRevision=nativeHome.weatherRevision();
         seenRecordingRevision=nativeHome.recordingRevision();
         seenHomeProfileRevision=gProfileRevision.load();
@@ -11741,6 +11905,7 @@ public:
         }
         if(homeDetailPending&&base!=kNone){homeDetailPending=false;invalidateSearchRead();notice.clear();}
         homeDirtySections.clear();
+        pollHomeVideo();
         bool warmInvalidated=discardWarmHomeProjections();
         const auto musicRevision=suiteosd::musicHomeRevision.load();
         if(seenMusicRevision!=musicRevision){
@@ -11927,7 +12092,7 @@ public:
                 bool changed=false;
                 const int first=nav.firstVisibleSection;
                 for(int section=first;section<first+HL::rows;++section){
-                    bool rail=homeDirtySections.count(section)||(logos&&section==0)||(recordings&&section>=3&&section<suiteosd::Navigation::kMusicAlbums);
+                    bool rail=homeDirtySections.count(section)||(logos&&section==0)||(recordings&&section>=3&&section<suiteosd::Navigation::kMusicAlbums&&section!=suiteosd::Navigation::kVideoNew);
                     if(events&&(section==1||section==2)){
                         const auto &items=section==1?data.now:data.next;
                         const int begin=nav.firstCard[section];
@@ -11939,7 +12104,7 @@ public:
                     const auto it=homeRails.find(section);
                     if(!rail&&!posterChanged.empty()&&it!=homeRails.end()){
                         const auto &cards=it->second.page.cards;
-                        const int start=nav.firstCard[section];
+                        const int start=std::max(0,nav.firstCard[section]-homeLocalCount(section));
                         for(int i=start;i<start+HL::visibleColumns(nav.ExpandedSidebar())&&i<int(cards.size());++i)
                             if(std::find(posterChanged.begin(),posterChanged.end(),cardPosterKey(cards[i]))!=posterChanged.end()){
                                 rail=true;break;
@@ -12045,6 +12210,19 @@ public:
             return osContinue;
         }
         if(!homeCollections.empty())return homeCollectionKey(base);
+        if(!nav.sideFocused&&(base==kRed||base==kInfo||base==kYellow)){
+            if(const auto *entry=homeLocalEntry(nav.section,nav.card[nav.section])){
+                if(key&k_Repeat)return osContinue;
+                if(base==kRed){const auto state=playHomeVideo(*entry,true);if(state==osContinue)draw();return state;}
+                const auto selected=*entry;
+                openVideoBrowser(false);
+                if(videoBrowser.SelectVideoParent(selected)){
+                    videoRestoreSelection={selected.inventoryKey,gProfileRevision.load(),nativeHome.progressScopeRevision()};
+                    videoRestoreFirst=0;videoHomeDetailPending=true;
+                }else videoNotice="Film nicht mehr verfügbar";
+                refreshVideoEntries();draw();return osContinue;
+            }
+        }
         if(!nav.sideFocused&&selectedHomeProgramme()){
             const auto *p=selectedHomeProgramme();
             if(base==kRed||base==kRecord){
@@ -12056,6 +12234,7 @@ public:
             }
             if(base==kOk&&(key&k_Repeat))return osContinue;
         }
+        if(!nav.sideFocused&&nav.section==suiteosd::Navigation::kVideoNew&&base==kYellow)return osContinue;
         if(base==kYellow&&!nav.sideFocused&&nav.section==0&&heroProgramme(0)){
             openTimeline(heroProgramme(0)->channelNumber);draw();return osContinue;
         }

@@ -784,9 +784,9 @@ def measure(mode):
             stage("fixture_film_genre_pixels",start)
             rail_pixels(8)
             start=cursor()
-            for _ in range(5): key("Down")
+            for _ in range(6): key("Down")
             stage("fixture_music_genre_pixels",start)
-            rail_pixels(13)
+            rail_pixels(14)
             print("NATIVE_GENRE_PIXELS PASS original film and music SVGs in actual composited OSD frames",flush=True)
             return
         if args.music_only:
@@ -811,17 +811,17 @@ def measure(mode):
                 code,rows=svdrp_reply("PLUG mp3 STAT")
                 assert code==250 and "played="+expected in rows[0],rows
             start=cursor()
-            select_music(12)
+            select_music(13)
             stage("music_artwork_ready",start)
-            rail_pixels(12)
+            rail_pixels(13)
             code,rows=svdrp_reply("PLUG mp3 STAT")
             assert code==250 and "busy=1" in rows[0] and re.search(r"artwork=[1-9]",rows[0]),rows
             print("NATIVE_MUSIC_ALBUM_ARTWORK PASS busy retry and decoded native cover",flush=True)
             key("Right");play("album")
-            select_music(13)
+            select_music(14)
             start=cursor();key("Ok");stage("music_home_rail_ready",start);play("track:703")
-            select_music(14);play("track:702")
-            select_music(15);play("playlist:903")
+            select_music(15);play("track:702")
+            select_music(16);play("playlist:903")
             print("NATIVE_MUSIC_HOME PASS album alias, genre-filtered track, favorite, playlist and VDR menu close",flush=True)
             return
         if shots:

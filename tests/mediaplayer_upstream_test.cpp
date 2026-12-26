@@ -2,6 +2,8 @@
 #include "../video_browser.h"
 #include <cassert>
 #include <cstdio>
+#include <fstream>
+#include <cstdlib>
 #include <iostream>
 #include <string>
 
@@ -133,5 +135,35 @@ int main()
     assert(!suiteosd::ReuseVideoViewMatch("scope","scope","matched",minutes(30)));
     std::cout<<"VIDEO_COVER_REFRESH=PASS\n";
     std::cout<<"MP7_BOOKMARK_REFRESH=PASS\n";
+    namespace fs=std::filesystem;
+    char pattern[]="/tmp/suiteosd-mp8-XXXXXX";
+    const auto root=fs::path(mkdtemp(pattern));
+    struct Cleanup{fs::path path;~Cleanup(){fs::remove_all(path);}} cleanup{root};
+    fs::create_directory(root/"nested");
+    fs::create_directory(root/".hidden");
+    const auto first=root/"first.mkv", second=root/"nested"/"second.mp4";
+    for(const auto &path:{first,second,root/".hidden"/"secret.mkv",root/"ignore.txt"}){
+        std::ofstream file(path);file<<"test";
+    }
+    fs::last_write_time(first,fs::file_time_type::clock::now()-hours(1));
+    fs::last_write_time(second,fs::file_time_type::clock::now());
+    fs::create_symlink(second,root/"alias.mp4");
+    bookmarks={{32000,second.string(),120000},{1000,(root/"alias.mp4").string(),2000},
+        {0,first.string(),1000},{2000,(root/".hidden"/"secret.mkv").string(),4000},
+        {4000,(root/"missing.mp4").string(),10000}};
+    wire={};wire.size=sizeof(wire);assert(CopyMediaplayerBookmarks(&wire,bookmarks));snapshot.replace(true,wire);
+    auto home=suiteosd::ReadVideoHome(root,snapshot);
+    assert(home.available&&!home.truncated&&home.resume.size()==1&&home.resume[0].path==second);
+    assert(home.newest.size()==2&&home.newest[0].path==second&&home.newest[1].path==first);
+    assert(snapshot.position(home.resume[0]).duration==120000);
+    suiteosd::VideoBrowser browser;assert(browser.Open(root)&&browser.SelectVideoParent(home.resume[0]));
+    std::string uri;assert(browser.PlaybackPath(home.resume[0],uri)&&uri==second.string());
+    std::ofstream(second,std::ios::app)<<"changed";
+    assert(!browser.PlaybackPath(home.resume[0],uri));
+    assert(suiteosd::ReadVideoHome(root,snapshot,0).truncated);
+    assert(suiteosd::ReadVideoHome(root,snapshot,4096,1).newest.size()==1);
+    snapshot.replace(false,wire);
+    assert(suiteosd::ReadVideoHome(root,snapshot).resume.empty());
+    std::cout<<"MP8_HOME_LOCAL_PROJECTION=PASS\n";
     std::cout<<"MP7_UPSTREAM_API=PASS\n";
 }

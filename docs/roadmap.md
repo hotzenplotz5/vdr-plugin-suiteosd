@@ -1008,3 +1008,22 @@ Kontogebundene lokale Verlaufssynchronisierung/Weiterschauen und vollständig
 angesehen bleiben Folgeaufgaben; MP8ff. werden getrennt fortgeführt.
 
 CI des getesteten SuiteOSD-Produktstands: [Native VDR 2.8 build and artwork tests, Run 51947155420](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/51947155420), SUCCESS (VDR 2.8.3/2.8.4 und Headless-Tests).
+
+### MP.8 – Lokale Videothek auf Home (26.12.2026)
+
+Implementierung auf dem freigegebenen MP7-Main-Stand: native lokale Film-Bookmarks
+als Präfix der bestehenden Weiterschauen-Rail (keine neue Historie, keine
+Kontosynchronisation); bestehende Core-Aufnahmen und Weitere-Karte bleiben.
+Neu in der Videothek: maximal 14 Filme nach Datei-Änderungsdatum, begrenzte
+rekursive Worker-Suche (4096 Einträge, 32 Ebenen), keine Symlink-Verfolgung.
+Bei Teilauswahl wird diese angezeigt. Lokale Filme bleiben gerätegebunden.
+OK setzt fort/startet, Rot startet von Anfang an, Info öffnet vorhandene
+Videothek-Details zur exakten Datei. Direkte Home-Wiedergabe kehrt zur
+entsprechenden Rail zurück; nach EOF kann der Bookmark entfallen.
+Bestehende native Bookmark-/Dauer-API, privater Artwork-Cache und begrenzte
+Videothek-Metadatenworker; kein neuer Core-/VAAPI-Vertrag. Keine Bookmark-
+Dateiänderung aus Home. Keine periodische Inventar-Neusuche; neue Projektion
+beim Öffnen/Quellenwechsel/Bookmark-Revision und nach Verlassen der Videothek.
+Headless: check-mediaplayer inkl. MP8_HOME_LOCAL_PROJECTION PASS; Navigationstest
+PASS. Vollständiger VDR-Build und TV-Abnahme (beide Rails, Core-Karten, OK/Rot,
+Info, Fortschritt nach Stop/EOF und stabile Cover) ausstehend; kein Main-Merge.
