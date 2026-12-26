@@ -1289,6 +1289,22 @@ bool parseMetadataCandidate(json_object *item,CoreMetadataCandidate &next,const 
     const auto season=integerOf(item,"seasonNumber",0),episode=integerOf(item,"episodeNumber",0);
     if(season<0||season>std::numeric_limits<int>::max()||episode<0||episode>std::numeric_limits<int>::max())return false;
     next.season=int(season);next.episode=int(episode);
+    auto *genres=field(item,"genres");
+    if(genres && json_object_is_type(genres,json_type_array) &&
+       json_object_array_length(genres)<=64){
+        next.facetsAvailable=true;
+        for(size_t i=0;i<json_object_array_length(genres);++i){
+            auto *value=json_object_array_get_idx(genres,i);
+            if(!json_object_is_type(value,json_type_string)){next.facetsAvailable=false;break;}
+            const std::string name=json_object_get_string(value);
+            if(name.empty()||name.size()>256){next.facetsAvailable=false;break;}
+            next.genres.push_back(name);
+        }
+        next.collectionId=stringOf(item,"collectionId");
+        next.collectionName=stringOf(item,"collectionName");
+        if(next.collectionName.size()>512||next.collectionId.size()>16)next.facetsAvailable=false;
+        if(!next.facetsAvailable){next.genres.clear();next.collectionId.clear();next.collectionName.clear();}
+    }
     return !next.title.empty()&&!next.providerId.empty()&&!next.externalNamespace.empty()&&!next.externalId.empty()&&
         (next.kind=="movie"||next.kind=="series"||next.kind=="season"||next.kind=="episode");
 }
@@ -1405,7 +1421,7 @@ CoreStatus CoreAdminClient::publicResolveMovie(
         const std::string &title,
         int year,
         CoreMovieResolution &result,
-        bool includeCast)
+        bool includeCast, bool includeFacets)
 {
     result = {};
 
@@ -1414,21 +1430,11 @@ CoreStatus CoreAdminClient::publicResolveMovie(
        (year != 0 && (year < 1888 || year > 2100)))
         return (last_={false,0,"Ungültige Filmidentität"});
 
-    const auto body = includeCast
-        ? (year > 0
-            ? encodeBody(
-                {{"title",title},{"kind","movie"}},
-                {},{{"year",year},{"includeCast",1}})
-            : encodeBody(
-                {{"title",title},{"kind","movie"}},
-                {},{{"includeCast",1}}))
-        : (year > 0
-            ? encodeBody(
-                {{"title",title},{"kind","movie"}},
-                {},{{"year",year}})
-            : encodeBody(
-                {{"title",title},{"kind","movie"}},
-                {},{}));
+    std::vector<std::pair<std::string,std::int64_t>> flags;
+    if(year>0)flags.emplace_back("year",year);
+    if(includeCast)flags.emplace_back("includeCast",1);
+    if(includeFacets)flags.emplace_back("includeFacets",1);
+    const auto body=encodeBody({{"title",title},{"kind","movie"}},{},flags);
 
     const auto reply = request(
         "POST",

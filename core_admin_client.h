@@ -79,6 +79,9 @@ struct CoreMetadataCandidate {
     std::string title,originalTitle,overview,releaseDate,posterReference;
     std::string backdropReference;
     int season=0,episode=0;
+    bool facetsAvailable=false;
+    std::vector<std::string> genres;
+    std::string collectionId,collectionName;
 };
 struct CoreMovieCastMember {
     std::string externalId;
@@ -323,7 +326,7 @@ public:
         const std::string &title,
         int year,
         CoreMovieResolution &result,
-        bool includeCast = false);
+        bool includeCast = false, bool includeFacets = false);
     CoreStatus publicMetadataCandidates(const std::string &backend,const std::string &query,
                                        const std::string &kind,CoreMetadataPage &page);
     CoreStatus publicMetadataSeriesLevel(const std::string &backend,const CoreMetadataCandidate &series,

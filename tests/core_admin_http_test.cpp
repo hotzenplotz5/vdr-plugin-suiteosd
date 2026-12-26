@@ -954,6 +954,36 @@ int main() {
     assert(suiteosd::loadDeviceProfile(vault,other.origin,restored)&&restored.secret=="secret-b");
     unlink(vault.c_str());rmdir(vaultDir);
 
+    {
+        const int fd=socket(AF_INET,SOCK_STREAM,0);
+        assert(fd>=0);
+        sockaddr_in addr{};addr.sin_family=AF_INET;addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+        assert(bind(fd,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))==0);
+        assert(listen(fd,2)==0);
+        socklen_t len=sizeof(addr);
+        assert(getsockname(fd,reinterpret_cast<sockaddr*>(&addr),&len)==0);
+        const std::string origin="http://127.0.0.1:"+std::to_string(ntohs(addr.sin_port));
+        std::thread mock([&]{
+            for(int i=0;i<2;++i){
+                const int conn=accept(fd,nullptr,nullptr);assert(conn>=0);
+                const auto request=readRequest(conn);
+                assert(request.method=="POST"&&request.path=="/api/v1/backends/default/metadata/resolve");
+                assert((request.body.find("\"includeFacets\":1")!=std::string::npos)==(i==0));
+                if(i==0)answer(conn,R"({"status":"matched","mediaType":"movie","movie":{"kind":"movie","providerId":"tmdb","externalNamespace":"movie","externalId":"13","title":"Film","genres":["Drama"],"collectionId":"42","collectionName":"Test Collection"}})");
+                else answer(conn,R"({"status":"matched","mediaType":"movie","movie":{"kind":"movie","providerId":"tmdb","externalNamespace":"movie","externalId":"13","title":"Film"}})");
+                close(conn);
+            }
+            close(fd);
+        });
+        suiteosd::CoreAdminClient client(origin);
+        assert(client.setDeviceCredential({origin,"dev","cred","secret"}));
+        suiteosd::CoreMovieResolution result;
+        assert(client.publicResolveMovie("default","Film",0,result,false,true).ok);
+        assert(result.movie.facetsAvailable&&result.movie.genres==std::vector<std::string>{"Drama"});
+        assert(result.movie.collectionId=="42");
+        assert(client.publicResolveMovie("default","Film",0,result).ok&&!result.movie.facetsAvailable);
+        mock.join();
+    }
     suiteosd::CoreAdminClient operatorConfigured("http://192.0.2.1:18080");
     assert(operatorConfigured.configured());
     suiteosd::CoreAdminClient allowed("https://suite.example.invalid");

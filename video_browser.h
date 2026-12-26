@@ -161,7 +161,30 @@ struct VideoEntry {
     std::int64_t modified=0;
     std::vector<std::string> genres{};
     std::string collection{};
+    // Explicit NFO has precedence per field; provider facts are separate.
+    std::vector<std::string> onlineGenres{};
+    std::string onlineCollection{};
 };
+struct VideoOnlineFacets {
+    std::vector<std::string> genres;
+    std::string collection;
+};
+inline void ApplyVideoOnlineFacets(VideoEntry& e,const VideoOnlineFacets& facts){
+    static const CanonicalGenreRegistry registry;
+    e.onlineGenres.clear();
+    for(const auto& raw:facts.genres){
+        const auto label=registry.classify(raw).labelDe;
+        if(std::find(e.onlineGenres.begin(),e.onlineGenres.end(),label)==e.onlineGenres.end())
+            e.onlineGenres.push_back(label);
+    }
+    e.onlineCollection=facts.collection;
+}
+inline const std::vector<std::string>& VideoGenres(const VideoEntry& e){
+    return e.genres.empty()?e.onlineGenres:e.genres;
+}
+inline const std::string& VideoCollection(const VideoEntry& e){
+    return e.collection.empty()?e.onlineCollection:e.collection;
+}
 
 inline std::string VideoInventoryKey(const video_fs::path &path,const struct stat &st){
     std::string key=path.native();
@@ -254,6 +277,7 @@ struct VideoLibraryQuery {
     VideoWatch watch=VideoWatch::All;
     std::string genre,collection,language;
     int year=0;
+    bool allFolders=false;
     bool needsFacets()const{return !genre.empty()||!collection.empty();}
     bool filtered()const{return needsFacets()||!language.empty()||year||watch!=VideoWatch::All;}
 };
@@ -273,8 +297,8 @@ inline std::vector<VideoEntry> ProjectVideoLibrary(const std::vector<VideoEntry>
     for(const auto &e:all){
         // Directory navigation remains available even when no movie matches.
         if(!e.directory){
-            if(!query.genre.empty()&&std::find(e.genres.begin(),e.genres.end(),query.genre)==e.genres.end())continue;
-            if(!query.collection.empty()&&e.collection!=query.collection)continue;
+            if(!query.genre.empty()&&std::find(VideoGenres(e).begin(),VideoGenres(e).end(),query.genre)==VideoGenres(e).end())continue;
+            if(!query.collection.empty()&&VideoCollection(e)!=query.collection)continue;
             if(!query.language.empty()&&e.metadata.language!=query.language)continue;
             if(query.year&&e.metadata.year!=query.year)continue;
             const bool bookmarked=resume.count(e.inventoryKey)!=0;
@@ -302,8 +326,8 @@ inline VideoLibraryFacets VideoFacets(const std::vector<VideoEntry> &entries){
     std::set<std::string> genres,collections,languages;
     std::set<int,std::greater<int>> years;
     for(const auto &e:entries)if(!e.directory){
-        genres.insert(e.genres.begin(),e.genres.end());
-        if(!e.collection.empty())collections.insert(e.collection);
+        genres.insert(VideoGenres(e).begin(),VideoGenres(e).end());
+        if(!VideoCollection(e).empty())collections.insert(VideoCollection(e));
         if(!e.metadata.language.empty())languages.insert(e.metadata.language);
         if(e.metadata.year>0)years.insert(e.metadata.year);
     }
@@ -660,6 +684,32 @@ public:
         entry={path,path.filename().string(),false,ParseVideoMetadata(path),VideoInventoryKey(path,st)};
         entry.modified=st.st_mtim.tv_sec;
         return true;
+    }
+    // Explicit subtree view: a single worker-side traversal, no artwork or
+    // provider requests here. Hidden/symlink files remain excluded.
+    std::vector<VideoEntry> SubtreeEntries() const{
+        std::vector<VideoEntry> result;
+        if(current_.empty())return result;
+        std::error_code ec;
+        auto resolved=video_fs::canonical(current_,ec);
+        if(ec||resolved!=current_||!contained(resolved))return result;
+        video_fs::recursive_directory_iterator it(current_,video_fs::directory_options::skip_permission_denied,ec),end;
+        while(!ec&&it!=end){
+            const auto path=it->path();
+            const auto name=path.filename().native();
+            struct stat st{};
+            if(name.empty()||name.front()=='.'||it.depth()>=32){
+                it.disable_recursion_pending();
+            }else if(::lstat(path.c_str(),&st)==0){
+                if(S_ISLNK(st.st_mode))it.disable_recursion_pending();
+                else if(S_ISREG(st.st_mode)&&IsVideoFile(path)){
+                    VideoEntry entry;
+                    if(InspectVideo(path,entry))result.push_back(std::move(entry));
+                }
+            }
+            it.increment(ec);
+        }
+        return result;
     }
     bool SelectVideoParent(const VideoEntry &entry){
         VideoEntry actual;

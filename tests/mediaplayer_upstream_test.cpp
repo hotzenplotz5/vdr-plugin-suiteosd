@@ -219,6 +219,24 @@ int main()
     projected=suiteosd::ProjectVideoLibrary(large,query,{});
     assert(projected.size()==5000&&suiteosd::FindVideoSelection(projected,"9999",0)>=0);
     assert(projected[suiteosd::FindVideoSelection(projected,"9999",0)].inventoryKey=="9999");
+    // MP.9b: recursive inventory, identity-fenced playback, provider facets
+    // and independent NFO preference. Hidden and symlink entries stay excluded.
+    assert(browser.Open(root));
+    auto all=browser.SubtreeEntries();
+    assert(all.size()==2);
+    auto nested=std::find_if(all.begin(),all.end(),[&](const auto& e){return e.path==second;});
+    assert(nested!=all.end());
+    suiteosd::ApplyVideoOnlineFacets(*nested,{{"Action","Drama"},"Test Collection"});
+    query={};query.genre="Action";query.collection="Test Collection";query.allFolders=true;
+    projected=suiteosd::ProjectVideoLibrary(all,query,{});
+    assert(projected.size()==1&&projected[0].path==second);
+    assert(!browser.PlaybackPath(projected[0],uri));
+    assert(browser.SelectVideoParent(projected[0])&&browser.PlaybackPath(projected[0],uri));
+    nested->genres={"Western"};nested->collection="NFO Collection";
+    assert(suiteosd::VideoGenres(*nested)==std::vector<std::string>{"Western"});
+    assert(suiteosd::VideoCollection(*nested)=="NFO Collection");
+    assert(suiteosd::ProjectVideoLibrary(all,query,{}).empty());
+    std::cout<<"MP9_SUBTREE_PROVIDER_FACETS=PASS\n";
     std::cout<<"MP9_LOCAL_FILTER_SORT_COLLECTION=PASS\n";
     std::cout<<"MP7_UPSTREAM_API=PASS\n";
 }
