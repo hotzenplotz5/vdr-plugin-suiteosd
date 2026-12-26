@@ -2164,13 +2164,51 @@ private:
     suiteosd::VideoPosition videoPosition;
     suiteosd::VideoBookmarkSnapshot videoBookmarks;
     unsigned long seenVideoBookmarkRevision=0;
+    bool videoDurationsRequested=false;
+    suiteosd::DispatchFuture<MediaplayerBookmarksV1> videoDurationsJob;
 
     void refreshVideoBookmarks(){
+        nativeHome.retireDetail(std::move(videoDurationsJob));
+        videoDurationsRequested=false;
         MediaplayerBookmarksV1 snapshot{};
         snapshot.size=sizeof(snapshot);
         const bool available=cPluginManager::CallFirstService(MediaplayerBookmarksService,&snapshot);
         videoBookmarks.replace(available,snapshot);
         seenVideoBookmarkRevision=videoBookmarkRevision;
+    }
+    void pollVideoBookmarkDurations(){
+        if(videoDurationsJob.valid() &&
+           videoDurationsJob.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+            try{
+                auto snapshot=videoDurationsJob.get();
+                std::set<std::string> changed;
+                for(const auto &entry:videoEntries){
+                    const auto position=videoBookmarks.position(entry);
+                    if(position.position>0 && position.duration<=0)changed.insert(entry.inventoryKey);
+                }
+                if(videoBookmarks.mergeDurations(snapshot) && !changed.empty()){
+                    for(const auto &entry:videoEntries)
+                        if(videoBookmarks.position(entry).duration<=0)changed.erase(entry.inventoryKey);
+                    if(changed.empty())return;
+                    if(videoGrid&&!videoDetails&&!searchActive&&osd){
+                        drawVideoGrid(&changed);
+                        flushHomeOsd();
+                    }else draw();
+                }
+            }catch(...){}
+        }
+        if(!videosActive||videoLoading||videoDurationsRequested||!videoBookmarks.needsDurations())return;
+        if(std::none_of(videoEntries.begin(),videoEntries.end(),[&](const auto &entry){
+            const auto position=videoBookmarks.position(entry);
+            return position.position>0&&position.duration<=0;
+        }))return;
+        videoDurationsRequested=true;
+        videoDurationsJob=suiteosd::dispatchAsync("video_bookmark_durations",[]{
+            MediaplayerBookmarksV1 snapshot{};
+            snapshot.size=sizeof(snapshot);
+            if(!cPluginManager::CallFirstService(MediaplayerBookmarkDurationsService,&snapshot))snapshot={};
+            return snapshot;
+        });
     }
     unsigned videoReturnSession=0;
     int videoRestoreFirst=0;
@@ -3548,6 +3586,7 @@ private:
         }
         if(syncVideoMetadataScope())draw();
         pollVideoEntries();
+        pollVideoBookmarkDurations();
         pollVideoMetadata();
         pollVideoBackdrop();
         pollVideoCast();
@@ -3685,6 +3724,7 @@ private:
             }else{
                 traceVideoMemory("close");
                 videosActive=false;
+                nativeHome.retireDetail(std::move(videoDurationsJob));
                 retireVideoMetadata();
                 videoMetadataCache.clear();videoCastCache.clear();videoBackdrop={};
                 traceVideoMemory("released");
@@ -11529,7 +11569,7 @@ public:
     bool NeedsFastResponse() override {
         if(videosActive && !searchActive)
             return videoLoading || suiteosd::fastDispatch(
-                videoCastJob.valid() || videoBackdropJob.valid() ||
+                videoCastJob.valid() || videoBackdropJob.valid() || videoDurationsJob.valid() ||
                 std::any_of(videoMetadataJobs.begin(),videoMetadataJobs.end(),
                     [](const auto &task){return task.job.valid();}));
         if(homeAnimation.strip||heroZap.pending()||(heroVideoVisible()&&heroFrameGate.Fast(cDevice::CurrentChannel(),suiteosd::HeroFrameGate::Clock::now())))return true;
@@ -11591,6 +11631,7 @@ public:
         clearSearchEpgArtwork();
         for(auto &entry:cardJobs)nativeHome.retireDetail(std::move(entry.second));
         nativeHome.retireDetail(std::move(timelineRefreshJob));
+        nativeHome.retireDetail(std::move(videoDurationsJob));
         retireVideoMetadata();
         nativeHome.closed();
         for(auto &entry:homePosterJobs)nativeHome.retireDetail(std::move(entry.second));

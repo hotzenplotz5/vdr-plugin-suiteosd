@@ -201,6 +201,31 @@ public:
         available_=supported && next.size==sizeof(next) && next.count<=5;
         value=available_?next:MediaplayerBookmarksV1{};
     }
+    bool needsDurations()const{
+        if(!available_)return false;
+        for(uint32_t i=0;i<value.count;++i)
+            if(value.entries[i].positionMs>0 && value.entries[i].durationMs<=0)return true;
+        return false;
+    }
+    bool mergeDurations(const MediaplayerBookmarksV1 &other){
+        if(!available_ || other.size!=sizeof(other) || other.count>5)return false;
+        bool changed=false;
+        for(uint32_t i=0;i<value.count;++i){
+            auto &a=value.entries[i];
+            if(a.positionMs<=0 || a.durationMs>0)continue;
+            const size_t len=strnlen(a.uri,sizeof(a.uri));
+            if(!len || len==sizeof(a.uri))continue;
+            for(uint32_t j=0;j<other.count;++j){
+                const auto &b=other.entries[j];
+                if(b.positionMs!=a.positionMs || b.durationMs<a.positionMs ||
+                   strnlen(b.uri,sizeof(b.uri))!=len || std::memcmp(a.uri,b.uri,len)!=0)continue;
+                a.durationMs=b.durationMs;
+                changed=true;
+                break;
+            }
+        }
+        return changed;
+    }
     VideoPosition position(const VideoEntry &entry)const{
         if(!available_ || entry.directory || entry.inventoryKey.empty())return {};
         for(uint32_t i=0;i<value.count;++i){

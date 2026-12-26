@@ -6,6 +6,8 @@
 
 // Optional read-only service. Fixed wire layout, existing setup.conf unchanged.
 inline constexpr char MediaplayerBookmarksService[] = "Mediaplayer-Bookmarks-v1.0";
+// Same wire layout; optional worker-only readback for legacy unknown durations.
+inline constexpr char MediaplayerBookmarkDurationsService[] = "Mediaplayer-BookmarkDurations-v1.0";
 struct MediaplayerBookmarksV1 {
     uint32_t size;
     uint32_t count;

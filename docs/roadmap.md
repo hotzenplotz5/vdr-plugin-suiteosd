@@ -957,3 +957,17 @@ nicht als globale Filmkandidaten-Invalidierung behandeln, fehlende Poster
 separat wiederholen, bestätigte Daten beim Refresh sichtbar belassen und
 identische Readbacks nicht neu zeichnen. Native Bookmark-Funktion
 unverändert. Kein VAAPI-/Core-Update für diese Folgekorrektur nötig.
+
+### MP7 – Exakte Fortschrittsbalken für alte Bookmarks
+
+yaVDR-TV-Abnahme 26.12.2026 für SuiteOSD 8814a2d / VAAPI c728821:
+vier vorhandene Bookmarks und dynamische Fortsetzen-Tasten sichtbar;
+Maintainer bestätigt unveränderte Anzeige auch nach zehn Minuten.
+Fortschrittsbalken alter Bookmarks fehlten weiterhin, weil setup.conf
+nur die Position speichert. Optionalen nativen Worker-Readback für
+fehlende Dauer einmal je geöffneter Ansicht/Bookmark-Revision nutzen;
+nur exakte URI+Positionsübereinstimmung ergänzt die Dauer. Kein neues
+Artwork- oder Metadaten-HTTP, kein automatisches PLAY, keine Änderung
+der gespeicherten Bookmarks. Fehlende/ungewisse Dauer bleibt als
+Fortsetzen-Zeit sichtbar. Lokaler Snapshot-/Stale-Readback-Test PASS;
+vollständiger Build, realer FFmpeg-Probe-Test und TV-Balken offen.

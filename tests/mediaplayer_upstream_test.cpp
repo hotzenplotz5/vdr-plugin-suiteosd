@@ -62,6 +62,18 @@ int main()
     suiteosd::VideoEntry b{"/v/b.mkv","B",false,{},"key-b"};
     assert(snapshot.position(a).label()=="0:40 / 1:00");
     assert(snapshot.position(b).label()=="Fortsetzen bei 0:32");
+    assert(snapshot.needsDurations());
+    auto legacy=wire;
+    legacy.entries[1].durationMs=120000;
+    legacy.entries[1].positionMs=32001; // stale response may not attach a duration
+    assert(!snapshot.mergeDurations(legacy));
+    legacy.entries[1].positionMs=32000;
+    assert(snapshot.mergeDurations(legacy));
+    assert(!snapshot.needsDurations());
+    assert(snapshot.position(b).label()=="0:32 / 2:00");
+    assert(snapshot.position(a).duration==60000);
+    assert(!snapshot.mergeDurations(legacy));
+    std::cout<<"MP7_BOOKMARK_DURATION=PASS\n";
     assert(std::string(suiteosd::VideoPlaybackHint(false,true))=="OK: Fortsetzen · Rot: Von Anfang an");
     // Core SSE revision changes and artwork replaces the selection model.
     suiteosd::VideoPlaybackReturnKey key{"key-a",5,8};
