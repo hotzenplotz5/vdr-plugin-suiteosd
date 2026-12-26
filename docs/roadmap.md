@@ -823,3 +823,34 @@ Legacy-Fallback und fehlenden Provider ab. Native Test-Fixture nutzt die
 Upstream-ID. REAL-VDR/TV und Paketabnahme des gemeinsamen Kandidaten offen.
 
 UNIT: navigation_test.cpp einschließlich First-Picture-Service-Fallback lokal PASS.
+
+## QA MP.7 – automatisierte Abnahme (26.12.2026)
+
+`tools/yavdr_acceptance.py` prueft ueber svdrpsend (CHAN, HITK, PLUG vaapivideo
+PLAY/STAT, PLUG suiteosd MPSTATUS), /proc und journalctl. MPSTATUS liefert nun
+zusaetzlich Upstream-Kennung, exakten Quellenvergleich auf Wunsch, Endgrund,
+Endposition, Entry-Fehler und nativen Replay-Zustand; alte ABI und Nutzung ohne
+Argument bleiben erhalten. Keine neue Service-ABI. Start erfordert neue eigene
+aktive Sitzung und passenden Medientyp, EOF den Endgrund Finished derselben
+Sitzung. Fremdstart/-wechsel, laufende/nahe Timer und unvollstaendige Antworten
+werden nicht als PASS gewertet. Schutzpruefung vor Tasten, Kanalwechsel und
+Wiederherstellung; kein Stop fremder Sitzungen. Ohne Bookmark-Freigabe wird ein
+nicht beendetes Video beim Cleanup nicht zwangsweise gestoppt. SVDRP kann
+konkurrierende Bedienung oder neu angelegte Timer nicht atomar ausschliessen;
+RUN=1 nur bei exklusiver Bedienung. Nicht lesbares Journal ist SKIP.
+
+`tools/yavdr-qa.sh` baut exakte Git-Archive als normale Benutzer in eigenen
+Verzeichnissen, erzeugt VAAPI-Changelog aus PLUGIN_VERSION falls noetig, blockiert
+fehlgeschlagenen Still-Master-Test und prueft Paketname, Version, Architektur
+und installierte Bibliothek fuer Rollback-Kandidaten. Bei Installationsfehler
+automatischer Rollback mit Readback; laufende/nahe Aufnahmen haben Vorrang.
+Installation und Wiedergabe nur explizit ueber INSTALL=1 bzw. RUN=1;
+BOOKMARKS=1 kann den aeltesten der fuenf vorhandenen Bookmarks verdraengen.
+Keine Aenderung oder Ruecksetzung vorhandener Checkouts.
+
+UNIT lokal: 15 Python-Tests, Shell-Paket-/Rollback-Regression und
+MP7_UPSTREAM_API=PASS. CI und Debian-Pakettest integrieren den QA-Selbsttest.
+Review von c07eef5 und vaapivideo 6271a59: Claude fand keinen Produktfehler;
+unabhaengige Teiltests bestanden. Vollbuild, Paketinstallation und echte
+VDR-/TV-Abnahme NOT_VERIFIED. Optische/akustische Qualitaet, HDR-Ausgabe,
+image-nex, mp3-DVD-LPCM24 und SuiteOSD-Navigation bleiben MANUAL_REQUIRED.

@@ -96,9 +96,11 @@ inline void MediaPlayerFromUpstream(const MediaplayerServiceV1 &from,
 
 // Prefers the upstream service; 1.12.x and the old fork keep working.
 // Only Status (0), Play (1) and Stop (2) share their numbers in both APIs.
-inline bool MediaPlayerCall(SuiteMediaPlayerV1 &request,bool *upstream=nullptr)
+inline bool MediaPlayerCall(SuiteMediaPlayerV1 &request,bool *upstream=nullptr,
+                            MediaplayerServiceV1 *native=nullptr)
 {
     if(upstream)*upstream=false;
+    if(native)*native={};
     if(request.command<=2){
         MediaplayerServiceV1 next{};
         next.size=sizeof(next);
@@ -114,6 +116,7 @@ inline bool MediaPlayerCall(SuiteMediaPlayerV1 &request,bool *upstream=nullptr)
         if(cPluginManager::CallFirstService("Mediaplayer-Control-v1.0",&next)){
             MediaPlayerFromUpstream(next,request);
             if(upstream)*upstream=true;
+            if(native)*native=next;
             return true;
         }
     }

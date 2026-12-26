@@ -12738,7 +12738,7 @@ public:
     }
     const char **SVDRPHelpPages() override {
         static const char *pages[]={
-            "MPSTATUS\n    Status des nativen MediaPlayers.",
+            "MPSTATUS [Dateipfad]\n    Status des nativen MediaPlayers; optionaler exakter Quellenvergleich.",
             "SNAP\n    Speichert das aktuelle VDR-Bild als PNG im konfigurierten Screenshot-Verzeichnis.",
             "PERF [ON|OFF|STATUS]\n    Aktiviert/deaktiviert detaillierte Home-Messung ohne Neustart.",nullptr};
         return pages;
@@ -12747,20 +12747,28 @@ public:
 
         if(strcasecmp(command,"MPSTATUS")==0){
             SuiteMediaPlayerV1 request;
-            if(!suiteosd::MediaPlayerCall(request)){
+            MediaplayerServiceV1 native{};
+            bool upstream=false;
+            if(!suiteosd::MediaPlayerCall(request,&upstream,&native)){
                 code=550;
                 return "MediaPlayer-Service nicht verfuegbar";
             }
+            const auto *device=cDevice::PrimaryDevice();
+            const bool replay=device&&device->Replaying()&&!device->Transferring();
+            const bool matches=upstream&&option&&*option&&
+                std::strcmp(option,request.uri.data())==0;
             std::lock_guard<std::mutex> lock(mediaEventMutex);
             code=request.result==0?250:550;
             return cString::sprintf(
                 "RESULT=%u STATE=%u KIND=%u SESSION=%u "
-                "POSITION_MS=%d DURATION_MS=%d EVENTS=%lu OWNED_SESSION=%u PENDING=%u",
+                "POSITION_MS=%d DURATION_MS=%d EVENTS=%lu OWNED_SESSION=%u PENDING=%u "
+                "UPSTREAM=%u MATCH=%u END_REASON=%u END_POSITION_MS=%d ENTRY_ERROR=%u REPLAY=%u",
                 request.result,request.state,request.kind,
                 request.session,request.positionMs,
                 request.durationMs,mediaEventCount,
                 mediaOwnedSession,
-                mediaAwaitingSession?1u:0u);
+                mediaAwaitingSession?1u:0u,upstream?1u:0u,matches?1u:0u,
+                native.endReason,native.endPositionMs,native.entryError,replay?1u:0u);
         }
         if(strcasecmp(command,"PERF")==0){
             if(option&&*option&&strcasecmp(option,"STATUS")!=0){

@@ -1,0 +1,179 @@
+import os, sys, unittest, subprocess
+from unittest.mock import patch
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+from yavdr_acceptance import Abort, Acceptance, svdrpsend
+
+
+class FakeVdr:
+    """Simulierte Zeit und Player; bildet nur die benutzten Antworten nach."""
+    def __init__(self):
+        self.now = 0.0
+        self.state = self.session = self.events = self.position = 0
+        self.length, self.bookmarks, self.path = 40000, {}, ""
+        self.reason, self.entry_error, self.replay = 0, 0, 0
+        self.fail_start, self.foreign_start = False, False
+        self.channel = 1
+        self.timers, self.next, self.keys = (550, "No timers defined"), (550, "No active timers"), []
+
+    def sleep(self, s):
+        self.now += s
+        if self.state == 2:
+            self.position += int(s * 1000)
+            if self.position >= self.length:
+                self.state, self.events, self.reason = 0, self.events + 1, 1
+                self.bookmarks.pop(self.path, None)
+
+    def svdrp(self, *a):
+        if a[0] == "LSTT":
+            return self.timers
+        if a[0] == "NEXT":
+            return self.next
+        if a[0] == "CHAN":
+            if len(a) > 1:
+                self.channel = self.channel + 1 if a[1] == "+" else int(a[1])
+            return 250, f"{self.channel} Test"
+        if a[0] == "HITK":
+            key = a[1]
+            self.keys.append(key)
+            self.state = {"Pause": 3, "Play": 2}.get(key, self.state)
+            self.position += {"Right": 10000, "Yellow": 60000}.get(key, 0)
+            if key == "Stop":
+                self.state, self.bookmarks[self.path], self.reason = 0, self.position, 2
+            return 250, "Key accepted"
+        if a[1:3] == ("vaapivideo", "PLAY"):
+            self.path = "/foreign" if self.foreign_start else a[3]
+            self.session, self.state, self.events = self.session + 1, 2, self.events + 1
+            self.reason = 0
+            self.position = self.bookmarks.get(self.path, 0)
+            if self.fail_start:
+                self.state, self.reason = 0, 5
+            return 900, "Playback requested"
+        match = len(a) == 4 and a[3] == self.path
+        return 250, (f"RESULT=0 STATE={self.state} KIND=1 SESSION={self.session} "
+                     f"POSITION_MS={self.position} DURATION_MS={self.length} EVENTS={self.events} "
+                     f"UPSTREAM=1 MATCH={int(match)} END_REASON={self.reason} "
+                     f"ENTRY_ERROR={self.entry_error} REPLAY={int(bool(self.state or self.replay))}")
+
+
+def make():
+    vdr = FakeVdr()
+    return vdr, Acceptance(vdr.svdrp, vdr.sleep, lambda: vdr.now, lambda _: None)
+
+
+class AcceptanceTest(unittest.TestCase):
+    def failed(self, t):
+        return [n for s, n in t.results if s == "FAIL"]
+
+    def test_video_flow(self):
+        vdr, t = make()
+        t.video("/x/video.mkv")
+        self.assertEqual(self.failed(t), [])
+        self.assertEqual(vdr.bookmarks, {})
+
+    def test_bookmark_flow_frees_slot(self):
+        vdr, t = make()
+        vdr.length = 100000
+        t.bookmark("/x/long.mkv")
+        self.assertEqual(self.failed(t), [])
+        self.assertEqual(vdr.bookmarks, {})
+
+    def test_recording_and_imminent_timer_block(self):
+        for timers, nxt in (((250, "1 9:1:x"), (550, "")), ((550, "No timers defined"), (250, "1 120")),
+                            ((250, "1 1:1:x"), (250, "1 -30")), ((451, "?"), (550, ""))):
+            vdr, t = make()
+            vdr.timers, vdr.next = timers, nxt
+            with self.assertRaises(Abort):
+                t.play("/x/v", "v")
+            self.assertEqual(vdr.session, 0)
+
+    def test_no_keys_without_own_session(self):
+        vdr, t = make()
+        self.assertFalse(t.key("Stop"))
+        vdr.state, vdr.session, t.session = 2, 5, 4
+        t.path = vdr.path = "/x/v"
+        t.stop_own()
+        self.assertEqual(vdr.keys, [])
+
+    def test_foreign_playback_is_left_alone(self):
+        vdr, t = make()
+        vdr.state = 2
+        with self.assertRaises(Abort):
+            t.play("/x/v", "v")
+
+
+    def test_idle_without_start_is_failure(self):
+        vdr, t = make()
+        vdr.fail_start = True
+        self.assertFalse(t.simple("/x/v", "v", 3))
+        self.assertEqual(self.failed(t), ["v"])
+
+    def test_wrong_end_reason_is_failure(self):
+        vdr, t = make()
+        self.assertIsNotNone(t.play("/x/v", "v"))
+        vdr.state, vdr.reason = 0, 5
+        self.assertFalse(t.finish("eof", 1))
+
+    def test_wrong_source_never_adopted(self):
+        vdr, t = make()
+        vdr.foreign_start = True
+        with self.assertRaises(Abort):
+            t.play("/x/v", "v")
+        self.assertEqual(t.session, 0)
+        self.assertFalse(t.key("Stop"))
+        self.assertEqual(vdr.keys, [])
+
+    def test_risk_after_start_blocks_key_and_restore(self):
+        vdr, t = make()
+        t.play("/x/v", "v")
+        vdr.timers = (250, "1 9:1:x")
+        with self.assertRaises(Abort):
+            t.key("Stop")
+        t.original_channel, t.last_channel = "1", "2"
+        with self.assertRaises(Abort):
+            t.restore_channel()
+        self.assertEqual(vdr.keys, [])
+
+    def test_native_replay_blocks_start(self):
+        vdr, t = make()
+        vdr.replay = 1
+        with self.assertRaises(Abort):
+            t.play("/x/v", "v")
+
+    def test_foreign_channel_preserved(self):
+        vdr, t = make()
+        t.original_channel, t.last_channel = "1", "2"
+        vdr.channel = 3
+        with self.assertRaises(Abort):
+            t.restore_channel()
+        self.assertEqual(vdr.channel, 3)
+
+    def test_legacy_or_incomplete_diagnostic_rejected(self):
+        vdr, t = make()
+        t.svdrp = lambda *a: (250, "RESULT=0 STATE=0")
+        with self.assertRaises(Abort):
+            t.status()
+
+    def test_journal_failure_not_pass(self):
+        _, t = make()
+        for result in (subprocess.CompletedProcess([], 1, "", "denied"),
+                       subprocess.CompletedProcess([], 0, "-- No entries --", ""),
+                       subprocess.CompletedProcess([], 0, "line", "denied")):
+            t.journal_result(result)
+        self.assertEqual(t.results, [("SKIP", "journal-fehlerzeilen")] * 3)
+
+    def test_svdrp_truncated_response_rejected(self):
+        with patch("yavdr_acceptance.subprocess.run",
+                   return_value=subprocess.CompletedProcess([], 0, "220 Welcome\n250-partial\n", "")):
+            with self.assertRaises(Abort):
+                svdrpsend("LSTT")
+
+    def test_unknown_550_is_not_no_timers(self):
+        vdr, t = make()
+        vdr.timers = (550, "Permission denied")
+        with self.assertRaises(Abort):
+            t.guard()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -12,7 +12,7 @@ bool cPluginManager::CallFirstService(const char *id,void *data)
     const std::string name=id;
     if(mode==1&&name=="Mediaplayer-Control-v1.0"){
         auto &s=*static_cast<MediaplayerServiceV1*>(data);
-        seen=s; s.session=7; s.result=0; return true;
+        seen=s; s.session=7; s.result=0; s.endReason=1; s.endPositionMs=123; return true;
     }
     if(mode==2&&name=="MediaPlayer-Control-v1.0"){
         static_cast<SuiteMediaPlayerV1*>(data)->session=3; return true;
@@ -36,6 +36,13 @@ int main()
     assert(std::string(seen.returnPlugin)=="suiteosd"&&seen.startPositionMs==0);
     r.value=-1; assert(suiteosd::MediaPlayerCall(r)&&seen.startPositionMs==-1);
     r.command=2; assert(suiteosd::MediaPlayerCall(r)&&seen.onlySession==7);
+    MediaplayerServiceV1 native{};
+    r.command=0;
+    assert(suiteosd::MediaPlayerCall(r,&up,&native)&&up);
+    assert(native.session==7&&native.endReason==1&&native.endPositionMs==123);
+    mode=2;
+    assert(suiteosd::MediaPlayerCall(r,&up,&native)&&!up);
+    assert(native.session==0&&native.endReason==0);
 
     suiteosd::VideoPosition p;
     auto at=[&]{p.position=5000;p.duration=60000;};
