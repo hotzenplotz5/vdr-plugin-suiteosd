@@ -239,8 +239,25 @@ public:
     }
 };
 
-inline const char *VideoPlaybackHint(bool directory,bool resume){
-    return directory?"OK: Öffnen":resume?"OK: Fortsetzen · Rot: Von Anfang an":"OK: Abspielen";
+// Preserve the six-column viewport; use Home's full-bleed portrait style.
+struct VideoCardLayout {
+    static constexpr int width=238,height=440,step=254,left=40,top=155;
+    static constexpr int posterWidth=width-2,posterHeight=posterWidth*3/2;
+    static constexpr int inset=10,titleY=370,timeY=402,progressY=height-9;
+    static constexpr int x(int cell){return left+cell*step;}
+};
+static_assert(VideoCardLayout::posterHeight<VideoCardLayout::titleY);
+static_assert(VideoCardLayout::titleY+23<VideoCardLayout::timeY);
+static_assert(VideoCardLayout::timeY+19<VideoCardLayout::progressY);
+static_assert(VideoCardLayout::progressY+4<VideoCardLayout::height);
+
+struct VideoPlaybackActions {
+    const char *primary="";
+    bool restart=false,info=false;
+};
+inline VideoPlaybackActions VideoPlaybackActionsFor(bool directory,bool resume){
+    if(directory)return {"OK: Öffnen",false,false};
+    return {resume?"OK: Fortsetzen":"OK: Abspielen",resume,true};
 }
 
 // MediaPlayer-Bookmark-v1.0, copied from the provider's 16-byte wire ABI.

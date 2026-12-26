@@ -74,7 +74,16 @@ int main()
     assert(snapshot.position(a).duration==60000);
     assert(!snapshot.mergeDurations(legacy));
     std::cout<<"MP7_BOOKMARK_DURATION=PASS\n";
-    assert(std::string(suiteosd::VideoPlaybackHint(false,true))=="OK: Fortsetzen · Rot: Von Anfang an");
+    const auto resume=suiteosd::VideoPlaybackActionsFor(false,true);
+    assert(std::string(resume.primary)=="OK: Fortsetzen"&&resume.restart&&resume.info);
+    const auto folder=suiteosd::VideoPlaybackActionsFor(true,true);
+    assert(std::string(folder.primary)=="OK: Öffnen"&&!folder.restart&&!folder.info);
+    using VL=suiteosd::VideoCardLayout;
+    static_assert(VL::posterWidth*3==VL::posterHeight*2);
+    static_assert(VL::x(5)+VL::width<1600);
+    static_assert(VL::x(0)+VL::width<VL::x(1));
+    static_assert(VL::posterHeight<VL::titleY&&VL::titleY<VL::timeY&&VL::timeY<VL::progressY);
+    std::cout<<"MP7_VIDEO_CARD_LAYOUT=PASS\n";
     // Core SSE revision changes and artwork replaces the selection model.
     suiteosd::VideoPlaybackReturnKey key{"key-a",5,8};
     assert(!key.matches(a,5,9)&&key.matchesLocal(a,5));
@@ -89,7 +98,8 @@ int main()
     assert(CopyMediaplayerBookmarks(&wire,bookmarks));
     snapshot.replace(true,wire);
     assert(snapshot.position(a).position==0&&snapshot.position(b).position==32000);
-    assert(std::string(suiteosd::VideoPlaybackHint(false,false))=="OK: Abspielen");
+    const auto start=suiteosd::VideoPlaybackActionsFor(false,false);
+    assert(std::string(start.primary)=="OK: Abspielen"&&!start.restart&&start.info);
     wire.count=6; snapshot.replace(true,wire); assert(!snapshot.available());
     snapshot.replace(false,wire); assert(!snapshot.available());
     // Stable video view across normal Recording SSE hello/update/reconnect.

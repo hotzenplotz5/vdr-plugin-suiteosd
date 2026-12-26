@@ -971,3 +971,17 @@ Artwork- oder Metadaten-HTTP, kein automatisches PLAY, keine Änderung
 der gespeicherten Bookmarks. Fehlende/ungewisse Dauer bleibt als
 Fortsetzen-Zeit sichtbar. Lokaler Snapshot-/Stale-Readback-Test PASS;
 vollständiger Build, realer FFmpeg-Probe-Test und TV-Balken offen.
+
+
+### MP7 – Videothek im Home-Kartenstil
+
+TV-Abnahme 26.12.2026: Fortschrittsbalken mit exakten Gesamtdauern auf
+SuiteOSD b9bc4eb / VAAPI 500a789 sichtbar. Nach Maintainer-Fotoreferenz
+gleiche abgerundete Rahmen, opaker Cover-Verlauf und cyanfarbener Fokus wie
+Home; Titel, Zeit und Fortschritt in dieser Reihenfolge innerhalb der Karte.
+Sechs Spalten bleiben unverändert. OK ist dynamisch; rote Aktion mit
+Farbfeld nur beim Fortsetzen, blaues Farbfeld für Liste/Kacheln.
+Lokale Zusammensetzung nutzt das vorhandene begrenzte Cinema-LRU, keine
+zusätzlichen Artwork-/Metadaten-Abfragen; bei Profilwechsel und Verlassen
+werden Videothek-Komposite entfernt. Native Bookmarks und Player unverändert.
+Navigation/Layout-Selbsttest; optische TV-Abnahme der neuen Darstellung offen.

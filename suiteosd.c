@@ -2058,61 +2058,6 @@ private:
     int videoDetailOffset=0;
 
 
-    // Fit decoded video artwork into its display area without
-    // changing the cached image or its aspect ratio.
-    void drawVideoPoster(const suiteosd::Artwork &source,
-                         int x,int y,int w,int h)
-    {
-        if(source.width<=0 || source.height<=0 ||
-           source.argb.size()!=
-               size_t(source.width)*size_t(source.height))
-            return;
-
-        const int maxWidth=std::max(1,X(w));
-        const int maxHeight=std::max(1,Y(h));
-
-        if(source.width<=maxWidth &&
-           source.height<=maxHeight){
-            homePicture(source,x,y,w,h);
-            return;
-        }
-
-        const double scale=std::min(
-            double(maxWidth)/source.width,
-            double(maxHeight)/source.height);
-
-        suiteosd::Artwork fitted;
-
-        fitted.width=std::max(
-            1,int(source.width*scale));
-
-        fitted.height=std::max(
-            1,int(source.height*scale));
-
-        fitted.argb.resize(
-            size_t(fitted.width)*fitted.height);
-
-        for(int dy=0;dy<fitted.height;++dy){
-            const int sy=std::min(
-                source.height-1,
-                int(int64_t(dy)*source.height/fitted.height));
-
-            for(int dx=0;dx<fitted.width;++dx){
-                const int sx=std::min(
-                    source.width-1,
-                    int(int64_t(dx)*source.width/fitted.width));
-
-                fitted.argb[
-                    size_t(dy)*fitted.width+dx
-                ]=source.argb[
-                    size_t(sy)*source.width+sx
-                ];
-            }
-        }
-
-        homePicture(fitted,x,y,w,h);
-    }
-
     int videoColumns() const
     {
         return videoGrid ? 6 : 1;
@@ -2223,6 +2168,7 @@ private:
         suiteosd::Artwork poster;
         int artworkHttp=0;
         bool posterDeferred=false;
+        std::uintptr_t posterSerial=0; // assigned on the OSD thread
         std::string credentialScope;
         bool ok=false;
     };
@@ -2235,6 +2181,14 @@ private:
 
     std::array<VideoMetadataTask,3> videoMetadataJobs;
     std::map<std::string,VideoMetadataRead> videoMetadataCache;
+    std::uintptr_t videoPosterSerial=0;
+    void clearVideoCardComposites(){
+        cinematicComposites.eraseIf([](const auto &key,const auto &){
+            return key.first[2]==suiteosd::VideoCardLayout::width &&
+                   key.first[3]==suiteosd::VideoCardLayout::height &&
+                   key.first[6]==4;
+        });
+    }
 
     std::string videoMetadataKey(
         const suiteosd::VideoEntry &entry) const
@@ -2463,7 +2417,7 @@ private:
         if(!videoMetadataScope.update(profile,epoch))return false;
         suiteosd::homeTrace("video_metadata_scope_changed");
         retireVideoMetadata();
-        videoMetadataCache.clear();videoCastCache.clear();videoBackdrop={};
+        clearVideoCardComposites();videoMetadataCache.clear();videoCastCache.clear();videoBackdrop={};
         videoCastNav.Close();
         return true;
     }
@@ -2965,24 +2919,27 @@ private:
                             // Same newly confirmed reference: keep the current
                             // visible raster on a failed or deferred fetch.
                             read.poster=std::move(previous.poster);
+                            read.posterSerial=previous.posterSerial;
                             read.posterDeferred=false;
                             paint=a.title!=b.title||a.originalTitle!=b.originalTitle||
                                 a.overview!=b.overview||a.releaseDate!=b.releaseDate||
                                 a.backdropReference!=b.backdropReference;
                         }else{
+                            const bool sameRaster=previous.poster.width==read.poster.width&&
+                                previous.poster.height==read.poster.height&&previous.poster.argb==read.poster.argb;
+                            if(samePoster&&sameRaster)read.posterSerial=previous.posterSerial;
                             paint=oldMatch!=newMatch||
                                 (oldMatch&&newMatch&&(!sameMovie||a.title!=b.title||
                                 a.originalTitle!=b.originalTitle||a.overview!=b.overview||
                                 a.releaseDate!=b.releaseDate||a.backdropReference!=b.backdropReference))||
-                                previous.poster.width!=read.poster.width||
-                                previous.poster.height!=read.poster.height||
-                                previous.poster.argb!=read.poster.argb;
+                                !sameRaster;
                         }
                         videoMetadataCache.erase(old);
                     }
-                    if(makeVideoMetadataCacheRoom(videoRasterBytes(read.poster)))
+                    if(makeVideoMetadataCacheRoom(videoRasterBytes(read.poster))){
+                        if(!read.posterSerial)read.posterSerial=++videoPosterSerial;
                         videoMetadataCache[key]=std::move(read);
-                    else paint=true;
+                    }else paint=true;
                     if(paint)changed.insert(key);
                 }
             }catch(...){
@@ -3355,17 +3312,14 @@ private:
 
         fill(0,820,1600,900,kBackground);
 
-        printFit(52,838,
-            videoCastNav.active
-                ?"OK: Person suchen"
-                :videoPlaybackHint(),
-            fontBody,kText,800);
-
-        printFit(900,838,
-            videoCastNav.active
-                ?"Hoch / Zurück: Details"
-                :"Runter / Blau: Personen",
-            fontSmall,kMuted,640);
+        if(videoCastNav.active){
+            printFit(52,838,"OK: Person suchen",fontBody,kText,800);
+            printFit(900,838,"Hoch / Zurück: Details",fontSmall,kMuted,640);
+        }else{
+            drawVideoPlaybackActions(838);
+            if(!detail.people.empty())
+                drawVideoColorAction(900,838,0xff2878dc,"Personen",640);
+        }
     }
 
     void playbackMeter(int x,int y,int width,double position,double duration){
@@ -3379,10 +3333,52 @@ private:
         return videoPositionKey.matchesLocal(entry,gProfileRevision.load())
             ?videoPosition:suiteosd::VideoPosition{};
     }
-    const char *videoPlaybackHint()const{
-        if(videoSelected<0 || videoSelected>=int(videoEntries.size()) || videoLoading)return "";
+    suiteosd::VideoPlaybackActions videoPlaybackActions()const{
+        if(videoSelected<0 || videoSelected>=int(videoEntries.size()) || videoLoading)return {};
         const auto &entry=videoEntries[videoSelected];
-        return suiteosd::VideoPlaybackHint(entry.directory,videoEntryPosition(entry).position>0);
+        return suiteosd::VideoPlaybackActionsFor(entry.directory,videoEntryPosition(entry).position>0);
+    }
+    void drawVideoColorAction(int x,int y,tColor color,const char *label,int w){
+        fill(x,y+6,x+46,y+26,color);
+        printFit(x+62,y,label,fontBody,kText,w-62);
+    }
+    void drawVideoPlaybackActions(int y){
+        const auto actions=videoPlaybackActions();
+        printFit(52,y,actions.primary,fontBody,kText,230);
+        if(actions.restart)
+            drawVideoColorAction(300,y,0xFFF12449U,"Von Anfang an",320);
+    }
+
+    // Same Home frame and poster crop/fade. Store only bounded composites
+    // in the existing LRU; a serial (not a reused map address) fences artwork.
+    void drawVideoCardArtwork(const suiteosd::VideoEntry &entry,int x,int y,bool selected){
+        using VL=suiteosd::VideoCardLayout;
+        const auto &frame=cinemaFrame(x,y,VL::width,VL::height,HL::radius,
+            selected?suiteosd::CinemaStyle::Focus:suiteosd::CinemaStyle::Poster,true);
+        const auto *poster=videoPoster(entry);
+        if(!poster){
+            drawCinemaImage(frame.image,frame.x,frame.y);
+            if(entry.directory)
+                printFit(x+VL::inset,y+VL::posterHeight/2,"Ordner",fontLarge,kMuted,VL::width-2*VL::inset);
+            else missingArtwork(x,y,VL::width,y+VL::posterHeight/2-15);
+            return;
+        }
+        const auto serial=videoMetadataCache.at(videoMetadataKey(entry)).posterSerial;
+        const std::array<int,7> geom{{x,y,VL::width,VL::height,HL::radius,int(selected),4}};
+        const auto key=std::make_pair(geom,serial);
+        auto it=cinematicComposites.find(key);
+        if(it==cinematicComposites.end()){
+            auto patch=frame;
+            auto artwork=suiteosd::CoverHomePoster(*poster,std::max(1,X(VL::posterWidth)),
+                std::max(1,Y(VL::posterHeight)),0);
+            suiteosd::CinematicArtwork(patch,artwork,X(x)+(X(VL::width)-artwork.width)/2,
+                Y(y+1),X(x),Y(y),X(VL::width),Y(VL::height),X(HL::radius),
+                std::max(1.0,(selected?3.5:1.2)*width/1600.0));
+            const auto bytes=[](const auto &p){return p.image.argb.capacity()*sizeof(uint32_t);};
+            while(cinematicComposites.size()&&(cinematicComposites.size()>=80||cinematicComposites.totalWeight(bytes)+bytes(patch)>16U*1024U*1024U))cinematicComposites.evictOldest();
+            it=cinematicComposites.emplace(key,std::move(patch)).first;
+        }
+        drawCinemaImage(it->second.image,it->second.x,it->second.y);
     }
 
     void drawVideoGrid(const std::set<std::string> *changed)
@@ -3421,38 +3417,21 @@ private:
             }
 
 
-            const int x=40+cell*254;
-            const int y=155;
+            using VL=suiteosd::VideoCardLayout;
+            const int x=VL::x(cell),y=VL::top;
             const bool selected=index==videoSelected;
-
-            panel(x,y,238,440,selected,
-                selected?kHighlight:kSurface);
-
-            fill(x+9,y+9,x+228,y+338,
-                kBackground);
-
-            if(const auto *poster=videoPoster(entry)){
-                drawVideoPoster(*poster,
-                    x+9,y+9,220,330);
-            }else{
-                printFit(x+20,y+150,
-                    entry.directory?"Ordner":"Film",
-                    fontLarge,
-                    selected?kFocus:kMuted,198);
-            }
+            drawVideoCardArtwork(entry,x,y,selected);
 
             const auto position=videoEntryPosition(entry);
-            if(position.position>0){
-                playbackMeter(x+9,y+334,220,position.position,position.duration);
-                facts=position.label();
-            }
-            printFit(x+12,y+354,displayTitle,
-                fontBody,kText,214);
-
-            printFit(x+12,y+397,
-                entry.directory?"Öffnen":
-                    (facts.empty()?"Abspielen":facts),
-                fontSmall,kMuted,214);
+            if(position.position>0)facts=position.label();
+            printFit(x+VL::inset,y+VL::titleY,displayTitle,
+                fontBody,kText,VL::width-2*VL::inset);
+            printFit(x+VL::inset,y+VL::timeY,
+                entry.directory?"Öffnen":(facts.empty()?"Abspielen":facts),
+                fontSmall,kMuted,VL::width-2*VL::inset);
+            if(position.position>0)
+                playbackMeter(x+VL::inset,y+VL::progressY,
+                    VL::width-2*VL::inset,position.position,position.duration);
 
         }
     }
@@ -3465,7 +3444,7 @@ private:
             return;
         }
 
-        fill(0,0,1600,900,kBackground);
+        drawCinemaImage(cinematicBackground(false,true),0,0);
         fill(0,0,1599,78,kSurface);
 
         printFit(52,22,"VDR Suite",
@@ -3551,29 +3530,21 @@ private:
             printFit(52,770,videoNotice,
                 fontSmall,kFocus,1496);
 
-        fill(0,805,1600,900,0xff111111);
-
-        printFit(52,830,
-            videoPlaybackHint(),
-            fontSmall,0xffeeeeee,570);
-
-        printFit(640,830,
-            "Info: Details",
-            fontSmall,0xffeeeeee,154);
-
-        fill(800,836,846,856,0xff2878dc);
-
-        printFit(862,830,
-            videoGrid?"Liste":"Kacheln",
-            fontBody,0xffeeeeee,270);
-
-        printFit(1240,830,
-            "Zurück",
-            fontBody,0xffeeeeee,290);
+        fill(0,805,1600,900,kBackground);
+        drawVideoPlaybackActions(830);
+        if(videoPlaybackActions().info)
+            printFit(640,830,"Info: Details",fontSmall,kText,154);
+        drawVideoColorAction(800,830,0xff2878dc,videoGrid?"Liste":"Kacheln",340);
+        printFit(1240,830,"Zurück",fontBody,kText,290);
     }
 
     eOSState processVideoKey(eKeys key)
     {
+        if(seenGraphicsRevision!=nativeHome.graphicsRevision()){
+            seenGraphicsRevision=nativeHome.graphicsRevision();
+            cinematicComposites.clear();
+            draw(); // replace a cold neutral frame once, not on a timer
+        }
         if(videoBookmarkDirty && videoReturnSession &&
            videoBookmark.take(videoReturnSession,videoPosition)){
             videoBookmarkDirty=false;
@@ -3726,7 +3697,7 @@ private:
                 videosActive=false;
                 nativeHome.retireDetail(std::move(videoDurationsJob));
                 retireVideoMetadata();
-                videoMetadataCache.clear();videoCastCache.clear();videoBackdrop={};
+                clearVideoCardComposites();videoMetadataCache.clear();videoCastCache.clear();videoBackdrop={};
                 traceVideoMemory("released");
                 videoPixelPeak=0;
                 ++videoGeneration;
