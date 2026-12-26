@@ -13,7 +13,11 @@
 #include <set>
 #include <vector>
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <map>
 #include "mediaplayer-bookmarks-v1.h"
+#include "vendor/vdr-suite/CanonicalGenreRegistry.h"
 
 namespace suiteosd {
 
@@ -154,6 +158,9 @@ struct VideoEntry {
     VideoMetadata metadata{};
     // Worker snapshot only. Never used to authorize playback or Core access.
     std::string inventoryKey{};
+    std::int64_t modified=0;
+    std::vector<std::string> genres{};
+    std::string collection{};
 };
 
 inline std::string VideoInventoryKey(const video_fs::path &path,const struct stat &st){
@@ -163,6 +170,148 @@ inline std::string VideoInventoryKey(const video_fs::path &path,const struct sta
         std::to_string(st.st_size)+":"+std::to_string(st.st_mtim.tv_sec)+":"+
         std::to_string(st.st_mtim.tv_nsec)+":"+std::to_string(st.st_ctim.tv_sec)+":"+
         std::to_string(st.st_ctim.tv_nsec);
+}
+
+// Read only explicitly labelled local movie metadata. No inference from film
+// titles, no provider calls, no NFO writes. The worker calls this on demand.
+inline std::string VideoXmlText(std::string value){
+    const std::pair<const char*,const char*> entities[]={{"&lt;","<"},{"&gt;",">"},{"&quot;","\""},{"&apos;","'"},{"&amp;","&"}};
+    if(value.find('<')!=std::string::npos||value.size()>512)return {};
+    for(const auto &entity:entities){
+        std::size_t p=0;
+        while((p=value.find(entity.first,p))!=std::string::npos){value.replace(p,std::strlen(entity.first),entity.second);p+=std::strlen(entity.second);}
+    }
+    const auto first=value.find_first_not_of(" \t\r\n");
+    if(first==std::string::npos)return {};
+    value=value.substr(first,value.find_last_not_of(" \t\r\n")-first+1);
+    if(std::any_of(value.begin(),value.end(),[](unsigned char c){return c<32||c==127;}))return {};
+    return value;
+}
+inline void ParseVideoNfo(std::string_view xml,VideoEntry &entry){
+    entry.genres.clear();entry.collection.clear();
+    if(xml.size()>128*1024||xml.find("<!DOCTYPE")!=std::string_view::npos||
+       xml.find("<!ENTITY")!=std::string_view::npos)return;
+    std::string clean(xml);
+    std::size_t comment=0;
+    while((comment=clean.find("<!--",comment))!=std::string::npos){
+        const auto close=clean.find("-->",comment+4);
+        if(close==std::string::npos)return;
+        clean.erase(comment,close+3-comment);
+    }
+    xml=clean;
+    const auto begin=xml.find("<movie>"),end=xml.rfind("</movie>");
+    if(begin==std::string_view::npos||end==std::string_view::npos||end<begin)return;
+    const auto film=xml.substr(begin+7,end-begin-7);
+    auto values=[](std::string_view source,std::string_view open,std::string_view close){
+        std::vector<std::string> result;
+        std::size_t from=0;
+        while(result.size()<64){
+            const auto start=source.find(open,from);
+            if(start==std::string_view::npos)break;
+            const auto stop=source.find(close,start+open.size());
+            if(stop==std::string_view::npos)break;
+            auto value=VideoXmlText(std::string(source.substr(start+open.size(),stop-start-open.size())));
+            if(!value.empty()&&std::find(result.begin(),result.end(),value)==result.end())result.push_back(std::move(value));
+            from=stop+close.size();
+        }
+        return result;
+    };
+    static const CanonicalGenreRegistry registry;
+    for(const auto &raw:values(film,"<genre>","</genre>")){
+        const auto genre=registry.classify(raw);
+        if(std::find(entry.genres.begin(),entry.genres.end(),genre.labelDe)==entry.genres.end())
+            entry.genres.push_back(genre.labelDe);
+    }
+    const auto set=film.find("<set>"),setEnd=film.find("</set>");
+    if(set!=std::string_view::npos&&setEnd!=std::string_view::npos&&setEnd>set){
+        auto content=film.substr(set+5,setEnd-set-5);
+        auto names=values(content,"<name>","</name>");
+        entry.collection=names.empty()?VideoXmlText(std::string(content)):names.front();
+    }
+}
+inline void ReadVideoNfo(VideoEntry &entry){
+    if(entry.directory)return;
+    auto path=entry.path;path.replace_extension(".nfo");
+    const int fd=::open(path.c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    if(fd<0)return;
+    struct stat st{};
+    if(::fstat(fd,&st)!=0||!S_ISREG(st.st_mode)||st.st_size<=0||st.st_size>128*1024){::close(fd);return;}
+    std::string body(std::size_t(st.st_size),'\0');
+    std::size_t done=0;
+    while(done<body.size()){
+        const auto n=::read(fd,&body[done],body.size()-done);
+        if(n<=0)break;
+        done+=std::size_t(n);
+    }
+    ::close(fd);
+    if(done==body.size())ParseVideoNfo(body,entry);
+}
+
+enum class VideoSort { Title,TitleDescending,Newest,Year };
+enum class VideoWatch { All,Resume,NoBookmark };
+struct VideoLibraryQuery {
+    VideoSort sort=VideoSort::Title;
+    VideoWatch watch=VideoWatch::All;
+    std::string genre,collection,language;
+    int year=0;
+    bool needsFacets()const{return !genre.empty()||!collection.empty();}
+    bool filtered()const{return needsFacets()||!language.empty()||year||watch!=VideoWatch::All;}
+};
+inline std::string VideoSelectionKey(const VideoEntry &e){return e.directory?e.path.native():e.inventoryKey;}
+inline std::string_view VideoSortTitle(const VideoEntry &e){return e.directory||e.metadata.title.empty()?e.title:e.metadata.title;}
+inline int CompareVideoTitle(std::string_view a,std::string_view b){
+    const auto fold=[](unsigned char c){return c>='A'&&c<='Z'?c-'A'+'a':int(c);};
+    for(std::size_t i=0;i<std::min(a.size(),b.size());++i){
+        const int cmp=fold(a[i])-fold(b[i]);if(cmp)return cmp;
+    }
+    return a.size()<b.size()?-1:a.size()>b.size()?1:0;
+}
+inline std::vector<VideoEntry> ProjectVideoLibrary(const std::vector<VideoEntry> &all,
+    const VideoLibraryQuery &query,const std::set<std::string> &resume){
+    std::vector<VideoEntry> result;
+    result.reserve(all.size());
+    for(const auto &e:all){
+        // Directory navigation remains available even when no movie matches.
+        if(!e.directory){
+            if(!query.genre.empty()&&std::find(e.genres.begin(),e.genres.end(),query.genre)==e.genres.end())continue;
+            if(!query.collection.empty()&&e.collection!=query.collection)continue;
+            if(!query.language.empty()&&e.metadata.language!=query.language)continue;
+            if(query.year&&e.metadata.year!=query.year)continue;
+            const bool bookmarked=resume.count(e.inventoryKey)!=0;
+            if((query.watch==VideoWatch::Resume&&!bookmarked)||(query.watch==VideoWatch::NoBookmark&&bookmarked))continue;
+        }
+        result.push_back(e);
+    }
+    std::sort(result.begin(),result.end(),[&](const auto &a,const auto &b){
+        if(a.directory!=b.directory)return a.directory;
+        if(!a.directory&&!b.directory){
+            if(query.sort==VideoSort::Newest&&a.modified!=b.modified)return a.modified>b.modified;
+            if(query.sort==VideoSort::Year&&a.metadata.year!=b.metadata.year)return a.metadata.year>b.metadata.year;
+        }
+        const int cmp=CompareVideoTitle(VideoSortTitle(a),VideoSortTitle(b));
+        if(cmp)return query.sort==VideoSort::TitleDescending&&!a.directory?cmp>0:cmp<0;
+        return a.path<b.path;
+    });
+    return result;
+}
+struct VideoLibraryFacets {
+    std::vector<std::string> genres,collections,languages;
+    std::vector<int> years;
+};
+inline VideoLibraryFacets VideoFacets(const std::vector<VideoEntry> &entries){
+    std::set<std::string> genres,collections,languages;
+    std::set<int,std::greater<int>> years;
+    for(const auto &e:entries)if(!e.directory){
+        genres.insert(e.genres.begin(),e.genres.end());
+        if(!e.collection.empty())collections.insert(e.collection);
+        if(!e.metadata.language.empty())languages.insert(e.metadata.language);
+        if(e.metadata.year>0)years.insert(e.metadata.year);
+    }
+    return {{genres.begin(),genres.end()},{collections.begin(),collections.end()},{languages.begin(),languages.end()},{years.begin(),years.end()}};
+}
+inline int FindVideoSelection(const std::vector<VideoEntry> &entries,const std::string &key,int fallback){
+    if(!key.empty())for(int i=0;i<int(entries.size());++i)if(VideoSelectionKey(entries[i])==key)return i;
+    return std::clamp(fallback,0,std::max(0,int(entries.size())-1));
 }
 
 // One playback return only. The provider owns resume and completion.
@@ -472,6 +621,7 @@ public:
                     if(!dir) {
                         entry.metadata = ParseVideoMetadata(path);
                         entry.inventoryKey = VideoInventoryKey(path,st);
+                        entry.modified=st.st_mtim.tv_sec;
                     }
 
                     result.push_back(entry);
@@ -508,6 +658,7 @@ public:
         struct stat st{};
         if(::lstat(path.c_str(),&st)!=0||!S_ISREG(st.st_mode))return false;
         entry={path,path.filename().string(),false,ParseVideoMetadata(path),VideoInventoryKey(path,st)};
+        entry.modified=st.st_mtim.tv_sec;
         return true;
     }
     bool SelectVideoParent(const VideoEntry &entry){

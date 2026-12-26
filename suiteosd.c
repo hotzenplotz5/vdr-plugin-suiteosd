@@ -2035,6 +2035,7 @@ struct VideoBrowserReturn {
     int first=0;
     bool grid=true;
     int homeSection=-1;
+    suiteosd::VideoLibraryQuery query;
 };
 
 // Accessed exclusively from the VDR main thread.
@@ -2123,6 +2124,7 @@ private:
                             nativeHome.progressScopeRevision()};
                         videoBrowserReturn.first=videoFirst;
                         videoBrowserReturn.grid=videoGrid;
+                        videoBrowserReturn.query=videoQuery;
 
                         isyslog("SUITEOSD_MPAPI VIDEO_BROWSER_SAVED");
                         return true;
@@ -2161,7 +2163,128 @@ private:
         videoFirst=std::max(0,videoFirst);
     }
     suiteosd::VideoBrowser videoBrowser;
-    std::vector<suiteosd::VideoEntry> videoEntries;
+    std::vector<suiteosd::VideoEntry> videoEntries,videoInventory;
+    suiteosd::VideoLibraryQuery videoQuery,videoDraftQuery;
+    suiteosd::VideoLibraryFacets videoFacets;
+    bool videoFilterOpen=false,videoFacetsReady=false;
+    int videoFilterRow=0;
+    std::size_t videoCount=0,videoVisibleCount=0;
+    std::shared_ptr<std::atomic<bool>> videoFacetCancel=std::make_shared<std::atomic<bool>>(false);
+    std::string videoViewRestoreKey;
+    struct VideoFolderState{
+        suiteosd::VideoLibraryQuery query;
+        std::string selected;
+        int first=0;
+    };
+    std::map<std::filesystem::path,VideoFolderState> videoFolderStates;
+    struct VideoFacetRead{unsigned long generation=0;std::vector<suiteosd::VideoEntry> entries;};
+    suiteosd::DispatchFuture<VideoFacetRead> videoFacetJob;
+    std::string currentVideoSelection()const{
+        return videoSelected>=0&&videoSelected<int(videoEntries.size())?suiteosd::VideoSelectionKey(videoEntries[videoSelected]):std::string{};
+    }
+    void projectVideos(const std::string &key={},int fallback=0){
+        std::set<std::string> resume;
+        if(videoQuery.watch!=suiteosd::VideoWatch::All)
+            for(const auto &entry:videoInventory)if(videoEntryPosition(entry).position>0)resume.insert(entry.inventoryKey);
+        videoEntries=suiteosd::ProjectVideoLibrary(videoInventory,videoQuery,resume);
+        videoCount=std::count_if(videoInventory.begin(),videoInventory.end(),[](const auto &e){return !e.directory;});
+        videoVisibleCount=std::count_if(videoEntries.begin(),videoEntries.end(),[](const auto &e){return !e.directory;});
+        videoSelected=suiteosd::FindVideoSelection(videoEntries,key,fallback);
+        normalizeVideoSelection();
+    }
+    void retireVideoFacets(){
+        videoFacetCancel->store(true);
+        nativeHome.retireDetail(std::move(videoFacetJob));
+        videoFacetCancel=std::make_shared<std::atomic<bool>>(false);
+    }
+    void startVideoFacets(){
+        if(videoLoading||videoFacetsReady||videoFacetJob.valid())return;
+        const auto generation=videoGeneration;
+        videoFacetJob=suiteosd::dispatchAsync("video_local_facets",[generation,entries=videoInventory]()mutable{
+            for(auto &entry:entries){if(suiteosd::dispatchCancelled())break;suiteosd::ReadVideoNfo(entry);}
+            return VideoFacetRead{generation,std::move(entries)};
+        },videoFacetCancel);
+    }
+    void pollVideoFacets(){
+        if(!videoFacetJob.valid()||videoFacetJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+        try{
+            auto read=videoFacetJob.get();
+            if(read.generation!=videoGeneration||!videosActive)return;
+            videoInventory=std::move(read.entries);
+            videoFacets=suiteosd::VideoFacets(videoInventory);
+            videoFacetsReady=true;
+            if(!videoDetails)projectVideos(currentVideoSelection(),videoSelected);
+            draw();
+        }catch(...){videoNotice="Lokale Metadaten konnten nicht gelesen werden";draw();}
+    }
+    void rememberVideoFolder(){
+        videoFolderStates[videoBrowser.Current()]={videoQuery,currentVideoSelection(),videoFirst};
+    }
+    void restoreVideoFolder(){
+        videoQuery={};videoViewRestoreKey.clear();videoFirst=0;
+        const auto it=videoFolderStates.find(videoBrowser.Current());
+        if(it!=videoFolderStates.end()){
+            videoQuery=it->second.query;videoViewRestoreKey=it->second.selected;videoFirst=it->second.first;
+        }
+    }
+    template<class T> void cycleVideoFacet(T &current,const std::vector<T> &values,int delta){
+        int index=0;
+        const auto it=std::find(values.begin(),values.end(),current);
+        if(it!=values.end())index=int(std::distance(values.begin(),it))+1;
+        const int n=int(values.size())+1;
+        index=(index+delta+n)%n;
+        current=index?values[index-1]:T{};
+    }
+    static const char *videoSortLabel(suiteosd::VideoSort sort){
+        switch(sort){
+        case suiteosd::VideoSort::TitleDescending:return "Dateititel Z–A";
+        case suiteosd::VideoSort::Newest:return "Änderungsdatum (neu zuerst)";
+        case suiteosd::VideoSort::Year:return "Dateijahr (neu zuerst)";
+        default:return "Dateititel A–Z";
+        }
+    }
+    static const char *videoWatchLabel(suiteosd::VideoWatch watch){
+        switch(watch){
+        case suiteosd::VideoWatch::Resume:return "Mit Bookmark";
+        case suiteosd::VideoWatch::NoBookmark:return "Ohne Bookmark";
+        default:return "Alle Filme";
+        }
+    }
+    void changeVideoDraft(int delta){
+        auto &q=videoDraftQuery;
+        switch(videoFilterRow){
+        case 0:q.sort=static_cast<suiteosd::VideoSort>((int(q.sort)+delta+4)%4);break;
+        case 1:q.watch=static_cast<suiteosd::VideoWatch>((int(q.watch)+delta+3)%3);break;
+        case 2:cycleVideoFacet(q.language,videoFacets.languages,delta);break;
+        case 3:cycleVideoFacet(q.year,videoFacets.years,delta);break;
+        case 4:cycleVideoFacet(q.genre,videoFacets.genres,delta);break;
+        case 5:cycleVideoFacet(q.collection,videoFacets.collections,delta);break;
+        case 6:q={};break;
+        }
+    }
+    void drawVideoFilters(){
+        drawCinemaImage(cinematicBackground(false,true),0,0);
+        printFit(52,30,"Videothek · Filter und Sortierung",fontCinemaBrand,kText,1496);
+        printFit(52,100,"Dieser Ordner · Ordner bleiben erreichbar",fontBody,kMuted,1496);
+        const auto &q=videoDraftQuery;
+        const auto value=[](const std::string &v){return v.empty()?std::string("Alle"):v;};
+        const std::string labels[]={"Sortierung","Wiedergabestatus","Dateisprache","Dateijahr","Genre (lokale NFO)","Sammlung (lokale NFO)","Filter zurücksetzen"};
+        const std::string values[]={videoSortLabel(q.sort),videoWatchLabel(q.watch),value(q.language),q.year?std::to_string(q.year):"Alle",
+            value(q.genre),value(q.collection),"OK"};
+        for(int i=0;i<7;++i){
+            const int y=165+i*79;
+            panel(52,y,1496,66,true,i==videoFilterRow?kHighlight:kSurface);
+            printFit(78,y+18,labels[i],fontBody,kText,600);
+            printFit(710,y+18,values[i],fontBody,kText,780);
+        }
+        if(videoFacetJob.valid())printFit(52,735,"Lokale Genre- und Sammlungsdaten werden gelesen …",fontSmall,kMuted,1496);
+        else if(!videoFacetsReady)printFit(52,735,"Genre oder Sammlung auswählen, um lokale NFO-Daten zu lesen",fontSmall,kMuted,1496);
+        else if(videoFacetsReady&&videoFacets.genres.empty()&&videoFacets.collections.empty())
+            printFit(52,735,"Keine lokalen Genre-/Sammlungsangaben vorhanden",fontSmall,kMuted,1496);
+        fill(0,805,1600,900,kBackground);
+        printFit(52,830,"← / →: Ändern     OK: Anwenden     Zurück: Abbrechen",fontBody,kText,1496);
+    }
+
     int videoSelected=0;
     int videoFirst=0;
     std::string videoNotice;
@@ -2169,7 +2292,7 @@ private:
     struct VideoReadback {
         std::vector<suiteosd::VideoEntry> entries;
         unsigned long generation=0;
-        bool failed=false;
+        bool failed=false,facets=false;
     };
 
     std::future<VideoReadback> videoReadJob;
@@ -2210,7 +2333,7 @@ private:
                     if(!videosActive){
                         homeDirtySections.insert(suiteosd::Navigation::kContinue);homeDirtySections.insert(suiteosd::Navigation::kVideoNew);
                         if(homeAnimation.strip)homeAnimation.refreshAll=true;
-                    }else if(videoGrid&&!videoDetails&&!searchActive&&osd){
+                    }else if(videoGrid&&!videoDetails&&!videoFilterOpen&&!searchActive&&osd){
                         drawVideoGrid(&changed);
                         flushHomeOsd();
                     }else draw();
@@ -2885,7 +3008,7 @@ private:
 
     void scheduleVideoMetadata()
     {
-        if(videosActive&&videoLoading)return;
+        if(videosActive&&(videoLoading||videoFilterOpen))return;
         if(!videosActive&&!homeVideoDashboard())return;
         const auto demand=videosActive?std::vector<suiteosd::VideoEntry>{}:homeVideoDemand();
         const auto &entries=videosActive?videoEntries:demand;
@@ -3127,7 +3250,7 @@ private:
         scheduleVideoMetadata();
         if(changed.empty())return;
         if(!videosActive){homeDirtySections.insert(suiteosd::Navigation::kContinue);homeDirtySections.insert(suiteosd::Navigation::kVideoNew);if(homeAnimation.strip)homeAnimation.refreshAll=true;return;}
-        if(syncVideoMetadataScope() || !osd || videoLoading || !videoGrid || videoDetails || searchActive){
+        if(syncVideoMetadataScope() || !osd || videoLoading || !videoGrid || videoDetails || videoFilterOpen || searchActive){
             draw();
             return;
         }
@@ -3176,6 +3299,7 @@ private:
 
         const auto browser=videoBrowser;
         const auto generation=videoGeneration;
+        const bool facets=videoQuery.needsFacets();
 
         videoReadPending=false;
 
@@ -3183,12 +3307,13 @@ private:
         // the OSD or the VDR playback device.
         auto task=std::make_shared<
             std::packaged_task<VideoReadback()>>(
-            [browser,generation](){
+            [browser,generation,facets](){
                 VideoReadback result;
                 result.generation=generation;
 
                 try{
                     result.entries=browser.Entries();
+                    if(facets){for(auto &entry:result.entries)suiteosd::ReadVideoNfo(entry);result.facets=true;}
                 }catch(...){
                     result.failed=true;
                 }
@@ -3236,14 +3361,16 @@ private:
         if(result.generation==videoGeneration &&
            videosActive){
 
-            videoEntries=std::move(result.entries);
+            videoInventory=std::move(result.entries);
+            videoFacetsReady=result.facets;videoFacets=suiteosd::VideoFacets(videoInventory);
             videoLoading=false;
 
             if(result.failed)
                 videoNotice="Verzeichnis konnte nicht gelesen werden";
 
             videoSelected=0;
-            videoFirst=0;
+            if(videoViewRestoreKey.empty())videoFirst=0;
+            projectVideos(videoViewRestoreKey);videoViewRestoreKey.clear();
 
             if(!videoRestoreSelection.inventory.empty()){
                 const auto found=std::find_if(
@@ -3284,8 +3411,9 @@ private:
     void refreshVideoEntries()
     {
         retireVideoMetadata();
+        retireVideoFacets();
         ++videoGeneration;
-        videoEntries.clear();
+        videoEntries.clear();videoInventory.clear();videoFacets={};videoFacetsReady=false;videoCount=videoVisibleCount=0;
         suiteosd::homeTrace("video_inventory_begin");
         videoLoading=true;
         videoReadPending=true;
@@ -3297,6 +3425,7 @@ private:
     void openVideoBrowser(bool refresh=true)
     {
         videoHomeDetailPending=false;
+        videoQuery={};videoFilterOpen=false;videoFolderStates.clear();videoViewRestoreKey.clear();
         syncVideoMetadataScope();
         videosActive=true;
         traceVideoMemory("open");
@@ -3336,6 +3465,7 @@ private:
         }
         openVideoBrowser(false);
         videoGrid=saved.grid;
+        videoQuery=saved.query;
 
         // Walk only through validated browser entries.
         const auto relative=saved.directory.lexically_relative(
@@ -3624,6 +3754,7 @@ private:
     void drawVideoBrowser()
     {
         syncVideoMetadataScope();
+        if(videoFilterOpen){drawVideoFilters();return;}
         if(videoDetails && !videoEntries.empty()){
             drawVideoDetails();
             return;
@@ -3639,7 +3770,8 @@ private:
             fontCinemaBrand,kFocus,900);
 
         printFit(52,103,videoBrowser.Current().string(),
-            fontBody,kMuted,1496);
+            fontBody,kMuted,930);
+        printFit(1000,103,videoLoading?"":std::to_string(videoVisibleCount)+" / "+std::to_string(videoCount)+" Filme"+(videoQuery.filtered()?" · Filter aktiv":""),fontSmall,kMuted,550);
 
         if(videoLoading){
             printFit(52,220,"Videos werden geladen ...",
@@ -3647,7 +3779,7 @@ private:
         }else if(videoEntries.empty()){
             printFit(52,220,
                 videoNotice.empty()
-                    ?"Keine Videos oder Ordner vorhanden"
+                    ?(videoQuery.filtered()?"Keine passenden Filme":"Keine Videos oder Ordner vorhanden")
                     :videoNotice,
                 fontLarge,kText,1496);
         }
@@ -3719,8 +3851,9 @@ private:
         drawVideoPlaybackActions(830);
         if(videoPlaybackActions().info)
             printFit(640,830,"Info: Details",fontSmall,kText,154);
-        drawVideoColorAction(800,830,0xff2878dc,videoGrid?"Liste":"Kacheln",340);
-        printFit(1240,830,"Zurück",fontBody,kText,290);
+        drawVideoColorAction(800,830,0xff2878dc,videoGrid?"Liste":"Kacheln",215);
+        drawVideoColorAction(1050,830,0xffe6bc42,"Filter / Sortieren",365);
+        printFit(1430,830,"Zurück",fontBody,kText,150);
     }
 
     eOSState processVideoKey(eKeys key)
@@ -3738,10 +3871,12 @@ private:
         }
         if(seenVideoBookmarkRevision!=videoBookmarkRevision){
             refreshVideoBookmarks();
+            if(!videoDetails&&videoQuery.watch!=suiteosd::VideoWatch::All)projectVideos(currentVideoSelection(),videoSelected);
             draw();
         }
         if(syncVideoMetadataScope())draw();
         pollVideoEntries();
+        pollVideoFacets();
         pollVideoBookmarkDurations();
         pollVideoMetadata();
         pollVideoBackdrop();
@@ -3753,6 +3888,22 @@ private:
         const auto base=static_cast<eKeys>(
             key & ~k_Repeat);
 
+        if(videoFilterOpen){
+            if(base==kBack||base==kYellow){videoFilterOpen=false;draw();}
+            else if(base==kUp||base==kDown){videoFilterRow=(videoFilterRow+(base==kUp?6:1))%7;if(videoFilterRow==4||videoFilterRow==5)startVideoFacets();draw();}
+            else if(base==kLeft||base==kRight){changeVideoDraft(base==kLeft?-1:1);draw();}
+            else if(base==kOk){
+                if(videoFilterRow==6){videoDraftQuery={};}
+                videoQuery=videoDraftQuery;videoFilterOpen=false;
+                const auto key=currentVideoSelection();projectVideos(key,videoSelected);
+                scheduleVideoMetadata();draw();
+            }
+            return osContinue;
+        }
+        if(!videoDetails&&base==kYellow&&!videoLoading){
+            videoDraftQuery=videoQuery;videoFilterRow=0;videoFilterOpen=true;
+            draw();return osContinue;
+        }
         if(videoDetails){
             const VideoCastRead *selectedCast=nullptr;
 
@@ -3821,6 +3972,7 @@ private:
             if(base==kBack || base==kInfo){
                 videoDetails=false;
                 videoDetailOffset=0;
+                if(videoQuery.watch!=suiteosd::VideoWatch::All)projectVideos(currentVideoSelection(),videoSelected);
                 draw();
                 return osContinue;
             }
@@ -3872,14 +4024,17 @@ private:
         }
 
         if(base==kBack){
+            rememberVideoFolder();
             if(videoBrowser.Back()){
                 videoSelected=0;
-                videoFirst=0;
+                restoreVideoFolder();
                 videoNotice.clear();
                 refreshVideoEntries();
             }else{
                 traceVideoMemory("close");
                 videosActive=false;
+                retireVideoFacets();
+                videoInventory.clear();videoEntries.clear();videoFolderStates.clear();
                 homeVideoRequested=false;
                 nativeHome.retireDetail(std::move(homeVideoJob));
                 nativeHome.retireDetail(std::move(videoDurationsJob));
@@ -3918,9 +4073,11 @@ private:
             const auto entry=videoEntries[videoSelected];
 
             if(entry.directory){
-                if(base==kOk&&videoBrowser.Enter(entry)){
+                if(base==kOk){
+                    rememberVideoFolder();
+                    if(!videoBrowser.Enter(entry))return osContinue;
                     videoSelected=0;
-                    videoFirst=0;
+                    restoreVideoFolder();
                     videoNotice.clear();
                     refreshVideoEntries();
                 }
@@ -11702,7 +11859,7 @@ public:
     bool NeedsFastResponse() override {
         if(videosActive && !searchActive)
             return videoLoading || suiteosd::fastDispatch(
-                videoCastJob.valid() || videoBackdropJob.valid() || videoDurationsJob.valid() ||
+                videoCastJob.valid() || videoBackdropJob.valid() || videoDurationsJob.valid() || videoFacetJob.valid() ||
                 std::any_of(videoMetadataJobs.begin(),videoMetadataJobs.end(),
                     [](const auto &task){return task.job.valid();}));
         if(homeAnimation.strip||heroZap.pending()||(heroVideoVisible()&&heroFrameGate.Fast(cDevice::CurrentChannel(),suiteosd::HeroFrameGate::Clock::now())))return true;
@@ -11722,6 +11879,7 @@ public:
     }
     ~cSuiteHome() override
     {
+        videoFacetCancel->store(true);nativeHome.retireDetail(std::move(videoFacetJob));
         nativeHome.retireDetail(std::move(homeVideoJob));
         suiteosd::SlowScope slow("MENU","suite_close",50000);
         suiteosd::PerfStage closing("close_begin","close_end");

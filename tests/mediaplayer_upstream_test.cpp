@@ -165,5 +165,60 @@ int main()
     snapshot.replace(false,wire);
     assert(suiteosd::ReadVideoHome(root,snapshot).resume.empty());
     std::cout<<"MP8_HOME_LOCAL_PROJECTION=PASS\n";
+    // MP9: explicit local genre/collection facts, no guessed metadata.
+    auto filmA=home.newest[1],filmB=home.newest[0];
+    filmA.metadata.title="Zulu";filmA.metadata.language="DE";filmA.metadata.year=1994;
+    filmB.metadata.title="alpha";filmB.metadata.language="EN";filmB.metadata.year=2020;
+    suiteosd::ParseVideoNfo(R"(<?xml version="1.0"?><movie><!-- <genre>Fake</genre> -->
+        <genre>Action</genre><genre>Actionfilm</genre><genre>Science Fiction</genre>
+        <set><name>Test &amp; Mehr</name><overview>text</overview></set></movie>)",filmA);
+    suiteosd::ParseVideoNfo(R"(<movie><genre>Drama</genre><set>Andere Reihe</set></movie>)",filmB);
+    assert(filmA.genres.size()==2&&filmA.genres[0]=="Action"&&filmA.genres[1]=="Science-Fiction");
+    assert(filmA.collection=="Test & Mehr"&&filmB.collection=="Andere Reihe");
+    suiteosd::VideoEntry nestedFolder{root/"nested","nested",true};
+    const std::vector<suiteosd::VideoEntry> inventory{filmA,nestedFolder,filmB};
+    const std::set<std::string> resumed{filmA.inventoryKey};
+    suiteosd::VideoLibraryQuery query;
+    auto projected=suiteosd::ProjectVideoLibrary(inventory,query,resumed);
+    assert(projected.size()==3&&projected[0].directory&&projected[1].inventoryKey==filmB.inventoryKey);
+    const auto selected=suiteosd::VideoSelectionKey(projected[1]);
+    query.sort=suiteosd::VideoSort::TitleDescending;
+    projected=suiteosd::ProjectVideoLibrary(inventory,query,resumed);
+    assert(projected[1].inventoryKey==filmA.inventoryKey&&suiteosd::FindVideoSelection(projected,selected,0)==2);
+    query.sort=suiteosd::VideoSort::Newest;
+    projected=suiteosd::ProjectVideoLibrary(inventory,query,resumed);
+    assert(projected[1].inventoryKey==filmB.inventoryKey);
+    query.sort=suiteosd::VideoSort::Year;
+    projected=suiteosd::ProjectVideoLibrary(inventory,query,resumed);
+    assert(projected[1].inventoryKey==filmB.inventoryKey);
+    query.genre="Action";query.collection="Test & Mehr";query.language="DE";query.year=1994;
+    query.watch=suiteosd::VideoWatch::Resume;
+    projected=suiteosd::ProjectVideoLibrary(inventory,query,resumed);
+    assert(projected.size()==2&&projected[1].inventoryKey==filmA.inventoryKey);
+    query.watch=suiteosd::VideoWatch::NoBookmark;
+    projected=suiteosd::ProjectVideoLibrary(inventory,query,resumed);
+    assert(projected.size()==1&&projected[0].directory);
+    const auto facets=suiteosd::VideoFacets(inventory);
+    assert(facets.genres.size()==3&&facets.collections.size()==2&&facets.languages.size()==2&&facets.years[0]==2020);
+    auto nfo=first;nfo.replace_extension(".nfo");
+    {std::ofstream file(nfo);file<<"<movie><genre>Western</genre></movie>";}
+    auto local=filmA;suiteosd::ReadVideoNfo(local);
+    assert(local.genres==std::vector<std::string>{"Western"}&&local.collection.empty());
+    fs::remove(nfo);fs::create_symlink(second,nfo);
+    local.genres.clear();suiteosd::ReadVideoNfo(local);assert(local.genres.empty());
+    suiteosd::ParseVideoNfo("<!DOCTYPE movie [<!ENTITY x SYSTEM 'file:///etc/passwd'>]><movie><genre>&x;</genre></movie>",local);
+    assert(local.genres.empty());
+    suiteosd::ParseVideoNfo("<episodedetails><genre>Drama</genre></episodedetails>",local);
+    assert(local.genres.empty());
+    std::vector<suiteosd::VideoEntry> large;
+    for(int i=0;i<10000;++i){
+        auto entry=filmA;entry.inventoryKey=std::to_string(i);entry.path=root/(std::to_string(i)+".mkv");
+        entry.metadata.year=i%2?1994:2000;large.push_back(std::move(entry));
+    }
+    query={};query.year=1994;
+    projected=suiteosd::ProjectVideoLibrary(large,query,{});
+    assert(projected.size()==5000&&suiteosd::FindVideoSelection(projected,"9999",0)>=0);
+    assert(projected[suiteosd::FindVideoSelection(projected,"9999",0)].inventoryKey=="9999");
+    std::cout<<"MP9_LOCAL_FILTER_SORT_COLLECTION=PASS\n";
     std::cout<<"MP7_UPSTREAM_API=PASS\n";
 }

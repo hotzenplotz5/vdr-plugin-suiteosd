@@ -1035,3 +1035,10 @@ Prüfungen werden damit als gemeinsame Maintainer-Abnahme dokumentiert, nicht
 als separat protokollierte Messwerte. [CI-Build SUCCESS](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/51954243966).
 Kein zusätzlicher Produktbuild für diesen Dokumentationsschritt. VAAPIVideo
 und Suite-Core bleiben unverändert.
+
+### MP.9a – lokale Videothek: Filter und Sortierung (26.12.2026)
+
+- Arbeitsstand nach MP.8: Gelb öffnet die Filter-/Sortierauswahl im aktuellen Ordner. Kombinierbar sind Bookmark-Status, Dateisprache, Dateijahr, Genre und Sammlung; Sortierung nach Dateititel A–Z/Z–A, Änderungsdatum oder Dateijahr. Unterordner bleiben erreichbar. Auswahl über die bestehende Dateiidentität, auch bei Wiedergaberückkehr.
+- Genres und Sammlungen ausschließlich aus expliziten lokalen gleichnamigen Film-NFOs (begrenztes, bedarfsgesteuertes Lesen im Worker; gemeinsame Genre-Klassifikation). Keine zusätzlichen Provideraufrufe, keine Änderung von Bookmarks, kein erneuter Coverabruf durch Filter selbst. Ohne NFO keine automatische Genre-/Sammlungszuordnung.
+- `make check-mediaplayer`: PASS, einschließlich `MP9_LOCAL_FILTER_SORT_COLLECTION` (kombinierte Filter, Auswahl nach Sortierung, 10.000 Einträge, unzulässige NFOs), MP.7/MP.8-Regressionen. Vollständiger Pluginbuild und TV-Abnahme stehen aus.
+- MP.9 bleibt offen für automatische Genre-/Sammlungsmetadaten und ordnerübergreifende Ansichten: Der vorhandene Core-Film-Resolver liefert diese Felder noch nicht. Bestehenden Resolver und vorhandene Metadaten-/Cachearchitektur erweitern statt eines zweiten Providers. Keine Main-Freigabe vor Abnahme.
