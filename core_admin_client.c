@@ -1289,6 +1289,22 @@ bool parseMetadataCandidate(json_object *item,CoreMetadataCandidate &next,const 
     const auto season=integerOf(item,"seasonNumber",0),episode=integerOf(item,"episodeNumber",0);
     if(season<0||season>std::numeric_limits<int>::max()||episode<0||episode>std::numeric_limits<int>::max())return false;
     next.season=int(season);next.episode=int(episode);
+    auto *genres=field(item,"genres");
+    if(genres && json_object_is_type(genres,json_type_array) &&
+       json_object_array_length(genres)<=64){
+        next.facetsAvailable=true;
+        for(size_t i=0;i<json_object_array_length(genres);++i){
+            auto *value=json_object_array_get_idx(genres,i);
+            if(!json_object_is_type(value,json_type_string)){next.facetsAvailable=false;break;}
+            const std::string name=json_object_get_string(value);
+            if(name.empty()||name.size()>256){next.facetsAvailable=false;break;}
+            next.genres.push_back(name);
+        }
+        next.collectionId=stringOf(item,"collectionId");
+        next.collectionName=stringOf(item,"collectionName");
+        if(next.collectionName.size()>512||next.collectionId.size()>16)next.facetsAvailable=false;
+        if(!next.facetsAvailable){next.genres.clear();next.collectionId.clear();next.collectionName.clear();}
+    }
     return !next.title.empty()&&!next.providerId.empty()&&!next.externalNamespace.empty()&&!next.externalId.empty()&&
         (next.kind=="movie"||next.kind=="series"||next.kind=="season"||next.kind=="episode");
 }
@@ -1343,7 +1359,7 @@ CoreStatus CoreAdminClient::publicManualMetadata(const CoreSearchRecording &row,
 }
 
 
-CoreStatus CoreAdminClient::publicMovieCandidateArtwork(
+CoreStatus CoreAdminClient::publicCandidateArtwork(
         const std::string &backend,
         const CoreMetadataCandidate &movie,
         std::string &bytes,int *privateMaxAge)
@@ -1356,17 +1372,19 @@ CoreStatus CoreAdminClient::publicMovieCandidateArtwork(
 
     if(!hasDeviceCredential() ||
        !safeId(backend) ||
-       movie.kind!="movie" ||
-       movie.externalNamespace!="movie" ||
+       !((movie.kind=="movie"&&movie.externalNamespace=="movie")||
+         (movie.kind=="series"&&movie.externalNamespace=="tv")||
+         (movie.kind=="season"&&movie.externalNamespace=="tv-season")||
+         (movie.kind=="episode"&&movie.externalNamespace=="tv-episode")) ||
        id.empty() || id.size()>16 ||
        poster.size()<6 || poster.size()>256 ||
        poster.front()!='/' ||
        poster.find("..")!=std::string::npos)
-        return last_={false,0,"Ungültige Film-Artwork-Identität"};
+        return last_={false,0,"Ungültige Kandidaten-Artwork-Identität"};
 
     for(const unsigned char c:id)
         if(c<'0' || c>'9')
-            return last_={false,0,"Ungültige Film-ID"};
+            return last_={false,0,"Ungültige Kandidaten-ID"};
 
     for(size_t i=1;i<poster.size();++i){
         const unsigned char c=poster[i];
@@ -1382,7 +1400,7 @@ CoreStatus CoreAdminClient::publicMovieCandidateArtwork(
         "GET",
         "/api/v1/backends/"+backend+
         "/metadata/artwork"
-        "?externalNamespace=movie&externalId="+
+        "?externalNamespace="+queryEncode(movie.externalNamespace)+"&externalId="+
         queryEncode(id)+
         "&posterReference="+queryEncode(poster),
         "","","","","",false,true);
@@ -1400,12 +1418,67 @@ CoreStatus CoreAdminClient::publicMovieCandidateArtwork(
     return st;
 }
 
+CoreStatus CoreAdminClient::publicMovieCandidateArtwork(
+        const std::string &backend,const CoreMetadataCandidate &movie,
+        std::string &bytes,int *privateMaxAge)
+{
+    if(movie.kind!="movie"||movie.externalNamespace!="movie"){
+        bytes.clear();if(privateMaxAge)*privateMaxAge=0;
+        return last_={false,0,"Ungültige Film-Artwork-Identität"};
+    }
+    return publicCandidateArtwork(backend,movie,bytes,privateMaxAge);
+}
+
+CoreStatus CoreAdminClient::publicResolveEpisode(
+        const std::string &backend,const std::string &title,
+        int season,int episode,int year,const std::string &episodeTitle,
+        bool includeSeason,CoreSeriesResolution &result)
+{
+    result={};
+    if(!safeId(backend)||title.size()<2||title.size()>160||
+       season<1||season>10000||episode<1||episode>10000||
+       (year!=0&&(year<1888||year>2100))||episodeTitle.size()>512)
+        return last_={false,0,"Ungültige Episodenidentität"};
+    std::vector<std::pair<std::string,std::string>> strings={{"title",title},{"kind","series"}};
+    if(!episodeTitle.empty())strings.emplace_back("episodeTitle",episodeTitle);
+    std::vector<std::pair<std::string,std::int64_t>> numbers={{"seasonNumber",season},{"episodeNumber",episode}};
+    if(year)numbers.emplace_back("year",year);
+    if(includeSeason)numbers.emplace_back("includeSeason",1);
+    const auto reply=request("POST","/api/v1/backends/"+backend+"/metadata/resolve",
+        encodeBody(strings,{},numbers));
+    if(!status(reply).ok)return last_;
+    const auto root=parse(reply.body);
+    CoreSeriesResolution next;next.status=stringOf(root.get(),"status");
+    const auto validId=[](const std::string &id){
+        return !id.empty()&&id.size()<=16&&std::all_of(id.begin(),id.end(),[](char c){return c>='0'&&c<='9';});
+    };
+    const auto parseIdentity=[&](const char *name,const char *kind,const char *ns,CoreMetadataCandidate &candidate){
+        return parseMetadataCandidate(field(root.get(),name),candidate,"kind")&&
+            candidate.kind==kind&&candidate.externalNamespace==ns&&candidate.providerId=="tmdb"&&validId(candidate.externalId);
+    };
+    if(next.status=="matched"){
+        if(stringOf(root.get(),"mediaType")!="episode"||
+           !parseIdentity("series","series","tv",next.series)||!next.series.parentExternalId.empty()||
+           !parseIdentity("episode","episode","tv-episode",next.episode)||
+           next.episode.parentExternalId!=next.series.externalId||
+           next.episode.season!=season||next.episode.episode!=episode)
+            return last_={false,reply.http,"Ungültige Serien-Metadaten"};
+        // Older cores omit the optional season; preserve the verified episode.
+        CoreMetadataCandidate candidate;
+        if(includeSeason&&parseIdentity("season","season","tv-season",candidate)&&
+            candidate.parentExternalId==next.series.externalId&&candidate.season==season&&candidate.episode==0)
+            next.season=std::move(candidate);
+    }else if(next.status!="not_found"&&next.status!="ambiguous")
+        return last_={false,reply.http,"Ungültiges Serien-Resolver-Ergebnis"};
+    result=std::move(next);return last_;
+}
+
 CoreStatus CoreAdminClient::publicResolveMovie(
         const std::string &backend,
         const std::string &title,
         int year,
         CoreMovieResolution &result,
-        bool includeCast)
+        bool includeCast, bool includeFacets)
 {
     result = {};
 
@@ -1414,21 +1487,11 @@ CoreStatus CoreAdminClient::publicResolveMovie(
        (year != 0 && (year < 1888 || year > 2100)))
         return (last_={false,0,"Ungültige Filmidentität"});
 
-    const auto body = includeCast
-        ? (year > 0
-            ? encodeBody(
-                {{"title",title},{"kind","movie"}},
-                {},{{"year",year},{"includeCast",1}})
-            : encodeBody(
-                {{"title",title},{"kind","movie"}},
-                {},{{"includeCast",1}}))
-        : (year > 0
-            ? encodeBody(
-                {{"title",title},{"kind","movie"}},
-                {},{{"year",year}})
-            : encodeBody(
-                {{"title",title},{"kind","movie"}},
-                {},{}));
+    std::vector<std::pair<std::string,std::int64_t>> flags;
+    if(year>0)flags.emplace_back("year",year);
+    if(includeCast)flags.emplace_back("includeCast",1);
+    if(includeFacets)flags.emplace_back("includeFacets",1);
+    const auto body=encodeBody({{"title",title},{"kind","movie"}},{},flags);
 
     const auto reply = request(
         "POST",

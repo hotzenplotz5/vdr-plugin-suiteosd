@@ -65,6 +65,41 @@ FUTURE=1.13.0+qa.v99999999999999999999.ffffffffffff
 V3=$(qa_version 1.13.0 000000000000 "$FUTURE") || fail "qa future"
 dpkg --compare-versions "$V3" gt "$FUTURE" || fail "installed version floor"
 
+# Persistent candidates: exact commit/ABI/architecture/recipe, hash and
+# package metadata. A second request never invokes the build again.
+QA_CACHE="$WORK/cache"
+ABI=14
+MP13=1
+SHA=1234567890abcdef1234567890abcdef12345678
+ARCH=$(dpkg --print-architecture)
+git(){ [ "$*" = "-C mock rev-parse --verify HEAD" ] && echo "$SHA"; }
+pkg-config(){ [ "$*" = "--modversion vdr" ] && echo 2.8.4; }
+build(){
+    local source=$1 name=$2 dir=$3 version
+    printf 'build\n' >> "$WORK/build-calls"
+    version=$(qa_version 1.2.3 "$SHA" '') || return 1
+    mkdir -p "$dir/payload/DEBIAN"
+    printf 'Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: QA <qa@localhost>\nDescription: fixture\n' \
+        "$name" "$version" "$ARCH" > "$dir/payload/DEBIAN/control"
+    dpkg-deb --root-owner-group --build "$dir/payload" "$dir/package.deb" >/dev/null || return 1
+    printf '%s\n' "$dir/package.deb"
+}
+FIRST=$(build_candidate mock vdr-test-qa unused) || fail "cache build"
+SECOND=$(build_candidate mock vdr-test-qa unused) || fail "cache reuse"
+[ "$FIRST" = "$SECOND" ] && [ "$(wc -l < "$WORK/build-calls")" = 1 ] || fail "redundant build"
+printf 'tamper' >> "$FIRST"
+THIRD=$(build_candidate mock vdr-test-qa unused) || fail "rebuild corrupt candidate"
+[ "$THIRD" != "$FIRST" ] && [ "$(wc -l < "$WORK/build-calls")" = 2 ] || fail "corrupt reused"
+ABI=15
+FOURTH=$(build_candidate mock vdr-test-qa unused) || fail "new ABI"
+[ "$FOURTH" != "$THIRD" ] && [ "$(wc -l < "$WORK/build-calls")" = 3 ] || fail "wrong ABI reused"
+MP13=0
+FIFTH=$(build_candidate mock vdr-test-qa unused) || fail "new recipe"
+[ "$FIFTH" != "$FOURTH" ] && [ "$(wc -l < "$WORK/build-calls")" = 4 ] || fail "wrong recipe reused"
+unset -f git pkg-config build
+unset QA_CACHE MP13 ABI
+echo "MP13_PACKAGE_REUSE=PASS"
+
 VVDEB=new-vv OSDDEB=new-osd OLD_VV=old-vv OLD_OSD=old-osd ACC=unused
 calls=()
 sudo(){
