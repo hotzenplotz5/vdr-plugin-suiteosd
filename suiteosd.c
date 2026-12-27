@@ -1623,7 +1623,7 @@ public:
     // Call only with an authorized candidate/reference; join identical
     // cacheable artwork requests in the existing worker-owned raster cache.
     template<class Decode>
-    suiteosd::Artwork movieArtwork(suiteosd::CoreAdminClient &client,
+    suiteosd::Artwork candidateArtwork(suiteosd::CoreAdminClient &client,
         const suiteosd::CoreMetadataCandidate &movie,const char *variant,
         int w,int h,unsigned long profile,ArtworkEpoch epoch,int &http,Decode decode){
         const auto scope=client.artworkCredentialScope();
@@ -1637,7 +1637,7 @@ public:
             suiteosd::homeTrace(suiteosd::VideoArtworkTrace(variant,false));
             std::string bytes;int maxAge=0;
             const auto began=Clock::now();
-            const auto status=client.publicMovieCandidateArtwork("default",movie,bytes,&maxAge);
+            const auto status=client.publicCandidateArtwork("default",movie,bytes,&maxAge);
             http=status.http;
             if(!status.ok){
                 if((http==401||http==403)&&current())denyMovieArtwork(epoch);
@@ -2081,12 +2081,7 @@ private:
                     request.command=1;
                     request.value=fromStart?-1:0;
 
-                    std::string playbackTitle=suiteosd::VideoDisplayTitle(entry);
-
-                    if(const auto *movie=resolvedVideo(entry)){
-                        if(!movie->title.empty())
-                            playbackTitle=movie->title;
-                    }
+                    std::string playbackTitle=videoDisplayTitle(entry);
 
                     size_t titleLength=std::min(
                         playbackTitle.size(),
@@ -2551,7 +2546,14 @@ private:
         suiteosd::CoreMovieResolution result;
         suiteosd::Artwork poster;
         int artworkHttp=0;
-        bool posterDeferred=false,localSeries=false;
+        bool posterDeferred=false,localSeries=false,localPoster=false,seriesPending=false;
+        bool seasonRequested=false;
+        std::string seriesEvidence;
+        suiteosd::CoreSeriesResolution seriesResult;
+        suiteosd::VideoSeriesLookup seriesLookup;
+        suiteosd::CoreMetadataCandidate seriesDisplay,seriesArtwork;
+        const suiteosd::CoreMetadataCandidate& display()const{return localSeries?seriesDisplay:result.movie;}
+        const suiteosd::CoreMetadataCandidate& artwork()const{return localSeries?seriesArtwork:result.movie;}
         std::uintptr_t posterSerial=0; // assigned on the OSD thread
         std::string credentialScope;
         bool ok=false;
@@ -2575,7 +2577,7 @@ private:
     std::string videoMetadataKey(
         const suiteosd::VideoEntry &entry) const
     {
-        return entry.inventoryKey;
+        return suiteosd::VideoMetadataIdentity(entry);
     }
 
     static constexpr size_t kVideoMetadataCacheLimit=24;
@@ -2828,7 +2830,7 @@ private:
         const auto key=videoMetadataKey(entry);
         const auto it=videoMetadataCache.find(key);
 
-        if(it==videoMetadataCache.end() || !videoMatchFresh(it->second) ||
+        if(it==videoMetadataCache.end() || it->second.localSeries || !videoMatchFresh(it->second) ||
            !it->second.ok ||
            it->second.result.status!="matched")
             return;
@@ -2901,7 +2903,7 @@ private:
 
                             try{
                                 int http=0;
-                                auto image=cache->movieArtwork(client,candidate,"portrait",
+                                auto image=cache->candidateArtwork(client,candidate,"portrait",
                                     portraitWidth,portraitHeight,profileRevision,cacheEpoch,http,
                                     [&](const std::string &bytes){
                                         return suiteosd::LoadArtworkBytes(bytes,portraitWidth,portraitHeight);
@@ -2977,7 +2979,7 @@ private:
 
         const auto it=videoMetadataCache.find(key);
 
-        if(it==videoMetadataCache.end() || !videoMatchFresh(it->second) ||
+        if(it==videoMetadataCache.end() || it->second.localSeries || !videoMatchFresh(it->second) ||
            !it->second.ok ||
            it->second.result.status!="matched")
             return;
@@ -3025,7 +3027,7 @@ private:
                        !client.setDeviceCredential(saved))
                         return read;
 
-                    read.image=cache->movieArtwork(client,movie,"backdrop",
+                    read.image=cache->candidateArtwork(client,movie,"backdrop",
                         backdropWidth,backdropHeight,profileRevision,cacheEpoch,read.http,
                         [&](const std::string &bytes){
                             auto image=suiteosd::LoadArtworkBytes(bytes,1024,576);
@@ -3141,9 +3143,9 @@ private:
                 const auto &read=cached->second;
                 const auto now=std::chrono::steady_clock::now();
                 const bool wantPoster=!videosActive||suiteosd::VideoPosterNeeded(videoGrid,videoDetails,i==videoSelected);
-                work=read.localSeries&&wantPoster&&read.posterDeferred?suiteosd::VideoMetadataWork::Resolve:
+                work=read.localSeries&&(read.seriesPending||(wantPoster&&read.posterDeferred))?suiteosd::VideoMetadataWork::Resolve:
                     suiteosd::NextVideoMetadataWork(read.ok,read.result.status=="matched",
-                    !read.result.movie.posterReference.empty(),read.poster.valid(),read.posterDeferred,
+                    !read.artwork().posterReference.empty(),read.poster.valid(),read.posterDeferred,
                     wantPoster,now-read.cachedAt,now-read.attemptedAt);
                 if(work==suiteosd::VideoMetadataWork::None)return;
             }else{
@@ -3185,13 +3187,34 @@ private:
             priorScope=previous->second.credentialScope;
             priorTime=previous->second.cachedAt;
         }
+        // Reuse a still-current exact series/episode response across a group
+        // and its representative file, never by title or by series name alone.
+        const std::string evidence=entry.directory?entry.seriesEvidenceKey:entry.inventoryKey;
+        suiteosd::CoreSeriesResolution priorSeries;
+        suiteosd::VideoSeriesLookup priorLookup;
+        std::string seriesScope;
+        std::chrono::steady_clock::time_point seriesTime{};
+        bool priorSeasonRequested=false,priorLocalPoster=false,priorSeriesPending=false;
+        if(previous!=videoMetadataCache.end()&&previous->second.localSeries){
+            priorLocalPoster=previous->second.localPoster&&previous->second.poster.valid();
+            priorSeriesPending=previous->second.seriesPending;
+        }
+        for(const auto &[cacheKey,read]:videoMetadataCache){
+            (void)cacheKey;
+            if(!read.localSeries||read.seriesEvidence!=evidence||read.seriesResult.status!="matched"||
+               read.credentialScope.empty()||
+               (entry.seriesGroup==suiteosd::VideoSeriesGroup::Season&&!read.seasonRequested)||
+               std::chrono::steady_clock::now()-read.cachedAt>=std::chrono::minutes(30))continue;
+            priorSeries=read.seriesResult;priorLookup=read.seriesLookup;seriesScope=read.credentialScope;seriesTime=read.cachedAt;
+            priorSeasonRequested=read.seasonRequested;break;
+        }
         auto *cache=&nativeHome;
         task.key=key;
         task.generation=generation;
 
         task.job=suiteosd::dispatchAsync(
             "video_metadata_submit",
-            [entry,key,generation,origin,profile,cache,profileRevision,cacheEpoch,posterWidth,posterHeight,wantPoster,prior,priorScope,priorTime]{
+            [entry,key,generation,origin,profile,cache,profileRevision,cacheEpoch,posterWidth,posterHeight,wantPoster,prior,priorScope,priorTime,evidence,priorSeries,priorLookup,seriesScope,seriesTime,priorSeasonRequested,priorLocalPoster,priorSeriesPending]{
                 VideoMetadataRead read;
                 read.key=key;
                 read.generation=generation;read.profile=profileRevision;read.epoch=cacheEpoch;
@@ -3206,10 +3229,55 @@ private:
                         read.localSeries=true;read.ok=true;read.result.status="not_found";
                         read.cachedAt=std::chrono::steady_clock::now();
                         read.posterDeferred=!wantPoster;
+                        read.seriesEvidence=evidence;
+                        const auto query=suiteosd::VideoSeriesLookupFor(local);
+                        read.seriesLookup=query;
                         if(wantPoster&&!suiteosd::dispatchCancelled()){
-                            const auto bytes=suiteosd::ReadVideoSeriesArtwork(local);
-                            if(!bytes.empty())read.poster=suiteosd::LoadArtworkBytes(bytes,posterWidth,posterHeight);
+                            if(priorSeriesPending&&priorLocalPoster)read.localPoster=true;
+                            else{
+                                const auto bytes=suiteosd::ReadVideoSeriesArtwork(local);
+                                if(!bytes.empty())read.poster=suiteosd::LoadArtworkBytes(bytes,posterWidth,posterHeight);
+                                read.localPoster=read.poster.valid();
+                            }
                         }
+                        if(!query.valid())return read;
+                        // Let existing local cover pixels paint first. The same
+                        // bounded worker then enriches only this visible card.
+                        if(read.localPoster&&!priorLocalPoster&&!priorSeriesPending&&priorSeries.status.empty()){
+                            read.seriesPending=true;
+                            return read;
+                        }
+                        suiteosd::CoreAdminClient client(origin);
+                        suiteosd::DeviceCredential saved;
+                        if(!suiteosd::loadDeviceProfile(profile,origin,saved)||!client.setDeviceCredential(saved))
+                            return read;
+                        if(!cache->privateArtwork.current(cacheEpoch)||profileRevision!=gProfileRevision.load()||
+                           suiteosd::dispatchCancelled())return read;
+                        read.credentialScope=client.artworkCredentialScope();
+                        const bool season=local.seriesGroup==suiteosd::VideoSeriesGroup::Season;
+                        if(!seriesScope.empty()&&seriesScope==read.credentialScope&&priorSeries.status=="matched"&&priorLookup==query){
+                            read.seriesResult=priorSeries;read.cachedAt=seriesTime;
+                            read.seasonRequested=priorSeasonRequested;
+                        }else{
+                            read.seasonRequested=season;
+                            const auto status=client.publicResolveEpisode("default",query.title,query.season,query.episode,
+                                query.year,query.episodeTitle,season,read.seriesResult);
+                            if((status.http==401||status.http==403)&&profileRevision==gProfileRevision.load())
+                                cache->denyMovieArtwork(cacheEpoch);
+                            read.ok=status.ok;
+                            if(!cache->privateArtwork.current(cacheEpoch)||!read.ok)return read;
+                            cache->privateArtwork.authorized(cacheEpoch);
+                        }
+                        read.result.status=read.seriesResult.status;
+                        if(read.result.status!="matched")return read;
+                        const auto &match=read.seriesResult;
+                        read.seriesDisplay=local.seriesGroup==suiteosd::VideoSeriesGroup::Series?match.series:
+                            season?match.season:match.episode;
+                        read.seriesArtwork=!read.seriesDisplay.posterReference.empty()?read.seriesDisplay:match.series;
+                        if(wantPoster&&!read.localPoster&&!read.seriesArtwork.posterReference.empty())
+                            read.poster=cache->candidateArtwork(client,read.seriesArtwork,"poster",posterWidth,
+                                posterHeight,profileRevision,cacheEpoch,read.artworkHttp,
+                                [&](const std::string &bytes){return suiteosd::LoadArtworkBytes(bytes,posterWidth,posterHeight);});
                         return read;
                     }
                     suiteosd::CoreAdminClient client(origin);
@@ -3250,7 +3318,7 @@ private:
                         }
 
                         try{
-                        read.poster=cache->movieArtwork(client,read.result.movie,"poster",
+                        read.poster=cache->candidateArtwork(client,read.result.movie,"poster",
                             posterWidth,posterHeight,profileRevision,cacheEpoch,read.artworkHttp,
                             [&](const std::string &bytes){
                                 return suiteosd::LoadArtworkBytes(bytes,posterWidth,posterHeight);
@@ -3309,20 +3377,29 @@ private:
                         auto &previous=old->second;
                         const bool sameScope=!read.credentialScope.empty()&&
                             read.credentialScope==previous.credentialScope;
-                        if(!read.ok&&previous.ok&&sameScope){
+                        if(!read.ok&&previous.ok&&sameScope&&!previous.seriesPending){
                             // A transient refresh failure must not blank a still
                             // authorized view. The retry clock is independent.
                             previous.attemptedAt=read.attemptedAt;
                             continue;
                         }
-                        const auto &a=previous.result.movie;
-                        const auto &b=read.result.movie;
+                        const auto &a=previous.display();
+                        const auto &b=read.display();
                         const bool oldMatch=previous.ok&&previous.result.status=="matched";
                         const bool newMatch=read.ok&&read.result.status=="matched";
                         const bool sameMovie=sameScope&&oldMatch&&newMatch&&
                             a.externalNamespace==b.externalNamespace&&a.externalId==b.externalId;
-                        const bool samePoster=sameMovie&&a.posterReference==b.posterReference;
-                        if(samePoster&&previous.poster.valid()&&!read.poster.valid()){
+                        const auto &pa=previous.artwork(),&pb=read.artwork();
+                        const bool samePoster=sameMovie&&pa.externalNamespace==pb.externalNamespace&&
+                            pa.externalId==pb.externalId&&pa.posterReference==pb.posterReference;
+                        if(read.localSeries&&read.localPoster&&!read.poster.valid()&&previous.localPoster){
+                            read.poster=std::move(previous.poster);
+                            read.posterSerial=previous.posterSerial;
+                            read.posterDeferred=false;
+                            paint=oldMatch!=newMatch||a.title!=b.title||a.overview!=b.overview||
+                                a.releaseDate!=b.releaseDate;
+                        }else
+                        if(samePoster&&previous.localPoster==read.localPoster&&previous.poster.valid()&&!read.poster.valid()){
                             // Same newly confirmed reference: keep the current
                             // visible raster on a failed or deferred fetch.
                             read.poster=std::move(previous.poster);
@@ -3334,7 +3411,7 @@ private:
                         }else{
                             const bool sameRaster=previous.poster.width==read.poster.width&&
                                 previous.poster.height==read.poster.height&&previous.poster.argb==read.poster.argb;
-                            if(samePoster&&sameRaster)read.posterSerial=previous.posterSerial;
+                            if((samePoster||(read.localPoster&&previous.localPoster))&&sameRaster)read.posterSerial=previous.posterSerial;
                             paint=oldMatch!=newMatch||
                                 (oldMatch&&newMatch&&(!sameMovie||a.title!=b.title||
                                 a.originalTitle!=b.originalTitle||a.overview!=b.overview||
@@ -3380,11 +3457,33 @@ private:
         const auto it=videoMetadataCache.find(
             videoMetadataKey(entry));
 
-        if(it==videoMetadataCache.end() || !it->second.ok ||
+        if(it==videoMetadataCache.end() || it->second.localSeries || !it->second.ok ||
            it->second.result.status!="matched")
             return nullptr;
 
         return &it->second.result.movie;
+    }
+
+    const suiteosd::CoreMetadataCandidate *resolvedSeriesVideo(const suiteosd::VideoEntry &entry)const{
+        const auto it=videoMetadataCache.find(videoMetadataKey(entry));
+        if(it==videoMetadataCache.end()||!it->second.localSeries||!it->second.ok||
+           it->second.result.status!="matched"||it->second.seriesDisplay.title.empty())return nullptr;
+        return &it->second.seriesDisplay;
+    }
+    std::string videoDisplayTitle(const suiteosd::VideoEntry &entry,bool inSeries=false)const{
+        if(const auto *movie=resolvedVideo(entry))return movie->title;
+        if(const auto *episode=resolvedSeriesVideo(entry)){
+            if(entry.seriesGroup==suiteosd::VideoSeriesGroup::Series)return episode->title;
+            if(entry.seriesGroup==suiteosd::VideoSeriesGroup::Season)return entry.title;
+            auto identity=entry.episode;
+            if(!identity.groupable()){
+                const auto &lookup=videoMetadataCache.at(videoMetadataKey(entry)).seriesLookup;
+                identity={true,lookup.title,lookup.episodeTitle,"resolved",lookup.season,lookup.episode};
+            }
+            const auto code=suiteosd::VideoEpisodeLabel(identity);
+            if(!code.empty())return (inSeries?std::string{}:identity.seriesTitle+" · ")+code+" · "+episode->title;
+        }
+        return suiteosd::VideoDisplayTitle(entry,inSeries);
     }
 
     const suiteosd::Artwork *videoPoster(
@@ -3639,7 +3738,7 @@ private:
 
         suiteosd::DetailMetadata detail;
 
-        detail.title=suiteosd::VideoDisplayTitle(entry);
+        detail.title=videoDisplayTitle(entry);
         if(entry.episode.groupable())detail.originalTitle=entry.episode.seriesTitle;
 
         if(entry.metadata.year>0)
@@ -3655,6 +3754,11 @@ private:
 
             if(!movie->releaseDate.empty())
                 detail.release=movie->releaseDate;
+        }
+
+        if(const auto *episode=resolvedSeriesVideo(entry)){
+            detail.overview=episode->overview;
+            if(!episode->releaseDate.empty())detail.release=episode->releaseDate;
         }
 
         std::map<std::string,suiteosd::Artwork> emptyPortraits;
@@ -3682,7 +3786,9 @@ private:
                     detail,std::move(credit));
             }
         }else{
-            detail.loading=true;
+            const auto read=videoMetadataCache.find(videoMetadataKey(entry));
+            detail.loading=read==videoMetadataCache.end()||
+                (!read->second.localSeries||read->second.seriesPending);
         }
 
         videoCastNav.Reconcile(
@@ -3824,13 +3930,7 @@ private:
             suiteosd::homeTrace("video_grid_cell");
             const auto &metadata=entry.metadata;
 
-            std::string displayTitle=suiteosd::VideoDisplayTitle(entry,videoQuery.seriesView);
-
-
-            if(const auto *movie=resolvedVideo(entry)){
-                if(!movie->title.empty())
-                    displayTitle=movie->title;
-            }
+            std::string displayTitle=videoDisplayTitle(entry,videoQuery.seriesView);
 
             std::string facts;
 
@@ -3918,13 +4018,7 @@ private:
             const auto &entry=videoEntries[index];
                 const auto &metadata=entry.metadata;
 
-                std::string displayTitle=suiteosd::VideoDisplayTitle(entry,videoQuery.seriesView);
-
-
-                if(const auto *movie=resolvedVideo(entry)){
-                    if(!movie->title.empty())
-                        displayTitle=movie->title;
-                }
+                std::string displayTitle=videoDisplayTitle(entry,videoQuery.seriesView);
 
                 std::string facts;
 
@@ -8052,7 +8146,7 @@ private:
         const auto *card=p?nullptr:focusedCoreCard();
         std::string title,facts;
         const auto *local=homeCollections.empty()?homeLocalEntry(nav.section,nav.card[nav.section]):nullptr;
-        if(local){const auto *movie=resolvedVideo(*local);title=movie&&!movie->title.empty()?movie->title:local->metadata.title;facts="Videothek · Lokal";}
+        if(local){title=videoDisplayTitle(*local);facts="Videothek · Lokal";}
         else if(p){
             title=p->title;facts=p->channel+" · "+p->time;
         }else if(card){
@@ -11076,9 +11170,8 @@ private:
     }
     void drawHomeLocalVideoCard(const suiteosd::VideoEntry &entry,int x,int top,bool focus){
         drawVideoCardArtwork(entry,x,top,focus,true);
-        const auto *movie=resolvedVideo(entry);
         const auto position=videoBookmarks.position(entry);
-        const auto title=movie&&!movie->title.empty()?movie->title:entry.metadata.title.empty()?entry.title:entry.metadata.title;
+        const auto title=videoDisplayTitle(entry);
         portraitTitle(x,top,title,position.position>0?position.label():"Videothek · Lokal");
         if(position.position>0&&position.duration>0)playbackMeter(x+8,top+HL::cardHeight-8,HL::cardWidth-16,position.position,position.duration);
         if(traceRailDrawing)traceRailDrawing->record(true,videoPoster(entry)!=nullptr);

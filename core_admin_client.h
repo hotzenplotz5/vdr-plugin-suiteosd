@@ -99,6 +99,11 @@ struct CoreMovieResolution {
     std::vector<CoreMovieCastMember> cast;
 };
 
+struct CoreSeriesResolution {
+    std::string status;
+    CoreMetadataCandidate series,episode,season;
+};
+
 struct CoreMetadataPage {
     std::vector<CoreMetadataCandidate> candidates;
     bool truncated=false;
@@ -316,6 +321,12 @@ public:
                                   int limit, int offset, CoreGlobalSearch &results,
                                   bool requirePersonProjection=true);
     CoreStatus publicManualMetadata(const CoreSearchRecording &row,CoreManualMetadata &state);
+    CoreStatus publicCandidateArtwork(
+        const std::string &backend,const CoreMetadataCandidate &candidate,
+        std::string &bytes,int *privateMaxAge=nullptr);
+    CoreStatus publicResolveEpisode(const std::string &backend,const std::string &title,
+        int season,int episode,int year,const std::string &episodeTitle,
+        bool includeSeason,CoreSeriesResolution &result);
     CoreStatus publicMovieCandidateArtwork(
         const std::string &backend,
         const CoreMetadataCandidate &movie,

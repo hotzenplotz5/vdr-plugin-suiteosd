@@ -984,6 +984,60 @@ int main() {
         assert(client.publicResolveMovie("default","Film",0,result).ok&&!result.movie.facetsAvailable);
         mock.join();
     }
+    {
+        const int fd=socket(AF_INET,SOCK_STREAM,0);assert(fd>=0);
+        sockaddr_in addr{};addr.sin_family=AF_INET;addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+        assert(bind(fd,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))==0);
+        assert(listen(fd,4)==0);
+        socklen_t len=sizeof(addr);assert(getsockname(fd,reinterpret_cast<sockaddr*>(&addr),&len)==0);
+        const std::string origin="http://127.0.0.1:"+std::to_string(ntohs(addr.sin_port));
+        const std::string series=R"({"kind":"series","providerId":"tmdb","externalNamespace":"tv","externalId":"42","title":"Example","posterReference":"/series.jpg"})";
+        const std::string episode=R"({"kind":"episode","providerId":"tmdb","externalNamespace":"tv-episode","externalId":"123","parentExternalId":"42","title":"Second","overview":"Synopsis","seasonNumber":1,"episodeNumber":2,"posterReference":"/still.jpg"})";
+        const std::string season=R"({"kind":"season","providerId":"tmdb","externalNamespace":"tv-season","externalId":"77","parentExternalId":"42","title":"Staffel 1","seasonNumber":1,"posterReference":"/season.jpg"})";
+        const auto matched=[&](std::string ep,std::string se){
+            return std::string("{\"status\":\"matched\",\"mediaType\":\"episode\",\"series\":")+series+
+                ",\"episode\":"+ep+(se.empty()?"":",\"season\":"+se)+"}";
+        };
+        std::thread mock([&]{
+            for(int i=0;i<6;++i){
+                const int conn=accept(fd,nullptr,nullptr);assert(conn>=0);
+                const auto req=readRequest(conn);
+                if(i==5){
+                    assert(req.method=="GET"&&req.path.find("/api/v1/backends/default/metadata/artwork?externalNamespace=tv-season&externalId=77&posterReference=")==0);
+                    answer(conn,"season-cover");
+                }else{
+                    assert(req.method=="POST"&&req.path=="/api/v1/backends/default/metadata/resolve");
+                    assert(req.body.find("\"kind\":\"series\"")!=std::string::npos);
+                    assert(req.body.find("\"seasonNumber\":1")!=std::string::npos&&req.body.find("\"episodeNumber\":2")!=std::string::npos);
+                    assert(req.body.find("\"year\":2021")!=std::string::npos);
+                    assert(req.body.find("\"episodeTitle\":\"Second\"")!=std::string::npos);
+                    assert((req.body.find("\"includeSeason\":1")!=std::string::npos)==(i!=4));
+                    if(i==0)answer(conn,matched(episode,season));
+                    else if(i==1)answer(conn,matched(episode,"")); // older core
+                    else if(i==2){auto wrong=episode;wrong.replace(wrong.find("parentExternalId\":\"42"),std::string("parentExternalId\":\"42").size(),"parentExternalId\":\"99");answer(conn,matched(wrong,season));}
+                    else if(i==3){auto wrong=season;wrong.replace(wrong.find("seasonNumber\":1"),std::string("seasonNumber\":1").size(),"seasonNumber\":2");answer(conn,matched(episode,wrong));}
+                    else answer(conn,R"({"status":"ambiguous"})");
+                }
+                close(conn);
+            }
+            close(fd);
+        });
+        suiteosd::CoreAdminClient client(origin);assert(client.setDeviceCredential({origin,"dev","cred","secret"}));
+        suiteosd::CoreSeriesResolution result;
+        const auto resolve=[&](bool wantSeason){return client.publicResolveEpisode("default","Example",1,2,2021,"Second",wantSeason,result);};
+        assert(resolve(true).ok&&result.status=="matched"&&result.series.externalId=="42"&&result.episode.overview=="Synopsis"&&result.season.externalId=="77");
+        const auto exactSeason=result.season;
+        assert(resolve(true).ok&&result.episode.externalId=="123"&&result.season.externalId.empty());
+        assert(!resolve(true).ok&&result.series.externalId.empty());
+        assert(resolve(true).ok&&result.season.externalId.empty()&&result.status=="matched");
+        assert(resolve(false).ok&&result.status=="ambiguous"&&result.episode.externalId.empty());
+        std::string bytes;
+        auto invalid=exactSeason;invalid.externalNamespace="movie";
+        assert(!client.publicCandidateArtwork("default",invalid,bytes).ok);
+        assert(!client.publicMovieCandidateArtwork("default",exactSeason,bytes).ok);
+        assert(client.publicCandidateArtwork("default",exactSeason,bytes).ok&&bytes=="season-cover");
+        mock.join();
+    }
     suiteosd::CoreAdminClient operatorConfigured("http://192.0.2.1:18080");
     assert(operatorConfigured.configured());
     suiteosd::CoreAdminClient allowed("https://suite.example.invalid");

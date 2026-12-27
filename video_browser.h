@@ -225,7 +225,37 @@ struct VideoEntry {
     VideoSeriesGroup seriesGroup=VideoSeriesGroup::None;
     std::size_t episodeCount=0;
     video_fs::path artworkFolder{};
+    std::string seriesEvidenceKey{};
 };
+// Group identity for navigation stays stable; online metadata follows the
+// exact representative episode (including replacement-file identity).
+inline std::string VideoMetadataIdentity(const VideoEntry& entry){
+    return entry.seriesGroup==VideoSeriesGroup::None?entry.inventoryKey:
+        entry.inventoryKey+std::string(1,'\0')+entry.seriesEvidenceKey;
+}
+struct VideoSeriesLookup {
+    std::string title,episodeTitle;
+    int year=0,season=0,episode=0;
+    bool valid()const{return title.size()>=2&&title.size()<=160&&season>0&&episode>0;}
+    bool operator==(const VideoSeriesLookup& other)const{
+        return title==other.title&&episodeTitle==other.episodeTitle&&year==other.year&&season==other.season&&episode==other.episode;
+    }
+};
+inline VideoSeriesLookup VideoSeriesLookupFor(const VideoEntry& entry){
+    if(!entry.episode.groupable())return {};
+    VideoSeriesLookup result{entry.episode.seriesTitle,entry.episode.title,0,
+        entry.episode.season,entry.episode.number};
+    // Only an explicit year in the series title is a series-start year.
+    // The video's own trailing release year can be the episode's air year.
+    static const std::regex yearSuffix(R"([ ]+\(([12][0-9]{3})\)$)");
+    std::smatch m;
+    if(std::regex_search(result.title,m,yearSuffix)){
+        const int year=VideoEpisodeNumber(m[1].str(),2100);
+        if(year>=1888){result.year=year;result.title.erase(m.position());}
+    }
+    if(result.episodeTitle.size()>512)result.episodeTitle.clear();
+    return result;
+}
 inline bool VideoMetadataEligible(const VideoEntry& entry){
     return !entry.directory||entry.seriesGroup!=VideoSeriesGroup::None;
 }
@@ -497,6 +527,7 @@ inline std::vector<VideoEntry> ProjectVideoLibrary(const std::vector<VideoEntry>
                 group.title=series?e.episode.seriesTitle:"Staffel "+std::to_string(e.episode.season);
                 group.inventoryKey=key;
                 group.episode=e.episode;
+                group.seriesEvidenceKey=e.inventoryKey;
                 group.artworkFolder=e.path.parent_path();
                 group.episodeCount=1;
                 groups.emplace(key,result.size());
@@ -710,7 +741,7 @@ struct VideoPlaybackReturnKey {
 inline bool VideoGridNeedsPaint(const VideoEntry &entry,
     const std::set<std::string> *changed)
 {
-    return !changed || (VideoMetadataEligible(entry) && changed->count(entry.inventoryKey) != 0);
+    return !changed || (VideoMetadataEligible(entry) && changed->count(VideoMetadataIdentity(entry)) != 0);
 }
 
 inline bool IsVideoFile(const video_fs::path &path)
