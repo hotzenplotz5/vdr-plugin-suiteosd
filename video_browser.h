@@ -259,8 +259,16 @@ inline VideoSeriesLookup VideoSeriesLookupFor(const VideoEntry& entry){
     if(result.episodeTitle.size()>512)result.episodeTitle.clear();
     return result;
 }
+inline bool IsVideoPlaylist(const video_fs::path &path){
+    auto ext=path.extension().string();
+    for(char &c:ext)c=char(std::tolower(static_cast<unsigned char>(c)));
+    return ext==".m3u"||ext==".m3u8";
+}
+inline bool VideoPlaylistEntry(const VideoEntry &entry){
+    return !entry.directory&&IsVideoPlaylist(entry.path);
+}
 inline bool VideoMetadataEligible(const VideoEntry& entry){
-    return !entry.directory||entry.seriesGroup!=VideoSeriesGroup::None;
+    return (!entry.directory&&!VideoPlaylistEntry(entry))||entry.seriesGroup!=VideoSeriesGroup::None;
 }
 // Existing local artwork only, with the same bounded/no-symlink read policy
 // as sidecar NFOs. No external URL, image generation or recursive search.
@@ -305,6 +313,7 @@ inline std::string ReadVideoSeriesArtwork(const VideoEntry& entry){
 }
 inline std::string VideoDisplayTitle(const VideoEntry& entry,bool inSeries=false){
     if(entry.directory)return entry.title;
+    if(VideoPlaylistEntry(entry))return entry.path.stem().string();
     const auto label=VideoEpisodeLabel(entry.episode);
     if(!label.empty())return (inSeries?std::string{}:entry.episode.seriesTitle+" · ")+label+(entry.episode.title.empty()?std::string{}:" · "+entry.episode.title);
     return entry.metadata.title.empty()?entry.title:entry.metadata.title;
@@ -447,7 +456,7 @@ inline void ParseVideoNfo(std::string_view xml,VideoEntry &entry){
     }
 }
 inline void ReadVideoNfo(VideoEntry &entry){
-    if(entry.directory)return;
+    if(entry.directory||VideoPlaylistEntry(entry))return;
     auto path=entry.path;path.replace_extension(".nfo");
     const int fd=::open(path.c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
     if(fd<0)return;
@@ -516,6 +525,7 @@ inline std::vector<VideoEntry> ProjectVideoLibrary(const std::vector<VideoEntry>
            (query.season>=0&&e.episode.season!=query.season)))continue;
         // Directory navigation remains available even when no movie matches.
         if(!e.directory){
+            if(VideoPlaylistEntry(e)&&query.filtered())continue;
             if(!query.genre.empty()&&std::find(VideoGenres(e).begin(),VideoGenres(e).end(),query.genre)==VideoGenres(e).end())continue;
             if(!query.collection.empty()&&VideoCollection(e)!=query.collection)continue;
             if(!query.language.empty()&&e.metadata.language!=query.language)continue;
@@ -567,7 +577,7 @@ struct VideoLibraryFacets {
 inline VideoLibraryFacets VideoFacets(const std::vector<VideoEntry> &entries){
     std::set<std::string> genres,collections,languages;
     std::set<int,std::greater<int>> years;
-    for(const auto &e:entries)if(!e.directory){
+    for(const auto &e:entries)if(!e.directory&&!VideoPlaylistEntry(e)){
         genres.insert(VideoGenres(e).begin(),VideoGenres(e).end());
         if(!VideoCollection(e).empty())collections.insert(VideoCollection(e));
         if(!e.metadata.language.empty())languages.insert(e.metadata.language);
@@ -661,7 +671,7 @@ public:
         return changed;
     }
     VideoPosition position(const VideoEntry &entry)const{
-        if(!available_ || entry.directory || entry.inventoryKey.empty())return {};
+        if(!available_ || entry.directory || VideoPlaylistEntry(entry) || entry.inventoryKey.empty())return {};
         for(uint32_t i=0;i<value.count;++i){
             const auto &b=value.entries[i];
             const auto length=strnlen(b.uri,sizeof(b.uri));
@@ -689,8 +699,9 @@ struct VideoPlaybackActions {
     const char *primary="";
     bool restart=false,info=false;
 };
-inline VideoPlaybackActions VideoPlaybackActionsFor(bool directory,bool resume){
+inline VideoPlaybackActions VideoPlaybackActionsFor(bool directory,bool resume,bool playlist=false){
     if(directory)return {"OK: Öffnen",false,false};
+    if(playlist)return {"OK: Abspielen",true,false};
     return {resume?"OK: Fortsetzen":"OK: Abspielen",resume,true};
 }
 
@@ -772,6 +783,8 @@ inline bool IsVideoFile(const video_fs::path &path)
            ext == ".mpeg" ||
            ext == ".wmv";
 }
+
+inline bool IsVideoPlayableFile(const video_fs::path &path){return IsVideoFile(path)||IsVideoPlaylist(path);}
 
 class VideoBrowser {
 private:
@@ -881,12 +894,12 @@ public:
             if(!name.empty() && name.front() != '.' &&
                ::lstat(path.c_str(), &st) == 0) {
                 const bool dir = S_ISDIR(st.st_mode);
-                if(dir || (S_ISREG(st.st_mode) && IsVideoFile(path))) {
+                if(dir || (S_ISREG(st.st_mode) && IsVideoPlayableFile(path))) {
                     VideoEntry entry{path, name, dir};
 
                     if(!dir) {
-                        entry.metadata = ParseVideoMetadata(path);
-                        entry.episode=ParseVideoEpisodeName(path,entry.metadata.title);
+                        if(VideoPlaylistEntry(entry))entry.metadata.title=path.stem().string();
+                        else {entry.metadata=ParseVideoMetadata(path);entry.episode=ParseVideoEpisodeName(path,entry.metadata.title);}
                         entry.inventoryKey = VideoInventoryKey(path,st);
                         entry.modified=st.st_mtim.tv_sec;
                     }
@@ -913,7 +926,7 @@ public:
     // Exact local identity, also for a nested Home card. No symlink, hidden
     // path component, escape or non-video file is accepted.
     bool InspectVideo(const video_fs::path &path,VideoEntry &entry)const{
-        if(!path.is_absolute()||!contained(path)||!IsVideoFile(path))return false;
+        if(!path.is_absolute()||!contained(path)||!IsVideoPlayableFile(path))return false;
         const auto relative=path.lexically_relative(root_);
         for(const auto &part:relative){
             const auto name=part.native();
@@ -924,9 +937,10 @@ public:
         if(ec||resolved!=path)return false;
         struct stat st{};
         if(::lstat(path.c_str(),&st)!=0||!S_ISREG(st.st_mode))return false;
-        entry={path,path.filename().string(),false,ParseVideoMetadata(path),VideoInventoryKey(path,st)};
+        entry={path,path.filename().string(),false,{},VideoInventoryKey(path,st)};
         entry.modified=st.st_mtim.tv_sec;
-        entry.episode=ParseVideoEpisodeName(path,entry.metadata.title);
+        if(VideoPlaylistEntry(entry))entry.metadata.title=path.stem().string();
+        else {entry.metadata=ParseVideoMetadata(path);entry.episode=ParseVideoEpisodeName(path,entry.metadata.title);}
         return true;
     }
     // Explicit subtree view: a single worker-side traversal, no artwork or
@@ -947,7 +961,7 @@ public:
                 it.disable_recursion_pending();
             }else if(::lstat(path.c_str(),&st)==0){
                 if(S_ISLNK(st.st_mode))it.disable_recursion_pending();
-                else if(S_ISREG(st.st_mode)&&IsVideoFile(path)){
+                else if(S_ISREG(st.st_mode)&&IsVideoPlayableFile(path)){
                     VideoEntry entry;
                     if(InspectVideo(path,entry))result.push_back(std::move(entry));
                 }
@@ -970,7 +984,7 @@ public:
 
         if(entry.directory ||
            entry.path.parent_path() != current_ ||
-           !IsVideoFile(entry.path))
+           !IsVideoPlayableFile(entry.path))
             return false;
 
         std::error_code ec;
@@ -1091,7 +1105,7 @@ inline VideoHomeProjection ReadVideoHome(const video_fs::path &source,
     std::set<std::string> seen;
     for(const auto &path:bookmarks.paths()){
         VideoEntry entry;
-        if(browser.InspectVideo(path,entry)&&bookmarks.position(entry).position>0&&
+        if(IsVideoFile(path)&&browser.InspectVideo(path,entry)&&bookmarks.position(entry).position>0&&
            seen.insert(entry.inventoryKey).second)out.resume.push_back(std::move(entry));
     }
     struct Candidate{video_fs::path path;std::int64_t sec,nsec;};

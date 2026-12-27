@@ -2202,7 +2202,7 @@ private:
         if(!videoOnlineActive||!videoFilterOpen||!videoFacetsReady||videoOnlineJob.valid())return;
         while(videoOnlineCursor<videoInventory.size()){
             const auto& e=videoInventory[videoOnlineCursor++];
-            if(e.directory||e.episode.known||e.metadata.title.empty()||nativeHome.videoFacetMemory.get(e.inventoryKey)||
+            if(!suiteosd::VideoMetadataEligible(e)||e.directory||e.episode.known||e.metadata.title.empty()||nativeHome.videoFacetMemory.get(e.inventoryKey)||
                (!e.genres.empty()&&!e.collection.empty()))continue;
             const auto generation=videoGeneration,revision=gProfileRevision.load();
             const auto epoch=nativeHome.privateArtwork.epoch();
@@ -3460,7 +3460,7 @@ private:
     const suiteosd::CoreMetadataCandidate *resolvedVideo(
         const suiteosd::VideoEntry &entry) const
     {
-        if(entry.directory||entry.episode.known)
+        if(!suiteosd::VideoMetadataEligible(entry)||entry.directory||entry.episode.known)
             return nullptr;
 
         const auto it=videoMetadataCache.find(
@@ -3878,6 +3878,7 @@ private:
             cinemaProgress(x,y,width,int(100*std::clamp(position/duration,0.0,1.0)));
     }
     suiteosd::VideoPosition videoEntryPosition(const suiteosd::VideoEntry &entry)const{
+        if(suiteosd::VideoPlaylistEntry(entry))return {};
         if(videoBookmarks.available())return videoBookmarks.position(entry);
         // Older providers only announce the last return; an SSE reconnect is not
         // a native bookmark mutation. Keep the actual profile and file fence.
@@ -3887,7 +3888,7 @@ private:
     suiteosd::VideoPlaybackActions videoPlaybackActions()const{
         if(videoSelected<0 || videoSelected>=int(videoEntries.size()) || videoLoading)return {};
         const auto &entry=videoEntries[videoSelected];
-        return suiteosd::VideoPlaybackActionsFor(entry.directory,videoEntryPosition(entry).position>0);
+        return suiteosd::VideoPlaybackActionsFor(entry.directory,videoEntryPosition(entry).position>0,suiteosd::VideoPlaylistEntry(entry));
     }
     void drawVideoColorAction(int x,int y,tColor color,const char *label,int w){
         fill(x,y+6,x+46,y+26,color);
@@ -3911,7 +3912,9 @@ private:
         const auto *poster=videoPoster(entry);
         if(!poster){
             drawCinemaImage(frame.image,frame.x,frame.y);
-            if(entry.directory){
+            if(suiteosd::VideoPlaylistEntry(entry)){
+                printFit(x+VL::inset,y+VL::posterHeight/2,"Wiedergabeliste",fontBody,kMuted,VL::width-2*VL::inset);
+            }else if(entry.directory){
                 const char* type=entry.seriesGroup==suiteosd::VideoSeriesGroup::Series?"Serie":
                     entry.seriesGroup==suiteosd::VideoSeriesGroup::Season?"Staffel":"Ordner";
                 printFit(x+VL::inset,y+VL::posterHeight/2,type,fontLarge,kMuted,VL::width-2*VL::inset);
@@ -3976,7 +3979,7 @@ private:
                 fontBody,kText,VL::width-2*VL::inset);
             printFit(x+VL::inset,y+VL::timeY,
                 entry.seriesGroup!=suiteosd::VideoSeriesGroup::None?std::to_string(entry.episodeCount)+" Folgen":
-                    entry.directory?"Öffnen":(facts.empty()?"Abspielen":facts),
+                    entry.directory?"Öffnen":suiteosd::VideoPlaylistEntry(entry)?"M3U · Abspielen":(facts.empty()?"Abspielen":facts),
                 fontSmall,kMuted,VL::width-2*VL::inset);
             if(position.position>0)
                 playbackMeter(x+VL::inset,y+VL::progressY,
@@ -4061,7 +4064,7 @@ private:
             printFit(62,y+12,
                 entry.seriesGroup==suiteosd::VideoSeriesGroup::Series?"[Serie]":
                     entry.seriesGroup==suiteosd::VideoSeriesGroup::Season?"[Staffel]":
-                    entry.directory?"[Ordner]":entry.episode.known?"[Folge]":"[Video]",
+                    entry.directory?"[Ordner]":suiteosd::VideoPlaylistEntry(entry)?"[Playlist]":entry.episode.known?"[Folge]":"[Video]",
                 fontSmall,kMuted,130);
 
 
@@ -4265,7 +4268,8 @@ private:
 
         if(base==kInfo && !videoLoading &&
            !videoEntries.empty() &&
-           !videoEntries[videoSelected].directory){
+           !videoEntries[videoSelected].directory &&
+           !suiteosd::VideoPlaylistEntry(videoEntries[videoSelected])){
 
             videoDetails=true;
             videoDetailOffset=0;
@@ -9973,8 +9977,8 @@ private:
                     if(!entry)continue;
                     title=resolvedVideo(*entry)||resolvedSeriesVideo(*entry)?videoDisplayTitle(*entry):suiteosd::VideoSearchTitle(*entry);
                     const auto position=videoBookmarks.position(*entry);
-                    info=entry->episode.known?"Serie":"Film";
-                    if(entry->metadata.year)info+=" · "+std::to_string(entry->metadata.year);
+                    info=suiteosd::VideoPlaylistEntry(*entry)?"Wiedergabeliste":entry->episode.known?"Serie":"Film";
+                    if(!suiteosd::VideoPlaylistEntry(*entry)&&entry->metadata.year)info+=" · "+std::to_string(entry->metadata.year);
                     if(position.position>0)info+=" · "+position.label();
                     const auto parent=entry->path.parent_path().lexically_relative(searchVideoSource);
                     if(!parent.empty()&&parent!="."&&*parent.begin()!="..")info+=" · "+parent.string();

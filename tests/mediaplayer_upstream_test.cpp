@@ -377,6 +377,37 @@ int main()
     assert(!nav.SelectPersonTab(suiteosd::SearchTab::Videos));
     nav.CycleTab();assert(nav.tab==suiteosd::SearchTab::Recordings);
     std::cout<<"MP11_LOCAL_GLOBAL_SEARCH=PASS\n";
+    // MP.12a: native playlist invocation, no provider film lookup or fake
+    // aggregate progress. Only the exact real playlist file is passed.
+    const auto list=root/"My S01E01 2026.M3U";
+    const auto hls=seriesRoot/"stream.m3u8";
+    std::ofstream(list)<<"#EXTM3U\n#EXTINF:42,Example\nhttps://example.invalid/vod/token/movie.mp4\n";
+    std::ofstream(hls)<<"#EXTM3U\n#EXT-X-VERSION:3\n";
+    fs::create_symlink(list,root/"linked.m3u");
+    std::ofstream(root/".hidden.m3u")<<"#EXTM3U";
+    assert(browser.Open(root));
+    suiteosd::VideoEntry listEntry;
+    assert(browser.InspectVideo(list,listEntry)&&suiteosd::VideoPlaylistEntry(listEntry));
+    assert(!suiteosd::VideoMetadataEligible(listEntry)&&!listEntry.episode.known&&listEntry.metadata.year==0);
+    assert(suiteosd::VideoDisplayTitle(listEntry)=="My S01E01 2026");
+    assert(!suiteosd::IsVideoFile(list)&&suiteosd::IsVideoPlayableFile(list));
+    assert(!browser.InspectVideo(root/"linked.m3u",listEntry));
+    assert(!browser.InspectVideo(root/".hidden.m3u",listEntry));
+    const auto matches=suiteosd::ReadVideoSearch(root,"my s01e01");
+    assert(matches.matches.size()==1&&suiteosd::VideoPlaylistEntry(matches.matches[0]));
+    assert(browser.SelectVideoParent(matches.matches[0])&&browser.PlaybackPath(matches.matches[0],uri)&&uri==list.string());
+    auto playlistActions=suiteosd::VideoPlaybackActionsFor(false,false,true);
+    assert(playlistActions.restart&&!playlistActions.info);
+    const auto playlistInventory=browser.SubtreeEntries();
+    assert(std::count_if(playlistInventory.begin(),playlistInventory.end(),suiteosd::VideoPlaylistEntry)==2);
+    suiteosd::VideoLibraryQuery seriesOnly;seriesOnly.seriesView=true;
+    const auto onlySeries=suiteosd::ProjectVideoLibrary(playlistInventory,seriesOnly,{});
+    assert(std::none_of(onlySeries.begin(),onlySeries.end(),suiteosd::VideoPlaylistEntry));
+    const auto playlistHome=suiteosd::ReadVideoHome(root,{});
+    assert(std::none_of(playlistHome.newest.begin(),playlistHome.newest.end(),suiteosd::VideoPlaylistEntry));
+    std::ofstream(list,std::ios::app)<<"new entry";
+    assert(!browser.SelectVideoParent(matches.matches[0]));
+    std::cout<<"MP12_NATIVE_PLAYLIST=PASS\n";
     std::cout<<"MP9_SUBTREE_PROVIDER_FACETS=PASS\n";
     std::cout<<"MP9_LOCAL_FILTER_SORT_COLLECTION=PASS\n";
     std::cout<<"MP7_UPSTREAM_API=PASS\n";
