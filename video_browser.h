@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <functional>
+#include <tuple>
 #include <regex>
 #include <string>
 #include <string_view>
@@ -226,6 +228,7 @@ struct VideoEntry {
     std::size_t episodeCount=0;
     video_fs::path artworkFolder{};
     std::string seriesEvidenceKey{};
+    std::string nfoTitle{},nfoOriginalTitle{};
 };
 // Group identity for navigation stays stable; online metadata follows the
 // exact representative episode (including replacement-file identity).
@@ -379,7 +382,7 @@ inline std::string VideoXmlText(std::string value){
     return value;
 }
 inline void ParseVideoNfo(std::string_view xml,VideoEntry &entry){
-    entry.genres.clear();entry.collection.clear();
+    entry.genres.clear();entry.collection.clear();entry.nfoTitle.clear();entry.nfoOriginalTitle.clear();
     if(xml.size()>128*1024||xml.find("<!DOCTYPE")!=std::string_view::npos||
        xml.find("<!ENTITY")!=std::string_view::npos)return;
     std::string clean(xml);
@@ -426,6 +429,10 @@ inline void ParseVideoNfo(std::string_view xml,VideoEntry &entry){
     const auto begin=xml.find("<movie>"),end=xml.rfind("</movie>");
     if(begin==std::string_view::npos||end==std::string_view::npos||end<begin)return;
     const auto film=xml.substr(begin+7,end-begin-7);
+    const auto titles=values(film,"<title>","</title>");
+    const auto originals=values(film,"<originaltitle>","</originaltitle>");
+    if(titles.size()==1)entry.nfoTitle=titles.front();
+    if(originals.size()==1)entry.nfoOriginalTitle=originals.front();
     static const CanonicalGenreRegistry registry;
     for(const auto &raw:values(film,"<genre>","</genre>")){
         const auto genre=registry.classify(raw);
@@ -924,7 +931,7 @@ public:
     }
     // Explicit subtree view: a single worker-side traversal, no artwork or
     // provider requests here. Hidden/symlink files remain excluded.
-    std::vector<VideoEntry> SubtreeEntries() const{
+    std::vector<VideoEntry> SubtreeEntries(const std::function<bool()> &cancel={}) const{
         std::vector<VideoEntry> result;
         if(current_.empty())return result;
         std::error_code ec;
@@ -932,6 +939,7 @@ public:
         if(ec||resolved!=current_||!contained(resolved))return result;
         video_fs::recursive_directory_iterator it(current_,video_fs::directory_options::skip_permission_denied,ec),end;
         while(!ec&&it!=end){
+            if(cancel&&cancel())return {};
             const auto path=it->path();
             const auto name=path.filename().native();
             struct stat st{};
@@ -987,6 +995,85 @@ public:
         return !uri.empty() && uri.size() < 4096;
     }
 };
+
+// A query-scoped projection of the native browser inventory; no persistent
+// search index, provider requests or additional playback identity.
+inline std::string FoldVideoSearch(std::string_view text){
+    std::string out;
+    for(std::size_t i=0;i<text.size();++i){
+        const unsigned char c=text[i];
+        if(c==0xc3&&i+1<text.size()){
+            const unsigned char next=text[i+1];
+            if(next==0x84||next==0x96||next==0x9c){
+                out+=char(c);out+=char(next+32);++i;continue;
+            }
+        }
+        if(text.substr(i,3)=="ẞ"){out+="ß";i+=2;continue;}
+        if(c<128&&(!std::isalnum(c))){if(!out.empty()&&out.back()!=' ')out+=' ';}
+        else out+=char(c>='A'&&c<='Z'?c+32:c);
+    }
+    if(!out.empty()&&out.back()==' ')out.pop_back();
+    return out;
+}
+inline std::vector<std::string> VideoSearchTerms(std::string_view query){
+    const auto folded=FoldVideoSearch(query);
+    std::vector<std::string> result;
+    for(std::size_t start=0;start<folded.size();){
+        const auto end=folded.find(' ',start);
+        result.push_back(folded.substr(start,end==std::string::npos?end:end-start));
+        if(end==std::string::npos)break;
+        start=end+1;
+    }
+    return result;
+}
+inline std::string VideoSearchTitle(const VideoEntry &entry){
+    return !entry.episode.known&&!entry.nfoTitle.empty()?entry.nfoTitle:VideoDisplayTitle(entry);
+}
+inline bool VideoSearchMatches(const VideoEntry &entry,const std::vector<std::string>& terms){
+    if(entry.directory||entry.inventoryKey.empty()||terms.empty())return false;
+    const auto searchable=FoldVideoSearch(VideoDisplayTitle(entry)+" "+entry.title+" "+entry.metadata.title+" "+
+        entry.nfoTitle+" "+entry.nfoOriginalTitle+" "+entry.episode.seriesTitle+" "+
+        entry.episode.title+" "+VideoEpisodeLabel(entry.episode)+" "+
+        (entry.metadata.year?std::to_string(entry.metadata.year):std::string{}));
+    return std::all_of(terms.begin(),terms.end(),[&](const auto &term){return searchable.find(term)!=std::string::npos;});
+}
+struct VideoSearchProjection {
+    std::vector<VideoEntry> matches;
+    bool available=false,cancelled=false;
+    int restoreIndex(std::string_view inventory)const{
+        if(inventory.empty())return -1;
+        const auto it=std::find_if(matches.begin(),matches.end(),[&](const auto &entry){return entry.inventoryKey==inventory;});
+        return it==matches.end()?-1:int(it-matches.begin());
+    }
+};
+inline VideoSearchProjection ReadVideoSearch(const video_fs::path &source,std::string_view query,
+    const std::function<bool()> &cancel={}){
+    VideoSearchProjection out;
+    const auto terms=VideoSearchTerms(query);
+    if(terms.empty()){out.available=true;return out;}
+    VideoBrowser browser;
+    if(!browser.Open(source))return out;
+    out.available=true;
+    auto entries=browser.SubtreeEntries(cancel);
+    const auto cancelled=[&]{return cancel&&cancel();};
+    for(auto &entry:entries){
+        if(cancelled()){out.matches.clear();out.cancelled=true;return out;}
+        ReadVideoNfo(entry);
+        if(VideoSearchMatches(entry,terms))out.matches.push_back(std::move(entry));
+    }
+    if(cancelled()){out.matches.clear();out.cancelled=true;return out;}
+    const auto sortTitle=[](const VideoEntry &e)->std::string_view{
+        if(e.episode.groupable())return e.episode.seriesTitle;
+        return e.nfoTitle.empty()?VideoSortTitle(e):std::string_view(e.nfoTitle);
+    };
+    std::sort(out.matches.begin(),out.matches.end(),[&](const auto &a,const auto &b){
+        const int cmp=CompareVideoTitle(sortTitle(a),sortTitle(b));
+        if(cmp)return cmp<0;
+        return std::tie(a.episode.seriesKey,a.episode.season,a.episode.number,a.inventoryKey)<
+               std::tie(b.episode.seriesKey,b.episode.season,b.episode.number,b.inventoryKey);
+    });
+    return out;
+}
 
 // Device-local projection only; it is neither a Core history nor a catalog.
 // Limit traversal and retained results independently. File mtime is explicitly

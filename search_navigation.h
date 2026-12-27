@@ -7,7 +7,7 @@
 #include <vector>
 namespace suiteosd {
 enum class SearchPage { Query, Login, Results, Recording, Event, PublicRecording };
-enum class SearchTab { Recordings, Epg, People };
+enum class SearchTab { Recordings, Epg, People, Videos };
 // The existing Core EPG projection preserves the native channel string,
 // decimal event ID and epoch seconds. Never match a title or channel number.
 template<class EventId>
@@ -101,14 +101,14 @@ struct SearchNavigation {
     // A named-person search has two domains even when one has no hits.
     // Switching domains must not open the keyboard or lose the query.
     bool SelectPersonTab(SearchTab target) {
-        if(!person||target==SearchTab::People||tab==target)return false;
+        if(!person||(target!=SearchTab::Recordings&&target!=SearchTab::Epg)||tab==target)return false;
         tab=target;page=SearchPage::Results;timerConfirm=false;detailTextOffset=0;
         offset=selected=0;
         return true;
     }
     void CycleTab() {
         if(person){SelectPersonTab(tab==SearchTab::Recordings?SearchTab::Epg:SearchTab::Recordings);return;}
-        tab = static_cast<SearchTab>((int(tab) + 1) % 3);
+        tab = static_cast<SearchTab>((int(tab) + 1) % 4);
         offset = selected = 0;
     }
     void NextPage() { offset += pageSize; selected = 0; }

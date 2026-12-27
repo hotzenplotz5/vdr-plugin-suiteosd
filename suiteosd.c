@@ -2036,6 +2036,9 @@ struct VideoBrowserReturn {
     int first=0;
     bool grid=true;
     int homeSection=-1;
+    bool fromSearch=false;
+    std::string searchQuery;
+    int searchOffset=0;
     suiteosd::VideoLibraryQuery query;
 };
 
@@ -2071,11 +2074,11 @@ private:
         return videoGrid ? 6 : 10;
     }
 
-    bool launchLocalVideo(const suiteosd::VideoEntry &entry,bool fromStart){
+    bool launchLocalVideo(const suiteosd::VideoEntry &entry,bool fromStart,const suiteosd::VideoBrowser *selectedBrowser=nullptr){
                 std::string uri;
 
-                auto playbackBrowser=videoBrowser;
-                if((!videoQuery.allFolders||playbackBrowser.SelectVideoParent(entry)) &&
+                auto playbackBrowser=selectedBrowser?*selectedBrowser:videoBrowser;
+                if((selectedBrowser||!videoQuery.allFolders||playbackBrowser.SelectVideoParent(entry)) &&
                    playbackBrowser.PlaybackPath(entry,uri)){
                     SuiteMediaPlayerV1 request;
                     request.command=1;
@@ -2114,7 +2117,7 @@ private:
                         videoBrowserReturn.pending=true;
                         videoBrowserReturn.source=videoDirectory();
                         videoBrowserReturn.directory=
-                            videoBrowser.Current();
+                            selectedBrowser?playbackBrowser.Current():videoBrowser.Current();
                         videoBrowserReturn.selected={entry.inventoryKey,gProfileRevision.load(),
                             nativeHome.progressScopeRevision()};
                         videoBrowserReturn.first=videoFirst;
@@ -2588,6 +2591,7 @@ private:
     }
     std::set<std::string> visibleVideoKeys()const{
         std::set<std::string> visible;
+        if(localVideoSearchActive()){for(const auto &entry:searchVideoDemand())visible.insert(videoMetadataKey(entry));return visible;}
         if(!videosActive){for(const auto &entry:homeVideoDemand())visible.insert(videoMetadataKey(entry));return visible;}
         for(int i=videoFirst;i<videoFirst+videoPageSize()&&i<int(videoEntries.size());++i)
             if(i>=0&&suiteosd::VideoMetadataEligible(videoEntries[i]))visible.insert(videoMetadataKey(videoEntries[i]));
@@ -3104,10 +3108,11 @@ private:
 
     void scheduleVideoMetadata()
     {
-        if(videosActive&&(videoLoading||videoFilterOpen))return;
-        if(!videosActive&&!homeVideoDashboard())return;
-        const auto demand=videosActive?std::vector<suiteosd::VideoEntry>{}:homeVideoDemand();
-        const auto &entries=videosActive?videoEntries:demand;
+        const bool localSearch=localVideoSearchActive();
+        if(!localSearch&&videosActive&&(videoLoading||videoFilterOpen))return;
+        if(!localSearch&&!videosActive&&!homeVideoDashboard())return;
+        const auto demand=localSearch?searchVideoDemand():videosActive?std::vector<suiteosd::VideoEntry>{}:homeVideoDemand();
+        const auto &entries=(!localSearch&&videosActive)?videoEntries:demand;
         if(entries.empty())return;
 
         for(auto &task:videoMetadataJobs){
@@ -3142,7 +3147,7 @@ private:
             if(cached!=videoMetadataCache.end()){
                 const auto &read=cached->second;
                 const auto now=std::chrono::steady_clock::now();
-                const bool wantPoster=!videosActive||suiteosd::VideoPosterNeeded(videoGrid,videoDetails,i==videoSelected);
+                const bool wantPoster=localSearch||!videosActive||suiteosd::VideoPosterNeeded(videoGrid,videoDetails,i==videoSelected);
                 work=read.localSeries&&(read.seriesPending||(wantPoster&&read.posterDeferred))?suiteosd::VideoMetadataWork::Resolve:
                     suiteosd::NextVideoMetadataWork(read.ok,read.result.status=="matched",
                     !read.artwork().posterReference.empty(),read.poster.valid(),read.posterDeferred,
@@ -3155,7 +3160,10 @@ private:
             candidate=i;
         };
 
-        if(videosActive){
+        if(localSearch){
+            consider(searchNav.selected-searchNav.First());
+            for(int i=0;i<int(entries.size());++i)consider(i);
+        }else if(videosActive){
             consider(videoSelected);
             for(int i=videoFirst;i<videoFirst+videoPageSize();++i)consider(i);
         }else for(int i=0;i<int(entries.size());++i)consider(i);
@@ -3176,7 +3184,7 @@ private:
 
         const auto profileRevision=videoMetadataScope.profile;
         const auto cacheEpoch=videoMetadataScope.artworkEpoch;
-        const bool wantPoster=!videosActive||suiteosd::VideoPosterNeeded(videoGrid,videoDetails,candidate==videoSelected);
+        const bool wantPoster=localSearch||!videosActive||suiteosd::VideoPosterNeeded(videoGrid,videoDetails,candidate==videoSelected);
         // Keep the title visible during promotion. No pixels or cast are copied.
         suiteosd::CoreMovieResolution prior;
         std::string priorScope;
@@ -3350,7 +3358,7 @@ private:
             try{
                 auto read=task.job.get();
 
-                if((videosActive||homeVideoDashboard()) &&
+                if((videosActive||homeVideoDashboard()||localVideoSearchActive()) &&
                    read.generation==videoGeneration&&read.profile==gProfileRevision.load()&&
                    nativeHome.privateArtwork.current(read.epoch)){
 
@@ -3436,6 +3444,7 @@ private:
 
         scheduleVideoMetadata();
         if(changed.empty())return;
+        if(localVideoSearchActive()){if(osd)draw();return;}
         if(!videosActive){homeDirtySections.insert(suiteosd::Navigation::kContinue);homeDirtySections.insert(suiteosd::Navigation::kVideoNew);if(homeAnimation.strip)homeAnimation.refreshAll=true;return;}
         if(syncVideoMetadataScope() || !osd || videoLoading || !videoGrid || videoDetails || videoFilterOpen || searchActive){
             draw();
@@ -3668,6 +3677,17 @@ private:
            !saved.selected.currentLocal(gProfileRevision.load()) ||
            saved.source!=videoDirectory())
             return;
+
+        if(saved.fromSearch){
+            openSearch();
+            searchNav.query=std::move(saved.searchQuery);
+            searchNav.tab=suiteosd::SearchTab::Videos;
+            searchNav.page=suiteosd::SearchPage::Results;
+            searchNav.offset=saved.searchOffset;
+            searchVideoRestoreKey=std::move(saved.selected.inventory);
+            fetchSearch();
+            return;
+        }
 
         if(saved.homeSection==suiteosd::Navigation::kContinue||saved.homeSection==suiteosd::Navigation::kVideoNew){
             homeVideoRestoreSection=saved.homeSection;
@@ -4389,6 +4409,11 @@ private:
     suiteosd::CorePersonSearch personSearch;
     suiteosd::CoreGlobalSearch globalSearch;
     bool searchActive = false;
+    suiteosd::DispatchFuture<suiteosd::VideoSearchProjection> searchVideoJob;
+    std::shared_ptr<std::atomic<bool>> searchVideoCancel=std::make_shared<std::atomic<bool>>(false);
+    suiteosd::VideoSearchProjection searchVideos;
+    std::string searchVideoSource,searchVideoQuery,searchVideoRestoreKey;
+    bool searchVideoAttempted=false;
     struct HomeRail {
         suiteosd::CoreHomePage page;
         suiteosd::CoreStatus status;
@@ -9560,11 +9585,100 @@ private:
         launchSearchRead();
         return redraw;
     }
+    bool localVideoSearchActive()const{
+        return searchActive&&searchNav.page==suiteosd::SearchPage::Results&&searchNav.tab==suiteosd::SearchTab::Videos;
+    }
+    bool searchVideosCurrent()const{
+        return searchVideoSource==videoDirectory()&&searchVideoQuery==searchNav.query;
+    }
+    void clearLocalVideoSearch(){
+        searchVideoCancel->store(true);
+        nativeHome.retireDetail(std::move(searchVideoJob));
+        searchVideoCancel=std::make_shared<std::atomic<bool>>(false);
+        searchVideos={};searchVideoAttempted=false;searchVideoSource.clear();searchVideoQuery.clear();
+        searchVideoRestoreKey.clear();
+    }
+    const suiteosd::VideoEntry *searchVideoAt(int index)const{
+        if(!searchVideosCurrent()||index<0||searchNav.offset<0)return nullptr;
+        const auto i=std::size_t(searchNav.offset)+std::size_t(index);
+        return i<searchVideos.matches.size()?&searchVideos.matches[i]:nullptr;
+    }
+    std::vector<suiteosd::VideoEntry> searchVideoDemand()const{
+        std::vector<suiteosd::VideoEntry> entries;
+        if(!localVideoSearchActive())return entries;
+        for(int i=searchNav.First();i<searchNav.First()+suiteosd::SearchNavigation::visibleRows;++i){
+            if(const auto *entry=searchVideoAt(i))entries.push_back(*entry);
+        }
+        return entries;
+    }
+    void startLocalVideoSearch(){
+        if(!searchVideosCurrent()){
+            auto restore=std::move(searchVideoRestoreKey);
+            clearLocalVideoSearch();searchVideoRestoreKey=std::move(restore);
+            searchVideoSource=videoDirectory();searchVideoQuery=searchNav.query;
+        }
+        if(searchVideoJob.valid()){searchNotice="Videothek wird durchsucht …";return;}
+        if(searchVideoAttempted){
+            searchNotice=searchVideos.available?"":"Videoverzeichnis nicht verfügbar";
+            return;
+        }
+        searchVideoAttempted=true;
+        const auto source=searchVideoSource,query=searchVideoQuery;
+        const auto cancel=searchVideoCancel;
+        searchNotice="Videothek wird durchsucht …";
+        try{
+            searchVideoJob=suiteosd::dispatchAsync("search_local_video",[source,query,cancel]{
+                return suiteosd::ReadVideoSearch(source,query,[&]{return cancel->load();});
+            },cancel);
+        }catch(...){searchNotice="Videothek konnte nicht durchsucht werden";}
+    }
+    bool finishLocalVideoSearch(){
+        if(!searchVideoJob.valid()||searchVideoJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+        try{
+            auto result=searchVideoJob.get();
+            if(result.cancelled||searchVideoSource!=videoDirectory()){searchVideoAttempted=false;return false;}
+            searchVideos=std::move(result);
+        }catch(...){
+            searchVideos={};
+        }
+        if(!localVideoSearchActive()||!searchVideosCurrent())return false;
+        searchNotice=searchVideos.available?"":"Videoverzeichnis nicht verfügbar";
+        const int restored=searchVideos.restoreIndex(searchVideoRestoreKey);
+        if(restored>=0){
+            searchNav.offset=restored/suiteosd::SearchNavigation::pageSize*suiteosd::SearchNavigation::pageSize;
+            searchNav.selected=restored-searchNav.offset;
+        }else{
+            if(!searchVideoRestoreKey.empty()&&searchVideos.available)
+                searchNotice="Die zuvor gewählte Datei ist nicht mehr vorhanden";
+            const int last=std::max(0,int(searchVideos.matches.size())-1);
+            searchNav.offset=std::clamp(searchNav.offset,0,last/suiteosd::SearchNavigation::pageSize*suiteosd::SearchNavigation::pageSize);
+            searchNav.Move(0,searchCount());
+        }
+        searchVideoRestoreKey.clear();
+        return true;
+    }
+    bool playSearchVideo(const suiteosd::VideoEntry &entry){
+        suiteosd::VideoBrowser browser;
+        if(searchVideosCurrent()&&browser.Open(searchVideoSource)&&browser.SelectVideoParent(entry)&&
+           launchLocalVideo(entry,false,&browser)){
+            videoBrowserReturn.fromSearch=true;
+            videoBrowserReturn.searchQuery=searchNav.query;
+            videoBrowserReturn.searchOffset=searchNav.offset;
+            return true;
+        }
+        searchNotice="Datei nicht mehr verfügbar oder Wiedergabe fehlgeschlagen";
+        return false;
+    }
     void fetchSearch()
     {
         invalidateSearchRead();
         searchNotice.clear();
         searchNav.page=suiteosd::SearchPage::Results;
+        if(localVideoSearchActive()){
+            if(!searchVideoAttempted||seenVideoBookmarkRevision!=videoBookmarkRevision)refreshVideoBookmarks();
+            startLocalVideoSearch();
+            return;
+        }
         personSearch={};
         globalSearch={};
         SearchRead request;
@@ -9592,6 +9706,7 @@ private:
     void openSearch(const std::string &person = "")
     {
         if (!searchActive) {
+            clearLocalVideoSearch();
             searchOriginCast = detailCastNav;
             searchOriginScroll = detailScroll;
             searchHistory.clear();
@@ -9630,6 +9745,7 @@ private:
             searchPublicOrigin=std::move(frame.publicOrigin);searchPublicProfile=std::move(frame.publicProfile);
             searchPublicCast=frame.publicCast;
         } else {
+            clearLocalVideoSearch();
             searchActive = false;
             if(nav.section>=3)loadHomeRail(nav.section);
             nav.KeepVisible(suiteosd::Navigation::kHomeVisibleCards,count(nav.section));
@@ -9648,6 +9764,9 @@ private:
         case suiteosd::SearchTab::Recordings: return int(searchRecordings().size());
         case suiteosd::SearchTab::Epg: return int(globalSearch.epg.size());
         case suiteosd::SearchTab::People: return int(globalSearch.people.size());
+        case suiteosd::SearchTab::Videos:
+            return searchVideosCurrent()?int(std::min(std::size_t(suiteosd::SearchNavigation::pageSize),
+                searchVideos.matches.size()-std::min(searchVideos.matches.size(),std::size_t(std::max(0,searchNav.offset))))):0;
         }
         return 0;
     }
@@ -9659,6 +9778,8 @@ private:
         case suiteosd::SearchTab::Epg: return globalSearch.epgHasMore;
         case suiteosd::SearchTab::People:
             return globalSearch.recordingHasMore || globalSearch.epgHasMore;
+        case suiteosd::SearchTab::Videos:
+            return searchVideosCurrent()&&std::size_t(searchNav.offset)+suiteosd::SearchNavigation::pageSize<searchVideos.matches.size();
         }
         return false;
     }
@@ -9667,7 +9788,7 @@ private:
     {
         using suiteosd::SearchTab;
         SearchThumbnailTarget target;
-        if(index<0||index>=searchCount())return target;
+        if(index<0||index>=searchCount()||searchNav.tab==SearchTab::Videos)return target;
         if(searchNav.tab==SearchTab::Recordings){
             const auto &row=globalSearch.recordings[index];
             if(row.preferredArtworkId.empty()&&!row.artworkAvailable)return target;
@@ -9756,7 +9877,7 @@ private:
         epgHeader(searchNav.page==SearchPage::Event?"Sendungsdetails":
             searchNav.person?"Aufnahmen & EPG zur Person":"Suche");
         if (searchNav.page == SearchPage::Query) {
-            print(154,110,"Aufnahmen, EPG und Personen",fontTitle,kText,1400);
+            print(154,110,"Aufnahmen, EPG, Personen und Videothek",fontTitle,kText,1400);
             epgPanel(158,189,1377,63,true);
             print(180,205,searchNav.query.empty()?"Suchbegriff eingeben":searchNav.query,fontBody,kText,1300);
             for(int i=0;i<int(suiteosd::SearchNavigation::Keys().size());++i){
@@ -9803,8 +9924,8 @@ private:
                   "Rot/Record: Timer · Blau: Mitwirkende · Pfeile: Text · Zurück",fontSmall,kFocus,1410);
         } else {
             print(157, 108, searchNav.query, fontTitle, kText, 1350);
-            const char *labels[] = {"Aufnahmen", "EPG", "Personen"};
-            for (int i = 0; i < (searchNav.person ? 2 : 3); ++i) {
+            const char *labels[] = {"Aufnahmen", "EPG", "Personen", "Videothek"};
+            for (int i = 0; i < (searchNav.person ? 2 : 4); ++i) {
                 const int w=searchNav.person?390:210;
                 const int x=157+i*(w+20);
                 epgPanel(x,181,w,51,i==int(searchNav.tab));
@@ -9814,16 +9935,22 @@ private:
                     const auto total=i==0?globalSearch.recordingTotal:globalSearch.epgTotal;
                     if(ready||searchNav.person)label+=" ("+(ready?std::to_string(total):"—")+")";
                 }
-                print(x+16,193,label,fontBody,kText,w-32);
+                if(i==int(SearchTab::Videos)&&searchVideosCurrent()&&searchVideos.available)
+                    label+=" ("+std::to_string(searchVideos.matches.size())+")";
+                printFit(x+16,193,label,fontBody,kText,w-32);
             }
             const int count = searchCount();
-            if (searchNav.tab != SearchTab::People) {
+            if(searchNav.tab==SearchTab::Videos){
+                print(1080,192,searchVideosCurrent()&&searchVideos.available?
+                    std::to_string(searchVideos.matches.size())+" Treffer":"Lokale Videothek",fontBody,kMuted,420);
+            }else if (searchNav.tab != SearchTab::People) {
                 const bool ready=searchNav.tab==SearchTab::Epg?globalSearch.epgReady:globalSearch.recordingsReady;
                 const auto total = searchNav.tab == SearchTab::Epg ? globalSearch.epgTotal :
                     globalSearch.recordingTotal;
                 print(1080,192,ready?std::to_string(total)+" Treffer":"Keine Ergebnisdaten",fontBody,kMuted,420);
             }
-            requestSearchThumbnail();
+            if(localVideoSearchActive())scheduleVideoMetadata();
+            else requestSearchThumbnail();
             const int first = searchNav.First();
             for (int n = 0; n < suiteosd::SearchNavigation::visibleRows && first+n < count; ++n) {
                 const int i = first+n, y = 253+n*83;
@@ -9841,6 +9968,16 @@ private:
                     if(!row.channelName.empty())info+=" · "+row.channelName;
                     if(!row.person.empty())info+=" · "+row.person;
                     if(!row.subtitle.empty())info+=" · "+row.subtitle;
+                } else if(searchNav.tab==SearchTab::Videos){
+                    const auto *entry=searchVideoAt(i);
+                    if(!entry)continue;
+                    title=resolvedVideo(*entry)||resolvedSeriesVideo(*entry)?videoDisplayTitle(*entry):suiteosd::VideoSearchTitle(*entry);
+                    const auto position=videoBookmarks.position(*entry);
+                    info=entry->episode.known?"Serie":"Film";
+                    if(entry->metadata.year)info+=" · "+std::to_string(entry->metadata.year);
+                    if(position.position>0)info+=" · "+position.label();
+                    const auto parent=entry->path.parent_path().lexically_relative(searchVideoSource);
+                    if(!parent.empty()&&parent!="."&&*parent.begin()!="..")info+=" · "+parent.string();
                 } else {
                     const auto &row = globalSearch.people[i];
                     title = row.name;
@@ -9850,15 +9987,23 @@ private:
                 // Fixed image slot: missing/loading artwork never moves the
                 // title, focus or row height. Only authorized bytes are drawn.
                 fill(168,y+4,265,y+68,kBackground);
-                const auto target=searchThumbnailTarget(i);
-                const auto image=searchThumbs.find(target.key);
-                if(image!=searchThumbs.end()&&image->second.valid())homePicture(image->second,168,y+4,98,65);
-                else print(192,y+22,"—",fontSmall,kMuted,48);
+                if(searchNav.tab==SearchTab::Videos){
+                    const auto *entry=searchVideoAt(i);
+                    const auto *poster=entry?videoPoster(*entry):nullptr;
+                    if(poster&&poster->valid())homePicture(*poster,192,y+4,44,65);
+                    else print(192,y+22,"—",fontSmall,kMuted,48);
+                }else{
+                    const auto target=searchThumbnailTarget(i);
+                    const auto image=searchThumbs.find(target.key);
+                    if(image!=searchThumbs.end()&&image->second.valid())homePicture(image->second,168,y+4,98,65);
+                    else print(192,y+22,"—",fontSmall,kMuted,48);
+                }
                 printFit(282,y+7,title,fontBody,kText,1215);
                 printFit(282,y+38,info,fontSmall,epgMeta,1215);
             }
             if(!count){
-                const bool ready=searchNav.tab==SearchTab::Recordings?globalSearch.recordingsReady:
+                const bool ready=searchNav.tab==SearchTab::Videos?searchVideosCurrent()&&searchVideos.available:
+                    searchNav.tab==SearchTab::Recordings?globalSearch.recordingsReady:
                     searchNav.tab==SearchTab::Epg?globalSearch.epgReady:globalSearch.status=="ready"||globalSearch.status=="partial";
                 if(ready)print(180,335,"Keine Treffer in dieser Ansicht",fontBody,kMuted);
                 else if(searchNotice.empty())print(180,335,"Ergebnisdaten nicht verfügbar",fontBody,kMuted);
@@ -9869,7 +10014,7 @@ private:
             epgKey(335,searchNav.person?(searchNav.tab==SearchTab::Recordings?"EPG":"Aufnahmen"):"Treffergruppe",suiteosd::tvGreen);
             epgKey(635,"Vorherige Seite",suiteosd::tvYellow);
             epgKey(935,"Nächste Seite",suiteosd::tvBlue);
-            printFit(1265,851,"OK: Öffnen",fontBody,kText,285);
+            printFit(1265,851,localVideoSearchActive()?"OK: Abspielen":"OK: Öffnen",fontBody,kText,285);
         }
         if(!searchNotice.empty()){
             const bool footer=searchNav.page==SearchPage::Query||searchNav.page==SearchPage::Results;
@@ -9972,6 +10117,7 @@ private:
             if (base == kBack) closeSearch();
             else if (base == kRed) {
                 invalidateSearchRead();
+                clearLocalVideoSearch();
                 searchNav.Open();
                 searchNotice.clear();
             } else if(searchNav.person&&(base==kGreen||base==kLeft||base==kRight)){
@@ -10005,6 +10151,8 @@ private:
                 } else if (searchNav.tab == SearchTab::Epg) {
                     clearSearchEpgArtwork();resetEpgDetail();
                     searchEvent = globalSearch.epg[i]; searchNav.OpenEvent();
+                } else if(searchNav.tab==SearchTab::Videos){
+                    if(const auto *entry=searchVideoAt(i);entry&&playSearchVideo(*entry))return osEnd;
                 } else {
                     const std::string name = globalSearch.people[i].name;
                     openSearch(name);
@@ -12116,7 +12264,7 @@ public:
         const bool recordingDetail=recordingDetails||browserDetails||(searchActive&&searchNav.page==suiteosd::SearchPage::Recording);
         const bool pending=(homeVideoDashboard()&&(homeVideoJob.valid()||videoDurationsJob.valid()||std::any_of(videoMetadataJobs.begin(),videoMetadataJobs.end(),[](const auto &task){return task.job.valid();})))||nativeHome.weatherPending()||(timelineActive&&!timelineDetails&&!timelineGroupPicker&&timelineRefreshJob.valid())||detailGalleryJob.valid()||hierarchyEditJob.valid()||metadataEditJob.valid()||genreEditJob.valid()||(dashboard&&(!cardJobs.empty()||nativeHome.visibleWorkPending()||homeReadJob.valid()||homeSeriesJob.valid()||seriesRepairJob.valid()||historyPlayJob.valid()||!homePosterJobs.empty()||(initialPreviewPending&&gLivePreviewEnabled&&homeHeroVisible())))||
             ((dashboard||searchActive)&&searchJob.valid())||
-            (searchActive&&(searchPublicArtJob.valid()||searchPublicPortraitJob.valid()||searchThumbJob.valid()))||
+            (searchActive&&(searchPublicArtJob.valid()||searchPublicPortraitJob.valid()||searchThumbJob.valid()||searchVideoJob.valid()||(localVideoSearchActive()&&std::any_of(videoMetadataJobs.begin(),videoMetadataJobs.end(),[](const auto &task){return task.job.valid();}))))||
             (recordingDetail&&(detailJob.valid()||detailArtworkJob.valid()||portraitJob.valid()))||
             (recordingsActive&&!browserDetails&&!browserDeleteConfirm&&(!cardJobs.empty()||genreJob.valid()))||
             ((timelineActive&&(timelineDetails||channelScheduleActive())||homeProgrammeDetails||
@@ -12126,6 +12274,7 @@ public:
     }
     ~cSuiteHome() override
     {
+        clearLocalVideoSearch();
         stopVideoOnline();videoFacetCancel->store(true);nativeHome.retireDetail(std::move(videoFacetJob));
         nativeHome.retireDetail(std::move(homeVideoJob));
         suiteosd::SlowScope slow("MENU","suite_close",50000);
@@ -12424,7 +12573,13 @@ public:
             if(genreEditorChanged)draw();
             return osContinue;
         }
-        const bool searchResultChanged=finishSearchRead();
+        const bool localSearchChanged=finishLocalVideoSearch();
+        if(localVideoSearchActive()){
+            if(!searchVideosCurrent())startLocalVideoSearch();
+            syncVideoMetadataScope();
+            pollVideoMetadata();
+        }
+        const bool searchResultChanged=finishSearchRead()||localSearchChanged;
         const bool searchArtworkChanged=finishSearchPublicArtwork();
         const bool searchThumbChanged=finishSearchThumbnail();
         const bool searchChanged=searchResultChanged||searchArtworkChanged||searchThumbChanged||

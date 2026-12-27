@@ -1,5 +1,6 @@
 #include "../mediaplayer-service-v1.h"
 #include "../video_browser.h"
+#include "../search_navigation.h"
 #include <cassert>
 #include <cstdio>
 #include <fstream>
@@ -337,6 +338,45 @@ int main()
     projected=suiteosd::ProjectVideoLibrary(seriesInventory,query,{});
     assert(std::any_of(projected.begin(),projected.end(),[&](const auto& e){return e.path==movie;}));
     std::cout<<"MP10_LOCAL_SERIES_HIERARCHY=PASS\n";
+    // MP.11: query-scoped real file results, including local NFO-only identities.
+    auto movieNfo=movie;movieNfo.replace_extension(".nfo");
+    std::ofstream(movieNfo)<<"<movie><title>Ärger im Paradies</title><originaltitle>Trouble in Paradise</originaltitle></movie>";
+    auto found=suiteosd::ReadVideoSearch(root,"ÄRGER 2020");
+    assert(found.available&&!found.cancelled&&found.matches.size()==1&&found.matches[0].path==movie);
+    assert(suiteosd::VideoSearchTitle(found.matches[0])=="Ärger im Paradies");
+    assert(suiteosd::ReadVideoSearch(root,"trouble paradise").matches.size()==1);
+    assert(suiteosd::ReadVideoSearch(root,"ärger unknown").matches.empty());
+    std::ofstream(root/".Example.S01E01.mkv")<<"hidden";
+    fs::create_symlink(ep1,root/"Example.S01E01.mkv");
+    const auto episodes=suiteosd::ReadVideoSearch(root,"example");
+    assert(episodes.available&&episodes.matches.size()==5);
+    assert(episodes.restoreIndex(locate(ep1).inventoryKey)>=0);
+    assert(episodes.restoreIndex(locate(ep1).inventoryKey)!=episodes.restoreIndex(locate(other).inventoryKey));
+    assert(episodes.restoreIndex(locate(ep1).inventoryKey)<episodes.restoreIndex(locate(ep2).inventoryKey));
+    const auto firstEpisode=suiteosd::ReadVideoSearch(root,"EXAMPLE S02E01 first");
+    assert(firstEpisode.matches.size()==1&&firstEpisode.matches[0].path==ep3);
+    assert(browser.Open(root)&&browser.SelectVideoParent(firstEpisode.matches[0]));
+    assert(browser.PlaybackPath(firstEpisode.matches[0],uri)&&uri==ep3.string());
+    assert(suiteosd::ReadVideoSearch(root/"missing","").available);
+    assert(!suiteosd::ReadVideoSearch(root/"missing","example").available);
+    int visits=0;
+    const auto cancelled=suiteosd::ReadVideoSearch(root,"example",[&]{return ++visits>2;});
+    assert(cancelled.cancelled&&cancelled.matches.empty());
+    fs::remove(ep3);std::ofstream(ep3)<<"replacement file with different size";
+    assert(!browser.SelectVideoParent(firstEpisode.matches[0]));
+    assert(suiteosd::ReadVideoSearch(root,"example").restoreIndex(firstEpisode.matches[0].inventoryKey)==-1);
+    suiteosd::SearchNavigation nav;
+    nav.Open();nav.query="example";nav.page=suiteosd::SearchPage::Results;
+    nav.CycleTab();assert(nav.tab==suiteosd::SearchTab::Epg);
+    nav.CycleTab();assert(nav.tab==suiteosd::SearchTab::People);
+    nav.CycleTab();assert(nav.tab==suiteosd::SearchTab::Videos);
+    nav.NextPage();assert(nav.offset==20);
+    nav.Move(7,20);assert(nav.First()==6);
+    nav.CycleTab();assert(nav.tab==suiteosd::SearchTab::Recordings&&nav.offset==0&&nav.selected==0&&nav.query=="example");
+    nav.Open("Person");nav.CycleTab();assert(nav.tab==suiteosd::SearchTab::Epg);
+    assert(!nav.SelectPersonTab(suiteosd::SearchTab::Videos));
+    nav.CycleTab();assert(nav.tab==suiteosd::SearchTab::Recordings);
+    std::cout<<"MP11_LOCAL_GLOBAL_SEARCH=PASS\n";
     std::cout<<"MP9_SUBTREE_PROVIDER_FACETS=PASS\n";
     std::cout<<"MP9_LOCAL_FILTER_SORT_COLLECTION=PASS\n";
     std::cout<<"MP7_UPSTREAM_API=PASS\n";
