@@ -151,6 +151,63 @@ inline VideoMetadataWork NextVideoMetadataWork(bool ok,bool matched,bool hasRefe
     return VideoMetadataWork::None;
 }
 
+// A series key is a presentation identity, never a playback URI. Keep
+// identical titles in distinct library roots separate (e.g. remakes).
+struct VideoEpisode {
+    bool known=false;
+    std::string seriesTitle, title, seriesKey;
+    int season=-1, number=-1;
+    bool groupable()const{return known&&!seriesKey.empty()&&season>=0&&number>=0;}
+};
+enum class VideoSeriesGroup { None, Series, Season };
+
+inline int VideoEpisodeNumber(std::string_view text,int max){
+    if(text.empty()||text.size()>4)return -1;
+    int value=0;
+    for(char c:text){if(c<'0'||c>'9')return -1;value=value*10+c-'0';}
+    return value<=max?value:-1;
+}
+inline std::string VideoSeriesKey(const video_fs::path& path,const std::string& title,int season){
+    if(title.empty()||season<0)return {};
+    auto folder=path.parent_path();
+    const auto name=folder.filename().string();
+    static const std::regex seasonFolder(R"(^(?:season|staffel|s)[ _.-]*([0-9]{1,3})$)",std::regex::icase);
+    std::smatch m;
+    if(std::regex_match(name,m,seasonFolder)&&VideoEpisodeNumber(m[1].str(),999)==season)
+        folder=folder.parent_path();
+    return folder.native()+std::string(1,'\0')+title;
+}
+inline VideoEpisode ParseVideoEpisodeName(const video_fs::path& path,const std::string& title){
+    VideoEpisode result;
+    // Only explicit SxxEyy markers, never infer an episode from a movie title
+    // containing a year or a bare number. Multi-episode files are not grouped
+    // as a single episode.
+    static const std::regex marker(R"((^|[ ._-])[sS]([0-9]{1,3})[eE]([0-9]{1,4})(?=$|[ ._-]|[eE][0-9]))");
+    std::smatch m;
+    if(!std::regex_search(title,m,marker))return result;
+    result.known=true;
+    const auto trim=[](std::string v){
+        const auto first=v.find_first_not_of(" ._-");
+        return first==std::string::npos?std::string{}:v.substr(first,v.find_last_not_of(" ._-")-first+1);
+    };
+    result.seriesTitle=trim(title.substr(0,m.position()));
+    std::replace(result.seriesTitle.begin(),result.seriesTitle.end(),'.',' ');
+    result.season=VideoEpisodeNumber(m[2].str(),999);
+    result.number=VideoEpisodeNumber(m[3].str(),9999);
+    auto tail=title.substr(m.position()+m.length());
+    const auto tailLabel=trim(tail);
+    if(!tailLabel.empty()&&(tailLabel.front()=='e'||tailLabel.front()=='E')&&tailLabel.size()>1&&std::isdigit(static_cast<unsigned char>(tailLabel[1]))){
+        result.number=-1;return result;
+    }
+    result.title=trim(std::move(tail));
+    result.seriesKey=VideoSeriesKey(path,result.seriesTitle,result.season);
+    return result;
+}
+inline std::string VideoEpisodeLabel(const VideoEpisode& episode){
+    if(!episode.groupable())return {};
+    const auto padded=[](int n){return (n<10?"0":"")+std::to_string(n);};
+    return "S"+padded(episode.season)+"E"+padded(episode.number);
+}
 struct VideoEntry {
     video_fs::path path;
     std::string title;
@@ -164,7 +221,61 @@ struct VideoEntry {
     // Explicit NFO has precedence per field; provider facts are separate.
     std::vector<std::string> onlineGenres{};
     std::string onlineCollection{};
+    VideoEpisode episode{};
+    VideoSeriesGroup seriesGroup=VideoSeriesGroup::None;
+    std::size_t episodeCount=0;
+    video_fs::path artworkFolder{};
 };
+inline bool VideoMetadataEligible(const VideoEntry& entry){
+    return !entry.directory||entry.seriesGroup!=VideoSeriesGroup::None;
+}
+// Existing local artwork only, with the same bounded/no-symlink read policy
+// as sidecar NFOs. No external URL, image generation or recursive search.
+inline std::string ReadVideoSeriesArtwork(const VideoEntry& entry){
+    if(!entry.episode.groupable())return {};
+    const auto separator=entry.episode.seriesKey.find(char(0));
+    if(separator==std::string::npos)return {};
+    const video_fs::path seriesFolder=entry.episode.seriesKey.substr(0,separator);
+    std::vector<video_fs::path> candidates;
+    const auto add=[&](const video_fs::path& folder,const std::string& stem){
+        if(folder.empty())return;
+        candidates.push_back(folder/(stem+".jpg"));
+        candidates.push_back(folder/(stem+".png"));
+    };
+    if(entry.seriesGroup==VideoSeriesGroup::Season){
+        const auto season=entry.episode.season;
+        add(seriesFolder,"season"+(season<10?std::string("0"):std::string{})+std::to_string(season)+"-poster");
+        if(entry.artworkFolder!=seriesFolder)add(entry.artworkFolder,"poster");
+    }else if(!entry.directory){
+        add(entry.path.parent_path(),entry.path.stem().native()+"-thumb");
+        add(entry.path.parent_path(),entry.path.stem().native()+"-poster");
+    }
+    add(seriesFolder,"poster");
+    for(const auto& path:candidates){
+        std::error_code ec;
+        if(!path.is_absolute()||video_fs::canonical(path.parent_path(),ec)!=path.parent_path()||ec)continue;
+        const int fd=::open(path.c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+        if(fd<0)continue;
+        struct stat st{};
+        if(::fstat(fd,&st)!=0||!S_ISREG(st.st_mode)||st.st_size<=0||st.st_size>8*1024*1024){::close(fd);continue;}
+        std::string bytes(std::size_t(st.st_size),'\0');
+        std::size_t done=0;
+        while(done<bytes.size()){
+            const auto count=::read(fd,&bytes[done],bytes.size()-done);
+            if(count<=0)break;
+            done+=std::size_t(count);
+        }
+        ::close(fd);
+        if(done==bytes.size())return bytes;
+    }
+    return {};
+}
+inline std::string VideoDisplayTitle(const VideoEntry& entry,bool inSeries=false){
+    if(entry.directory)return entry.title;
+    const auto label=VideoEpisodeLabel(entry.episode);
+    if(!label.empty())return (inSeries?std::string{}:entry.episode.seriesTitle+" · ")+label+(entry.episode.title.empty()?std::string{}:" · "+entry.episode.title);
+    return entry.metadata.title.empty()?entry.title:entry.metadata.title;
+}
 struct VideoOnlineFacets {
     std::vector<std::string> genres;
     std::string collection;
@@ -249,9 +360,6 @@ inline void ParseVideoNfo(std::string_view xml,VideoEntry &entry){
         clean.erase(comment,close+3-comment);
     }
     xml=clean;
-    const auto begin=xml.find("<movie>"),end=xml.rfind("</movie>");
-    if(begin==std::string_view::npos||end==std::string_view::npos||end<begin)return;
-    const auto film=xml.substr(begin+7,end-begin-7);
     auto values=[](std::string_view source,std::string_view open,std::string_view close){
         std::vector<std::string> result;
         std::size_t from=0;
@@ -266,6 +374,28 @@ inline void ParseVideoNfo(std::string_view xml,VideoEntry &entry){
         }
         return result;
     };
+    const auto episodeBegin=xml.find("<episodedetails>"),episodeEnd=xml.rfind("</episodedetails>");
+    if(episodeBegin!=std::string_view::npos){
+        entry.episode.known=true;
+        if(episodeEnd==std::string_view::npos||episodeEnd<episodeBegin||
+           xml.find("<episodedetails>",episodeBegin+16)!=std::string_view::npos)return;
+        const auto body=xml.substr(episodeBegin+16,episodeEnd-episodeBegin-16);
+        const auto field=[&](std::string_view name){
+            const auto open="<"+std::string(name)+">",close="</"+std::string(name)+">";
+            const auto found=values(body,open,close);
+            return found.size()==1?found.front():std::string{};
+        };
+        const auto show=field("showtitle"),title=field("title");
+        const int season=VideoEpisodeNumber(field("season"),999),number=VideoEpisodeNumber(field("episode"),9999);
+        if(!show.empty()&&season>=0&&number>=0){
+            entry.episode={true,show,title,VideoSeriesKey(entry.path,show,season),season,number};
+        }
+        // Never feed an episode NFO into the movie facet parser.
+        return;
+    }
+    const auto begin=xml.find("<movie>"),end=xml.rfind("</movie>");
+    if(begin==std::string_view::npos||end==std::string_view::npos||end<begin)return;
+    const auto film=xml.substr(begin+7,end-begin-7);
     static const CanonicalGenreRegistry registry;
     for(const auto &raw:values(film,"<genre>","</genre>")){
         const auto genre=registry.classify(raw);
@@ -305,10 +435,31 @@ struct VideoLibraryQuery {
     std::string genre,collection,language;
     int year=0;
     bool allFolders=false;
-    bool needsFacets()const{return !genre.empty()||!collection.empty();}
+    bool seriesView=false;
+    std::string seriesKey;
+    int season=-1;
+    bool needsFacets()const{return seriesView||!genre.empty()||!collection.empty();}
     bool filtered()const{return needsFacets()||!language.empty()||year||watch!=VideoWatch::All;}
 };
-inline std::string VideoSelectionKey(const VideoEntry &e){return e.directory?e.path.native():e.inventoryKey;}
+inline std::string VideoSeriesGroupKey(const std::string& series,int season=-1){
+    return std::string(1,'\0')+(season<0?"series:":"season:"+std::to_string(season)+":")+series;
+}
+inline std::string VideoSelectionKey(const VideoEntry &e){return e.directory&&e.seriesGroup==VideoSeriesGroup::None?e.path.native():e.inventoryKey;}
+inline bool OpenVideoSeriesGroup(VideoLibraryQuery& q,const VideoEntry& group){
+    if(!q.seriesView)return false;
+    if(group.seriesGroup==VideoSeriesGroup::Series&&q.seriesKey.empty()){
+        q.seriesKey=group.episode.seriesKey;q.season=-1;return true;
+    }
+    if(group.seriesGroup==VideoSeriesGroup::Season&&q.season<0&&q.seriesKey==group.episode.seriesKey){
+        q.season=group.episode.season;return true;
+    }
+    return false;
+}
+inline std::string BackVideoSeriesGroup(VideoLibraryQuery& q){
+    if(q.season>=0){const auto key=VideoSeriesGroupKey(q.seriesKey,q.season);q.season=-1;return key;}
+    if(!q.seriesKey.empty()){const auto key=VideoSeriesGroupKey(q.seriesKey);q.seriesKey.clear();return key;}
+    q.seriesView=false;return {};
+}
 inline std::string_view VideoSortTitle(const VideoEntry &e){return e.directory||e.metadata.title.empty()?e.title:e.metadata.title;}
 inline int CompareVideoTitle(std::string_view a,std::string_view b){
     const auto fold=[](unsigned char c){return c>='A'&&c<='Z'?c-'A'+'a':int(c);};
@@ -321,7 +472,11 @@ inline std::vector<VideoEntry> ProjectVideoLibrary(const std::vector<VideoEntry>
     const VideoLibraryQuery &query,const std::set<std::string> &resume){
     std::vector<VideoEntry> result;
     result.reserve(all.size());
+    std::map<std::string,std::size_t> groups;
     for(const auto &e:all){
+        if(query.seriesView&&(e.directory||!e.episode.groupable()||
+           (!query.seriesKey.empty()&&e.episode.seriesKey!=query.seriesKey)||
+           (query.season>=0&&e.episode.season!=query.season)))continue;
         // Directory navigation remains available even when no movie matches.
         if(!e.directory){
             if(!query.genre.empty()&&std::find(VideoGenres(e).begin(),VideoGenres(e).end(),query.genre)==VideoGenres(e).end())continue;
@@ -331,9 +486,31 @@ inline std::vector<VideoEntry> ProjectVideoLibrary(const std::vector<VideoEntry>
             const bool bookmarked=resume.count(e.inventoryKey)!=0;
             if((query.watch==VideoWatch::Resume&&!bookmarked)||(query.watch==VideoWatch::NoBookmark&&bookmarked))continue;
         }
-        result.push_back(e);
+        if(query.seriesView&&query.season<0){
+            const bool series=query.seriesKey.empty();
+            const auto key=VideoSeriesGroupKey(e.episode.seriesKey,series?-1:e.episode.season);
+            auto it=groups.find(key);
+            if(it==groups.end()){
+                VideoEntry group{};
+                group.directory=true;
+                group.seriesGroup=series?VideoSeriesGroup::Series:VideoSeriesGroup::Season;
+                group.title=series?e.episode.seriesTitle:"Staffel "+std::to_string(e.episode.season);
+                group.inventoryKey=key;
+                group.episode=e.episode;
+                group.artworkFolder=e.path.parent_path();
+                group.episodeCount=1;
+                groups.emplace(key,result.size());
+                result.push_back(std::move(group));
+            }else ++result[it->second].episodeCount;
+        }else result.push_back(e);
     }
     std::sort(result.begin(),result.end(),[&](const auto &a,const auto &b){
+        if(query.seriesView){
+            if(a.seriesGroup==VideoSeriesGroup::Season&&b.seriesGroup==VideoSeriesGroup::Season)
+                return a.episode.season<b.episode.season;
+            if(query.season>=0&&a.episode.number!=b.episode.number)
+                return a.episode.number<b.episode.number;
+        }
         if(a.directory!=b.directory)return a.directory;
         if(!a.directory&&!b.directory){
             if(query.sort==VideoSort::Newest&&a.modified!=b.modified)return a.modified>b.modified;
@@ -341,7 +518,7 @@ inline std::vector<VideoEntry> ProjectVideoLibrary(const std::vector<VideoEntry>
         }
         const int cmp=CompareVideoTitle(VideoSortTitle(a),VideoSortTitle(b));
         if(cmp)return query.sort==VideoSort::TitleDescending&&!a.directory?cmp>0:cmp<0;
-        return a.path<b.path;
+        return a.seriesGroup==VideoSeriesGroup::None&&b.seriesGroup==VideoSeriesGroup::None?a.path<b.path:VideoSelectionKey(a)<VideoSelectionKey(b);
     });
     return result;
 }
@@ -533,7 +710,7 @@ struct VideoPlaybackReturnKey {
 inline bool VideoGridNeedsPaint(const VideoEntry &entry,
     const std::set<std::string> *changed)
 {
-    return !changed || (!entry.directory && changed->count(entry.inventoryKey) != 0);
+    return !changed || (VideoMetadataEligible(entry) && changed->count(entry.inventoryKey) != 0);
 }
 
 inline bool IsVideoFile(const video_fs::path &path)
@@ -671,6 +848,7 @@ public:
 
                     if(!dir) {
                         entry.metadata = ParseVideoMetadata(path);
+                        entry.episode=ParseVideoEpisodeName(path,entry.metadata.title);
                         entry.inventoryKey = VideoInventoryKey(path,st);
                         entry.modified=st.st_mtim.tv_sec;
                     }
@@ -710,6 +888,7 @@ public:
         if(::lstat(path.c_str(),&st)!=0||!S_ISREG(st.st_mode))return false;
         entry={path,path.filename().string(),false,ParseVideoMetadata(path),VideoInventoryKey(path,st)};
         entry.modified=st.st_mtim.tv_sec;
+        entry.episode=ParseVideoEpisodeName(path,entry.metadata.title);
         return true;
     }
     // Explicit subtree view: a single worker-side traversal, no artwork or
