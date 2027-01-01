@@ -25,7 +25,7 @@ all: $(SOFILE)
 $(SOFILE): $(OBJECTS)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -shared -o $@ $^ $(ARTWORK_LIBS) $(CORE_LIBS)
 
-suiteosd.o: suiteosd.c screenshot.h zapcache_selection.h vendor/zapcache/zapcache_service.h vendor/epgsearch/conflict-info.h vendor/vdr-suite/SuiteBridgeNativeReplayEvidence.h home_perf.h pairing_dialog.h cinematic_home.h home_layout.h home_cache.h web_palette.h sidebar_icons.h navigation.h core_admin_client.h core_admin_navigation.h settings_navigation.h recording_browser.h vendor/vdr-suite/CanonicalGenreRegistry.h vendor/vdr-suite/GenreClassification.h photo_gallery.h photo_carousel.h image-next-service-v1.h epg_timeline.h logo_locator.h artwork_decode.h scraper_detail.h detail_model.h recording_detail_view.h search_navigation.h vendor/tvscraper/services.h canonical_recording_skin.h
+suiteosd.o: suiteosd.c pip_control.h screenshot.h zapcache_selection.h vendor/zapcache/zapcache_service.h vendor/epgsearch/conflict-info.h vendor/vdr-suite/SuiteBridgeNativeReplayEvidence.h home_perf.h pairing_dialog.h cinematic_home.h home_layout.h home_cache.h web_palette.h sidebar_icons.h navigation.h core_admin_client.h core_admin_navigation.h settings_navigation.h recording_browser.h vendor/vdr-suite/CanonicalGenreRegistry.h vendor/vdr-suite/GenreClassification.h photo_gallery.h photo_carousel.h image-next-service-v1.h epg_timeline.h logo_locator.h artwork_decode.h scraper_detail.h detail_model.h recording_detail_view.h search_navigation.h vendor/tvscraper/services.h canonical_recording_skin.h
 	$(CXX) $(CXXFLAGS) $(CPPFLAGS) $(DEFINES) -MMD -MP -c -o $@ $<
 
 suite_menu.o: suite_menu.c timer_menu_view.h vendor/epgsearch/conflict-info.h home_perf.h pairing_dialog.h web_palette.h artwork_decode.h scraper_detail.h detail_model.h recording_detail_view.h vendor/vdr-suite/CanonicalGenreRegistry.h vendor/vdr-suite/GenreClassification.h vendor/tvscraper/services.h canonical_recording_skin.h
@@ -119,7 +119,13 @@ check-music-home:
 	./music-home-test
 	rm -f music-home-test
 
-check-navigation:
+.PHONY: check-pip
+check-pip:
+	$(CXX) -std=c++17 -Wall -Wextra -pedantic -o pip-control-test tests/pip_control_test.cpp
+	./pip-control-test
+	rm -f pip-control-test
+
+check-navigation: check-pip
 	$(CXX) -std=c++17 -Wall -Wextra -pedantic -o weather-home-test tests/weather_home_test.cpp
 	./weather-home-test
 	rm -f weather-home-test
@@ -131,4 +137,4 @@ show-vdr-api:
 	@printf 'VDR_API_VERSION=%s\n' '$(VDR_API_VERSION)'
 
 clean:
-	rm -f $(OBJECTS) $(DEPS) $(SOFILE) artwork-test navigation-test epg-timeline-test logo-locator-test recording-browser-test photo-gallery-test photo-carousel-test music-home-test
+	rm -f $(OBJECTS) $(DEPS) $(SOFILE) pip-control-test artwork-test navigation-test epg-timeline-test logo-locator-test recording-browser-test photo-gallery-test photo-carousel-test music-home-test

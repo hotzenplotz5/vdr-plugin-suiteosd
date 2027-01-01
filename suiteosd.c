@@ -23,6 +23,7 @@
 #include "pairing_dialog.h"
 #include "core_admin_navigation.h"
 #include "epg_timeline.h"
+#include "pip_control.h"
 #include "recording_browser.h"
 #include "photo_gallery.h"
 #include "photo_carousel.h"
@@ -298,6 +299,7 @@ struct Programme {
     time_t start = 0, end = 0;
     std::string subtitle;
     bool timerScheduled = false;
+    std::string nativeChannelId;
 };
 struct Recording {
     std::string title;
@@ -462,6 +464,8 @@ Programme fromEvent(const cChannel *ch, const cEvent *event)
     Programme p;
     p.channelNumber = ch->Number();
     p.channel = ch->Name() ? ch->Name() : "";
+    const cString nativeId=ch->GetChannelID().ToString();
+    if(*nativeId)p.nativeChannelId=*nativeId;
     p.title = event && event->Title() ? event->Title() : "Keine Programminformation";
     p.time = eventTime(event);
     if (event) { p.eventId=event->EventID(); p.start=event->StartTime(); p.end=event->EndTime();
@@ -2057,6 +2061,8 @@ private:
     cFont *fontBody = nullptr;
     cFont *fontSmall = nullptr;
     suiteosd::Navigation nav;
+    bool pipMenuActive=false;
+    suiteosd::PipMenu pipMenu;
 
     bool videosActive=false;
     bool videoGrid=true;
@@ -5108,6 +5114,58 @@ private:
         print(x+17,y,"REC",fontSmall,0xFFFFB4B8,48);
     }
 
+    void drawPipMenu()
+    {
+        fill(0,0,1599,899,epgBackground);
+        epgHeader("Bild-in-Bild (PiP)");
+        epgPanel(250,102,1100,100);
+        printFit(275,114,"Auswahl: "+(pipMenu.channelName.empty()?std::string("Kein Sender"):pipMenu.channelName),
+                 fontBody,kText,1050);
+        printFit(275,158,pipMenu.status.text,fontSmall,pipMenu.status.ok()?epgMeta:epgNow,1050);
+        for(int i=0;i<int(suiteosd::kPipChoices.size());++i){
+            const int y=218+i*70;
+            epgPanel(250,y,1100,60,i==pipMenu.selected);
+            printFit(275,y+14,suiteosd::kPipChoices[i].label,fontBody,
+                     i==0&&pipMenu.channelId.empty()?kMuted:kText,1050);
+        }
+        printFit(275,800,"Pfeile: Aktion wählen · OK: Ausführen · Zurück / 9: Schließen",
+                 fontBody,kText,1050);
+    }
+
+    eOSState openPipMenu(const std::string &channelId,const std::string &channelName)
+    {
+        pipMenu={};
+        pipMenu.channelId=channelId;
+        pipMenu.channelName=channelName;
+        if(channelId.empty())pipMenu.selected=1;
+        pipMenu.status=suiteosd::NativePipCall(cPluginManager::GetPlugin("vaapivideo"));
+        pipMenuActive=true;
+        draw();
+        return osContinue;
+    }
+
+    eOSState pipMenuKey(eKeys key)
+    {
+        if(key&k_Release)return osContinue;
+        const auto base=static_cast<eKeys>(key&~k_Repeat);
+        if(base==kBack||base==k9){
+            if(key&k_Repeat)return osContinue;
+            pipMenuActive=false;draw();return osContinue;
+        }
+        if(base==kUp||base==kDown){
+            pipMenu.Move(base==kUp?-1:1);draw();return osContinue;
+        }
+        if(base!=kOk||(key&k_Repeat))return osContinue;
+        if(!pipMenu.CanExecute()){
+            pipMenu.status={0,"Kein Sender ausgewählt"};draw();return osContinue;
+        }
+        pipMenu.status=suiteosd::NativePipCall(cPluginManager::GetPlugin("vaapivideo"),pipMenu.Option());
+        if(!pipMenu.status.ok()){draw();return osContinue;}
+        pipMenuActive=false;
+        restoreLivePreview();
+        return osEnd;
+    }
+
     void epgFooter(bool schedule)
     {
         epgPanel(16,839,1568,55);
@@ -5119,7 +5177,7 @@ private:
             printFit(1270,851,timelineTimerConfirm?"OK: Bestätigen":epgDetailCast.active?"OK: Person suchen":"OK / Zurück",fontBody,kText,295);
             return;
         }
-        printFit(36,851,"Pfeile: Sender / Sendung",fontBody,kText,345);
+        printFit(36,851,"Pfeile: Auswahl · 9: PiP",fontBody,kText,345);
         epgKey(420,schedule?"Aufnahme":"Jetzt",0xFFFF414D);
         epgKey(665,schedule?"−1 Tag":"−24h",0xFF00D76B);
         epgKey(860,schedule?"+1 Tag":"+24h",0xFFFFDA28);
@@ -5990,6 +6048,13 @@ private:
             }
             draw();
             return osContinue;
+        }
+        if(base==k9){
+            if(timeline.channel>=0&&timeline.channel<int(timeline.channels.size())){
+                const auto &ch=timeline.channels[timeline.channel];
+                return openPipMenu(ch.nativeId,ch.name);
+            }
+            return openPipMenu({},{});
         }
         if(channelScheduleActive()&&base!=kBack){
             const auto day=channelSchedule.days.empty()?0:channelSchedule.days[channelSchedule.day];
@@ -12045,7 +12110,7 @@ private:
                 fill(440,865,453,878,0xFFEF4444u);
                 printFit(465,858,p->timerScheduled?"Timer vorhanden":"Rot: Timer erstellen",fontSmall,kText,420);
             }
-            printFit(920,858,nav.section==0?"Gelb: Senderprogramm · Info":"Info: Details · Zurück",fontSmall,kMuted,345);
+            printFit(920,858,nav.section==0?"Gelb: Programm · Info · 9: PiP":"Info: Details · 9: PiP",fontSmall,kMuted,345);
             if(homeMuteShown>=0)printFit(1265,858,homeMuteShown?"Mute: Ton aus":"Mute: Ton an",fontSmall,kMuted,310);
         }else if(!nav.sideFocused&&homeCollections.empty()&&homeLocalEntry(nav.section,nav.card[nav.section])){
             const auto *local=homeLocalEntry(nav.section,nav.card[nav.section]);
@@ -12067,6 +12132,7 @@ private:
         destroyHomeAnimation(); // mode transitions never retain a temporary strip
         suiteosd::PerfStage render("draw_begin","draw_end");
         ++fullDraws;
+        if(pipMenuActive){restoreLivePreview();drawPipMenu();flushHomeOsd();return;}
         if(videosActive && !searchActive){
             restoreLivePreview();
             drawVideoBrowser();
@@ -12404,6 +12470,7 @@ public:
     eOSState ProcessKey(eKeys key) override
     {
         const eKeys base = static_cast<eKeys>(key & ~k_Repeat);
+        if(pipMenuActive)return pipMenuKey(key);
         if(videosActive && !searchActive)return processVideoKey(key);
         if(videosActive)syncVideoMetadataScope();
         const bool weatherChanged=seenWeatherRevision!=nativeHome.weatherRevision();
@@ -12698,8 +12765,10 @@ public:
             return photoKey(base);
         if (recordingsActive)
             return browserKey(base);
-        if (timelineActive)
+        if (timelineActive) {
+            if(base==k9&&(key&k_Repeat))return osContinue;
             return timelineKey(base);
+        }
         if (settingsActive)
             return settingsKey(base);
         if (homeProgrammeDetails) {
@@ -12789,6 +12858,10 @@ public:
         }
         if(!nav.sideFocused&&selectedHomeProgramme()){
             const auto *p=selectedHomeProgramme();
+            if(base==k9){
+                if(key&k_Repeat)return osContinue;
+                return openPipMenu(p->nativeChannelId,p->channel);
+            }
             if(base==kRed||base==kRecord){
                 if(key&k_Repeat)return osContinue;
                 if(p->timerScheduled){notice="Timer ist bereits vorhanden";draw();return osContinue;}
