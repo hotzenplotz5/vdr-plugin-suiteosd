@@ -39,6 +39,41 @@ inline constexpr std::array<PipChoice, 8> kPipChoices{{
     {"PiP ausschalten", "off"},
 }};
 
+// Replay deliberately has no swap: VAAPIVideo rejects swaps while a file
+// or recording is playing. "show" is the explicit native live-TV handoff.
+inline constexpr std::array<PipChoice, 7> kReplayPipChoices{{
+    {"Gewählten Sender als PiP anzeigen", ""},
+    {"PiP einschalten / ausschalten", "toggle"},
+    {"Nächster PiP-Sender", "up"},
+    {"Vorheriger PiP-Sender", "down"},
+    {"PiP-Fenster verschieben", "corner"},
+    {"PiP ausschalten", "off"},
+    {"Live-TV übernehmen (beendet Wiedergabe)", "show"},
+}};
+
+inline bool OpenReplayPipMenu(bool replay,bool explicitHome,bool personSearch,bool finishedVideoReturn)
+{
+    return replay&&!explicitHome&&!personSearch&&!finishedVideoReturn;
+}
+
+inline std::string ReplayPipOption(int index,const std::string &channelId)
+{
+    if(index<0||index>=int(kReplayPipChoices.size()))return {};
+    return index==0?channelId:kReplayPipChoices[index].option;
+}
+
+inline std::string ReplayPipStatusLabel(const PipReply &reply)
+{
+    if(!reply.ok())return reply.text.empty()?"Bild-in-Bild nicht verfügbar":reply.text;
+    if(reply.text=="Picture in picture: off")return "PiP: Aus";
+    const std::string prefix="Picture in picture: on -- channel='";
+    if(reply.text.rfind(prefix,0)==0){
+        const auto end=reply.text.find("' position='",prefix.size());
+        if(end!=std::string::npos)return "PiP: "+reply.text.substr(prefix.size(),end-prefix.size());
+    }
+    return reply.text;
+}
+
 struct PipMenu {
     int selected = 0;
     std::string channelId, channelName;

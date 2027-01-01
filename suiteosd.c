@@ -24,6 +24,7 @@
 #include "core_admin_navigation.h"
 #include "epg_timeline.h"
 #include "pip_control.h"
+#include "replay_pip_menu.h"
 #include "recording_browser.h"
 #include "photo_gallery.h"
 #include "photo_carousel.h"
@@ -287,6 +288,7 @@ bool restoreDevice(suiteosd::CoreAdminClient &client)
            client.setDeviceCredential(credential);
 }
 std::string gReplayPersonSearch;
+bool gReplayPipHomeRequested=false; // main-thread one-shot return to normal Suite Home
 
 struct Programme {
     int channelNumber = 0;
@@ -918,7 +920,7 @@ public:
             true,detail.loading);
         box(17,817,1580,889,kSurface);
         label(56,837,castNav.active ? "OK: Person suchen · Links/Rechts: Auswahl" :
-              "OK / Info / Zurück: Wiedergabe",bodyFont,kFocus,820);
+              "OK / Info / Zurück: Wiedergabe · 9: PiP",bodyFont,kFocus,820);
         label(925,837,castNav.active ? "Hoch / Zurück: Details" :
               (detail.gallery.empty()?"Runter / Blau: Personen":"Blau: Personen · 3: Bilder"),bodyFont,kText,610);
         {suiteosd::SlowScope flush("FLUSH","replay_info");view->Flush();}
@@ -963,6 +965,12 @@ public:
                 castNav.Move(base == kLeft ? -1 : 1, int(detail.people.size()));
             else return osContinue;
             Render();
+            return osContinue;
+        }
+        if(base==k9){
+            if(key&k_Repeat)return osContinue;
+            if(cRemote::CallPlugin("suiteosd"))return osBack;
+            Skins.QueueMessage(mtWarning,"PiP-Menü konnte nicht geöffnet werden");
             return osContinue;
         }
         if ((base == kDown || base == kBlue) && !detail.people.empty()) {
@@ -13579,6 +13587,7 @@ public:
     const char *Description() override { return tr(DESCRIPTION); }
     const char *MainMenuEntry() override { return tr("VDR Suite"); }
     cOsdObject *MainMenuAction() override {
+        const bool replayHome=std::exchange(gReplayPipHomeRequested,false);
         if(epgTimerReturn&&epgTimerReturn->editorPending){
             epgTimerReturn->editorPending=false;
             if(auto *editor=openNativeEpgTimerEditor(*epgTimerReturn))return editor;
@@ -13604,6 +13613,18 @@ public:
             if(owner&&requested==NativeEpgsearchMenu::Search)
                 if(auto *fallback=owner->MainMenuAction())return fallback;
             Skins.QueueMessage(mtInfo,"Epgsearch-Menü nicht verfügbar");
+        }
+        // VDR takes the menu keys while its current replay control stays
+        // attached. Do not steal 7/9, marks, seek or playlist keys from it.
+        const auto *device=cDevice::PrimaryDevice();
+        const bool replay=device&&device->Replaying()&&!device->Transferring();
+        if(suiteosd::OpenReplayPipMenu(replay,replayHome,!gReplayPersonSearch.empty(),
+           videoBrowserReturn.pending&&videoBrowserReturn.completed)){
+            return new suiteosd::ReplayPipMenu([]{
+                if(!cRemote::CallPlugin("suiteosd"))return false;
+                gReplayPipHomeRequested=true;
+                return true;
+            });
         }
         suiteosd::homeTraceRun=suiteosd::homeTraceEnabled()?++suiteosd::homeRunSerial:0;
         isyslog("SUITEOSD_MPAPI HOME_OPEN");

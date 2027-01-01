@@ -47,5 +47,20 @@ int main()
     assert(!failed.ok() && failed.text=="No free device");
     plugin.responseCode=900; plugin.response=nullptr;
     assert(!NativePipCall(&plugin).ok());
+    assert(OpenReplayPipMenu(true,false,false,false));
+    assert(!OpenReplayPipMenu(false,false,false,false));
+    assert(!OpenReplayPipMenu(true,true,false,false));
+    assert(!OpenReplayPipMenu(true,false,true,false));
+    assert(!OpenReplayPipMenu(true,false,false,true));
+    const std::array<std::string,7> replayExpected{{"C-1-2-3","toggle","up","down","corner","off","show"}};
+    for(size_t i=0;i<replayExpected.size();++i)
+        assert(ReplayPipOption(int(i),"C-1-2-3")==replayExpected[i]);
+    assert(ReplayPipOption(0,"").empty());
+    assert(ReplayPipOption(-1,"C-1-2-3").empty());
+    assert(ReplayPipOption(99,"C-1-2-3").empty());
+    assert(ReplayPipStatusLabel({900,"Picture in picture: off"})=="PiP: Aus");
+    assert(ReplayPipStatusLabel({900,"Picture in picture: on -- channel='4 NDR FS HH HD' position='top right' video='none yet'"})=="PiP: 4 NDR FS HH HD");
+    assert(ReplayPipStatusLabel({550,"No free tuner"})=="No free tuner");
+    std::cout<<"REPLAY_PIP_ACTIONS=PASS\n";
     std::cout<<"NATIVE_PIP_CONTROL=PASS\n";
 }

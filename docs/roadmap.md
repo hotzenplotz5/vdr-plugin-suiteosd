@@ -1100,3 +1100,31 @@ und Suite-Core bleiben unverändert.
 - VAAPIVideo 1.14.0 mit Suite-Migration auf yaVDR/VDR 2.8.4 installiert (Paket `1.14.0+qa.v1798754581919510605.191a03eb3b1e`). Nutzerprotokoll: DVB-Gerät 2, NDR FS HH HD, H.264 1280×720 Hardware, erstes Bild nach 490 ms, Fenster 480×270, Status nach 20 Sekunden stabil, sauber geschlossen. Sichtprüfung am Fernseher offen.
 - Taste 9 auf einer gewählten Live-/Jetzt-/Gleich-Senderkarte sowie in der EPG-Sender-/Programmauswahl öffnet das native PiP-Aktionsmenü. Die Sender-ID kommt aus dem jeweiligen nativen Snapshot; die bisherige Sendernavigation, Farbtasten und Live-Vorschau bleiben erhalten. Befehle `PIP` über den vorhandenen VAAPIVideo-SVDRP-Owner direkt im VDR-Hauptthread; keine externe SVDRP-Verbindung, kein zweiter Tuner-/Decoder-Owner, kein neuer Service. Nur bei erfolgreicher Antwort schließt das OSD zur Vollbildwiedergabe; bei Fehler oder fehlendem Owner bleibt die Auswahl erhalten. Position/Größe/Transparenz weiterhin im VAAPIVideo-Setup.
 - Lokale C++17-Tests `make check-pip check-navigation check-epg-timeline` PASS; nativer Plugin-/Paketbuild und reale OSD-Abnahme offen (insbesondere Senderwahl, Abbruch, keine verfügbare Empfangsressource, Wechsel, Position, Tausch, Hauptbild und Ausschalten). Webfrontend-Steuerung separat offen; keine Änderungen an VAAPIVideo oder dessen Setup.
+
+
+### PIP.3 – Bild-in-Bild während nativer Wiedergabe (01.01.2027)
+
+- PIP.1 SuiteOSD `320c15f4d88a` und PIP.2 Web `f08f30890de5` /
+  `9ee2019763af`: auf yaVDR installiert. Web-Status, PiP ein/aus,
+  Senderwechsel und Bildtausch authentifiziert bestätigt; kompakte
+  Web-Oberfläche vom Maintainer akzeptiert. TV-Bildabnahme separat.
+- Bei aktivem nativem Replay (Aufnahme oder VAAPI-Datei) öffnet der normale
+  VDR-Menüeintrag **VDR Suite** das native PiP-Menü. Der vorhandene
+  VDR-Kanaleditor wählt die native Kanal-ID, OK oder „Gewählten Sender als
+  PiP anzeigen“ übergibt sie direkt an den bestehenden VAAPIVideo-PIP-Owner.
+  Ein/aus, vor/zurück, Ecke, aus, explizites Live-TV-Übernehmen und Blau für
+  Status; Erfolg schließt nur das Menü, Fehler bleibt sichtbar. Zurück
+  beendet das Menü, nicht das Replay. „Startseite öffnen“ erhält den
+  bisherigen Zugang; aus Suite-Aufnahme-Info führt 9 ebenfalls ins Menü.
+- Kein Abfangen der Replay-Tasten 7/9, kein Eingriff in VDR-Control,
+  MediaPlayer-Service, Tuner, Decoder oder Bookmarks. `swap` während
+  Replay ist bereits vom VAAPIVideo-Owner nicht unterstützt; `show`
+  beendet laut dessen nativem Vertrag die Wiedergabe. VDR/VAAPIVideo
+  behalten ihre eigene Resume-/Bookmark-Speicherung; keine künstliche
+  zweite Session, kein automatisches Wiederanlaufen.
+- Abnahme: gezielte C++17-Tests für Replay-Menüauswahl, Native-PiP-Befehle,
+  Status und Priorität vorhandener Home-/Personensuche-/Video-Rückkehr
+  PASS; eigenständiger Menükopf gegen VDR 2.8.4 syntaxgeprüft.
+  Vollständiger nativer Build, tatsächliche Replay-/PiP-Bildkomposition,
+  Menü-Return und Resume nach Live-TV-Übernahme bleiben real zu prüfen.
+  Keine erneute PIP.1/PIP.2-Webabnahme und keine VAAPI- oder Core-Änderung.
